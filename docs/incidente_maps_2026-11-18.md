@@ -1,5 +1,94 @@
 # Geocoding: contención del consumo del 18 de noviembre de 2026
 
+## Nueva suspensión confirmada: 30 de noviembre de 2026
+
+Daniel informa nueva suspensión y caída de la app. En el buzón del proyecto,
+Google notificó la suspensión de `0170D4-92CFCA-FB33BD` el **30 a las 10:21
+Bogotá**, por cargos pendientes o información de pago no válida, con la misma
+advertencia de posible cancelación tras 14 días. Hay avisos previos del 26.
+La última respuesta del ajuste es un correo de **Arianne Shiela del 25 a las
+19:25**: cuenta activa en ese momento y ajuste todavía en revisión para
+aprobación, sin crédito ni decisión comunicados. La consola conserva el caso
+**77760956** abierto, atención de Google en curso y prioridad **P3**; dirige
+las respuestas al correo, sin opción visible de editar prioridad.
+
+Comprobación técnica del 30 a las **13:20–13:21 Bogotá**:
+
+- Cloud Billing: HTTP 200 y **`open: false`**.
+- Firebase Storage, metadatos de un objeto existente: **HTTP 402**, cuenta
+  propietaria deshabilitada en estado `delinquent`.
+- Una lectura existente de Firestore devuelve HTTP 200; no prueba recuperación
+  de los servicios afectados. El vínculo del proyecto aún informa
+  `billingEnabled: true`, pero tampoco desmiente la suspensión de la cuenta.
+- El bucket y su listado por GCS administrativo devuelven HTTP 200 y el
+  agente de reglas conserva su rol. La función de acceso figura ACTIVE,
+  sin ejecuciones en la última hora consultada; no valida un ingreso real.
+
+La consola de pagos muestra **saldo COP 505.788** y transacción rechazada en
+el medio principal. No hay reapertura directa visible en Administración de
+cuentas; solo el aviso de cuenta vencida/información de pago no válida. No se
+ejecutó ningún pago ni se cambió la forma de pago. El ajuste reclamado sigue
+siendo COP 474.615,40; no se interpreta la diferencia como un acuerdo aprobado.
+
+Enviado seguimiento urgente al hilo **77760956**, confirmado por Gmail a las
+**13:21 Bogotá**. Cita las confirmaciones de continuidad de Jocelyn (23) y
+Jonathan (25, caso 78010643), pide reapertura y restauración verificadas,
+escalación a equipo responsable/supervisor por otra suspensión antes de la
+decisión, protección de continuidad, condiciones explícitas y fecha de
+decisión del ajuste. Se identifica como Codex asistiendo al administrador y no
+autoriza pagos. Se abrió también atención humana de Cloud Billing para
+coordinar la reactivación con Maps: **Mark Anthony**, asignado a las **13:27**,
+recibe las pruebas y la solicitud de reactivar, coordinar la excepción previa,
+escalar a equipo responsable/supervisor y revisar prioridad. Todavía no se
+confirma reactivación ni recuperación de la app. Mark confirma el caso
+original activo/en revisión y anuncia transferencia al equipo dedicado,
+pidiendo **5–10 minutos para preparar esa transferencia**, no como plazo
+confirmado de restauración. Se acepta esperar en línea y se pide trasladar
+las pruebas de la nueva suspensión y de la continuidad aprobada.
+El acuse de correo identifica la solicitud adicional de hoy como
+**78176290**, creada a las **13:26**. Búsqueda dirigida en todos los buzones,
+incluidos mensajes archivados, del caso/cuenta desde el 25: no aparece una
+decisión posterior al correo de Arianne del 25. Revisión independiente de
+las **13:35**: Billing continúa cerrado y Firebase Storage sigue en 402;
+se informa al agente y se pide estado de la transferencia.
+Transferencia completada a **Vincent Angelo, Maps Support**, a las **13:42
+Bogotá**. Recibe de nuevo la suspensión confirmada, el estado pendiente del
+ajuste, las confirmaciones previas y la solicitud de restauración inmediata,
+coordinación con equipo/supervisor, continuidad efectiva con duración y
+condiciones, explicación de la reincidencia y revisión de prioridad.
+
+**Respuesta de Vincent y reconexión:** explica que las reaperturas temporales
+usan intervalos fijos del sistema, no una retención indefinida; al vencer el
+intervalo con el ajuste aún pendiente, el sistema devuelve la cuenta al
+estado de morosidad. Esto limita la continuidad que se había asegurado el 25.
+Confirma que **78176290 está en P2 High Impact / S2 Production Service
+Impaired**; no equivale a cambiar la prioridad del caso original observado
+como P3. Anuncia solicitud urgente de reapertura al backend, revisión
+prioritaria del ajuste y posibilidad de escalación a supervisor por correo.
+El ajuste sigue sujeto a aprobación; informa 7–10 días hábiles o más para
+revisiones por etapas, sin fecha de decisión concreta.
+
+El control de Chrome se interrumpió antes de confirmar el envío de un nuevo
+mensaje; quedó un borrador parcial, no se interpretó como enviado. Daniel
+aportó la respuesta completa y pidió reconectar. Retomado el mismo chat,
+eliminado el borrador incompleto y verificados los nuevos mensajes enviados:
+aceptación de la escalación, solicitud de confirmación/referencia del pedido
+urgente y plazo de restauración, vencimiento exacto con zona horaria,
+condiciones y responsable de monitorizar/renovar la excepción antes de
+vencer mientras el caso original no se resuelva, con constancia por correo.
+También se pidió distinguir la afirmación de Vincent de no autorizar pagos
+sin consentimiento de una pausa real de los reintentos automáticos de
+Collections, que el 23 se habían declarado imposibles de detener. No se
+presenta esa frase como garantía de que los cobros automáticos estén pausados.
+Comprobación independiente a las **13:55 Bogotá**: Billing sigue en
+`open: false` y Storage en **402**. La solicitud anunciada no se interpreta
+todavía como aprobación o recuperación.
+
+Evidencias privadas ignoradas en `outputs/support/`: `estado-firebase-2026-11-30.json`,
+`storage-verificado-2026-11-30.json`, `acceso-verificado-2026-11-30.json`,
+`saldo-verificado-2026-11-30.json` y `escalacion-enviada-2026-11-30.txt`.
+No se cambiaron aplicación, reglas, IAM, cuotas, claves ni datos operativos.
+
 ## Seguimiento del 25 de noviembre de 2026
 
 Daniel informa nueva caída y solicita revisar correos, pedir recuperación si
