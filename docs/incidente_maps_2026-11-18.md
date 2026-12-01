@@ -1,5 +1,33 @@
 # Geocoding: contención del consumo del 18 de noviembre de 2026
 
+## Ajuste aprobado y recuperación verificada: 30 de noviembre, 19:05 Bogotá
+
+- Correo de Czarmaine, Escalation Manager, a las **16:56** en el hilo
+  **78176290** (menciona seguimiento **78178317**): crédito de **COP 474.615**
+  aprobado y procesado por el consumo de Geocoding reclamado. El saldo restante
+  corresponde a otros consumos de GCP. Reactivación temporal hasta el **7 de
+  diciembre de 2026, 14:12:52 Bogotá** (11:12:52 PST). Solicita actualizar el
+  medio de pago antes del **6 de diciembre** para evitar otra interrupción.
+- Correo de Arianne a las **18:32**, caso original **77760956**: confirma el
+  mismo crédito, señala 24–48 horas para reflejarse y cuenta abierta/activa.
+  El aviso automático de las **18:33** marca ese caso resuelto. El adicional
+  78176290 ya tuvo aviso de cierre a las 17:03. La aprobación es de una sola
+  cortesía y no cubre otros consumos ni los futuros.
+- **Historial de transacciones comprobado**: noviembre muestra cargos de
+  **COP 506.044**, ajuste de servicio del 30 por **−COP 474.615** y saldo final
+  **COP 31.429**. El crédito ya está visible, aunque el correo indique posible
+  propagación. No confundir costo bruto del proyecto con saldo por pagar.
+- Verificación independiente **19:05:38 Bogotá**: Billing HTTP 200,
+  `open: true`; lectura de Firestore HTTP 200; listado GCS y metadatos de
+  objeto existente por Firebase Storage HTTP 200 (antes 402). Se confirma
+  recuperación técnica de esas lecturas; siguen pendientes un inicio de
+  sesión y una carga/registro reales en Web, Android e iOS. No se hicieron
+  pagos ni cambios de tarjeta, permisos, aplicación o datos de producción.
+- Evidencias privadas ignoradas: `outputs/support/ajuste-aprobado-correo-2026-11-30.txt`,
+  `escalacion-respuesta-correo-2026-11-30.txt`,
+  `ajuste-y-saldo-confirmados-2026-11-30.json` y
+  `recuperacion-verificada-2026-11-30.json` en el mismo directorio.
+
 ## Nueva suspensión confirmada: 30 de noviembre de 2026
 
 Daniel informa nueva suspensión y caída de la app. En el buzón del proyecto,
@@ -83,6 +111,21 @@ presenta esa frase como garantía de que los cobros automáticos estén pausados
 Comprobación independiente a las **13:55 Bogotá**: Billing sigue en
 `open: false` y Storage en **402**. La solicitud anunciada no se interpreta
 todavía como aprobación o recuperación.
+
+**Escalación confirmada:** tras pedir confirmación operativa, Vincent indica
+que el caso ya está escalado y que el equipo de escalación responderá por
+correo **dentro de 24 horas**. No da una hora de restauración ni confirma que
+la reapertura esté aprobada. Se pregunta expresamente si ese plazo corresponde
+solo a la respuesta por correo o también a la aprobación de reapertura, y se
+solicita tramitar la restauración urgente mientras se espera, por separado de
+la revisión del ajuste y del correo del supervisor. Las preguntas sobre
+vencimiento de una nueva excepción, responsable de renovación y reintentos
+automáticos siguen sin respuesta concreta.
+Ante esa petición, Vincent acepta **consultar al backend en ese momento para
+pedir la reactivación temporal**, solicita 3–5 minutos y se confirma que
+seguimos en línea. Ese intervalo corresponde a la consulta, no a una
+restauración ya aprobada. La última verificación, a las **14:01 Bogotá**,
+sigue devolviendo cuenta cerrada y Storage 402.
 
 Evidencias privadas ignoradas en `outputs/support/`: `estado-firebase-2026-11-30.json`,
 `storage-verificado-2026-11-30.json`, `acceso-verificado-2026-11-30.json`,

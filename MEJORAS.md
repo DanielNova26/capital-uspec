@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-11-30 — Crédito Geocoding aprobado y servicios recuperados (Codex)
+
+- Revisados los correos del buzón del proyecto: Czarmaine (16:56) y Arianne (18:32) confirman aprobación/procesamiento de **COP 474.615**. Por eso Google marcó resueltos el caso adicional **78176290** y el original **77760956**. Czarmaine menciona seguimiento **78178317**. Esta actualización reemplaza el estado pendiente registrado más abajo.
+- Confirmado en Transacciones: cargos noviembre **COP 506.044**, ajuste de servicio **−COP 474.615** y saldo final **COP 31.429** de otros servicios. El crédito ya es visible. No se pagó ni se cambió el medio de pago.
+- La reactivación sigue siendo temporal hasta el **7 de diciembre de 2026 a las 14:12:52 Bogotá**. Google pide actualizar el medio de pago antes del **6 de diciembre** y aclara que los consumos restantes/futuros siguen siendo responsabilidad del titular. No hay garantía de continuidad indefinida ni pausa de cobros automáticos.
+- A las **19:05:38 Bogotá**, comprobaciones de lectura: Billing `open: true`, Firestore 200 y Firebase Storage 200, donde antes respondía 402. Pendiente validación real de acceso/carga de archivos/registro con los usuarios en Web, Android e iOS; no se hicieron escrituras de prueba ni cambios de código, reglas o producción. [Historial y evidencias](docs/incidente_maps_2026-11-18.md).
+
 ## 2026-11-30 — Nueva suspensión de Billing y solicitud urgente de restauración (Codex)
 
 - Confirmada nueva suspensión de `0170D4-92CFCA-FB33BD`: correo de Google del 30 a las 10:21 Bogotá y API Billing `open: false` a las 13:20. Firebase Storage devuelve HTTP 402, cuenta deshabilitada en estado `delinquent`. Una lectura de Firestore aún responde HTTP 200, el vínculo del proyecto informa `billingEnabled: true` y la función de acceso figura ACTIVE; ninguno de esos datos prueba recuperación de los servicios afectados. Saldo visible COP 505.788, medio principal con transacción rechazada. No se ejecutaron pagos ni cambios en formas de pago.
