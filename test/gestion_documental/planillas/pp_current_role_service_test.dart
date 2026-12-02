@@ -120,6 +120,119 @@ void main() {
   Map<String, dynamic> detail() =>
       db.documents['TBL_USUARIOS/persona']!['empresasDetalle']['A'];
 
+  Future<void> eliminar({String empresaId = 'A'}) => service.eliminarPlanilla(
+    planillaId: 'borrar',
+    empresaId: empresaId,
+    actorId: 'persona',
+    rolPlanillas: PpRoles.adminDoc,
+  );
+
+  void prepararEliminacion({String? loteId}) {
+    detail()['rolPlanillas'] = PpRoles.adminDoc;
+    final path = 'planillas_pago/A/directos/borrar/documento.pdf';
+    storage.archivos[path] = Uint8List.fromList([1, 2, 3]);
+    db.documents['TBL_PP_PLANILLAS/borrar'] = {
+      'empresaId': 'A',
+      'loteId': loteId,
+      'estado': 'rechazada',
+      'pathPdf': path,
+      'pathPdfBase': path,
+    };
+    for (final cache in [
+      '_render_pages',
+      '_pdf_base_chunks',
+      '_pdf_base_inline',
+    ]) {
+      db.documents['TBL_PP_PLANILLAS/borrar/$cache/0'] = {'empresaId': 'A'};
+    }
+    db.documents['TBL_PP_FLUJO/historial'] = {
+      'empresaId': 'A',
+      'planillaId': 'borrar',
+      'accion': 'rechazado_auditoria',
+    };
+    if (loteId != null) {
+      db.documents['TBL_PP_LOTES/$loteId'] = {
+        'empresaId': 'A',
+        'totalPlanillas': 2,
+      };
+    }
+  }
+
+  test(
+    'eliminar PDF directo limpia archivos y cachés y conserva historial',
+    () async {
+      prepararEliminacion();
+      await eliminar();
+      expect(storage.archivos, isEmpty);
+      expect(
+        db.documents.keys.where((p) => p.startsWith('TBL_PP_PLANILLAS/')),
+        isEmpty,
+      );
+      expect(db.documents, contains('TBL_PP_FLUJO/historial'));
+    },
+  );
+
+  test(
+    'eliminar la última planilla retira lote y Excel sin tocar otra empresa',
+    () async {
+      prepararEliminacion(loteId: 'lote');
+      const excelPath = 'planillas_pago/A/lote/excel/base.xlsx';
+      db.documents['TBL_PP_LOTES/lote']!['excelPath'] = excelPath;
+      storage.archivos[excelPath] = Uint8List.fromList([4, 5]);
+      db.documents['TBL_PP_PLANILLAS/ajena'] = {
+        'empresaId': 'B',
+        'loteId': 'lote',
+        'estado': 'firmada',
+      };
+      await eliminar();
+      expect(db.documents, isNot(contains('TBL_PP_LOTES/lote')));
+      expect(db.documents, contains('TBL_PP_PLANILLAS/ajena'));
+      expect(storage.archivos, isEmpty);
+    },
+  );
+
+  test(
+    'eliminar reconcilia contadores con las planillas restantes del lote',
+    () async {
+      prepararEliminacion(loteId: 'lote');
+      db.documents['TBL_PP_PLANILLAS/firmada'] = {
+        'empresaId': 'A',
+        'loteId': 'lote',
+        'estado': 'firmada',
+      };
+      await eliminar();
+      final lote = db.documents['TBL_PP_LOTES/lote']!;
+      expect(lote['totalPlanillas'], 1);
+      expect(lote['totalPdfs'], 1);
+      expect(lote['planillasFirmadas'], 1);
+      expect(lote['planillasRechazadas'], 0);
+      expect(lote['estado'], 'completado');
+    },
+  );
+
+  test(
+    'eliminar con nivel retirado conserva documento, archivos y cachés',
+    () async {
+      prepararEliminacion();
+      detail()['rolPlanillas'] = '';
+      await expectLater(eliminar(), throwsA(isA<PpException>()));
+      expect(db.writes, 0);
+      expect(storage.archivos, hasLength(1));
+      expect(db.documents, contains('TBL_PP_PLANILLAS/borrar'));
+      expect(db.documents, contains('TBL_PP_PLANILLAS/borrar/_render_pages/0'));
+    },
+  );
+
+  test(
+    'eliminar en empresa secundaria no hereda admin documental de la principal',
+    () async {
+      prepararEliminacion();
+      await expectLater(eliminar(empresaId: 'B'), throwsA(isA<PpException>()));
+      expect(db.writes, 0);
+      expect(storage.archivos, hasLength(1));
+    },
+  );
+
   test('un rechazo de lectura no se convierte en lista vacía', () async {
     final denied = _DeniedFirestore();
     addTearDown(denied.close);
