@@ -13645,7 +13645,7 @@ Acta: «La reunión se inició a las 2026_10_15 18_27». Código: `functions/src
 - Nuevo `lib/rutas/rutas_geocerca.dart` (lógica pura, probada): llegada al entrar al radio de validación de la ruta; salida tras 2 lecturas seguidas fuera de 1,5× el radio (evita rebotes de GPS); hora de salida = última lectura dentro; se ignoran lecturas con precisión peor de 100 m.
 - Nueva colección `TBL_RUTAS_VISITAS` (una visita = llegada, salida, minutos en sitio, desfase). La escribe el propio conductor desde el rastreo; la lee el centro de control. Regla agregada en `firestore.rules` (solo ese bloque): **pendiente publicar reglas**.
 - `TBL_RUTAS_UBICACIONES` suma `enParada` y `llegadaParadaAt`; el mapa y la lista del centro de control muestran «En sitio: parada desde HH:mm» y un botón «Tiempos por parada (hoy)».
-- `RutaStop.horaPlanificada` ("HH:mm", opcional) ya se guarda y calcula el desfase (minutos tarde/antes) en cada visita. **Pendiente:** campo para editarla en el editor de rutas (hoy solo existe en el modelo).
+- `RutaStop.horaPlanificada` ("HH:mm", opcional) ya se guarda y calcula el desfase (minutos tarde/antes) en cada visita. Se edita en el editor de rutas (icono de reloj por parada; pulsación larga la quita). Pendiente: verificar en Web/Android/iOS.
 - El rastreo ahora usa filtro de 30 m y envío cada 20 s (antes 80 m y 30 s): más precisión, algo más de batería.
 - Reanuda la visita abierta si la app se reinicia dentro de una parada. Limitación: el rastreo corre con la app abierta; sin servicio en segundo plano, con la pantalla bloqueada puede perder la salida (se cierra con la última lectura dentro).
 - Sin verificar en dispositivo: Android, iOS y Web (solo pruebas unitarias y análisis).

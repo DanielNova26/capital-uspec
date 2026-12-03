@@ -2346,7 +2346,27 @@ class _RutaEditorScreenState extends State<_RutaEditorScreen> {
       ),
     );
     if (elegido == null) return;
-    setState(() => _stops[index] = elegido.toStop(orden: index));
+    setState(
+      () => _stops[index] = elegido
+          .toStop(orden: index)
+          .copyWith(horaPlanificada: _stops[index].horaPlanificada),
+    );
+  }
+
+  /// Hora planificada de llegada de la parada (vacía = sin hora).
+  Future<void> _elegirHora(int i) async {
+    final actual = _stops[i].horaPlanificada.split(':');
+    final h = actual.length == 2 ? int.tryParse(actual[0]) : null;
+    final m = actual.length == 2 ? int.tryParse(actual[1]) : null;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: h ?? 8, minute: m ?? 0),
+      helpText: 'Hora planificada de llegada',
+    );
+    if (picked == null) return;
+    final hh = picked.hour.toString().padLeft(2, '0');
+    final mm = picked.minute.toString().padLeft(2, '0');
+    setState(() => _stops[i] = _stops[i].copyWith(horaPlanificada: '$hh:$mm'));
   }
 
   void _renumerar() {
@@ -2524,12 +2544,32 @@ class _RutaEditorScreenState extends State<_RutaEditorScreen> {
                       title: Text(s.nombre),
                       subtitle: Text(
                         '${s.direccionVisible}\n'
-                        '${s.geocodificada ? '📍 ${s.lat!.toStringAsFixed(5)}, ${s.lng!.toStringAsFixed(5)}' : '⚠ sin ubicación'}',
+                        '${s.geocodificada ? '📍 ${s.lat!.toStringAsFixed(5)}, ${s.lng!.toStringAsFixed(5)}' : '⚠ sin ubicación'}'
+                        '${s.horaPlanificada.isEmpty ? '' : ' · llega ${s.horaPlanificada}'}',
                       ),
                       isThreeLine: true,
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          IconButton(
+                            tooltip: s.horaPlanificada.isEmpty
+                                ? 'Hora planificada de llegada'
+                                : 'Hora de llegada ${s.horaPlanificada} (cambiar)',
+                            icon: Icon(
+                              Icons.schedule,
+                              color: s.horaPlanificada.isEmpty
+                                  ? null
+                                  : kRutasColor,
+                            ),
+                            onPressed: () => _elegirHora(i),
+                            onLongPress: s.horaPlanificada.isEmpty
+                                ? null
+                                : () => setState(
+                                    () => _stops[i] = s.copyWith(
+                                      horaPlanificada: '',
+                                    ),
+                                  ),
+                          ),
                           IconButton(
                             tooltip: 'Reemplazar desde maestro',
                             icon: const Icon(Icons.edit_outlined),
