@@ -143,7 +143,10 @@ const APROBADOR_POR_NUMERAL: Record<string, string> = Object.fromEntries(
   Object.entries(APROBADOR_MATRIZ_REGULAR).flatMap(([cargo, numerales]) => numerales.map((n) => [n, cargo]))
 );
 
-const CATALOGO_PROPIO = new Set(["INFRAESTRUCTURA", "ESTACION_POLICIA", "ALCALDIA_PLANTA", "ALCALDIA_ESTACION_POLICIA"]);
+const CATALOGO_PROPIO = new Set([
+  "INFRAESTRUCTURA", "ESTACION_POLICIA", "ALCALDIA_PLANTA", "ALCALDIA_ESTACION_POLICIA",
+  "ALCALDIA_PLANTA_CALIDAD", "ALCALDIA_PLANTA_SST",
+]);
 
 export function normalizarNumeralActa(v: unknown): string {
   const m = /(\d{1,2})\s*\.\s*(\d{1,2})/.exec(texto(v));

@@ -144,7 +144,10 @@ exports.APROBADOR_MATRIZ_REGULAR = {
     "Dirección de talento humano": ["11.1", "11.2", "11.3", "11.4", "11.5", "11.6", "11.7", "11.8"],
 };
 const APROBADOR_POR_NUMERAL = Object.fromEntries(Object.entries(exports.APROBADOR_MATRIZ_REGULAR).flatMap(([cargo, numerales]) => numerales.map((n) => [n, cargo])));
-const CATALOGO_PROPIO = new Set(["INFRAESTRUCTURA", "ESTACION_POLICIA", "ALCALDIA_PLANTA", "ALCALDIA_ESTACION_POLICIA"]);
+const CATALOGO_PROPIO = new Set([
+    "INFRAESTRUCTURA", "ESTACION_POLICIA", "ALCALDIA_PLANTA", "ALCALDIA_ESTACION_POLICIA",
+    "ALCALDIA_PLANTA_CALIDAD", "ALCALDIA_PLANTA_SST",
+]);
 function normalizarNumeralActa(v) {
     const m = /(\d{1,2})\s*\.\s*(\d{1,2})/.exec(texto(v));
     return m ? `${m[1]}.${m[2]}` : "";

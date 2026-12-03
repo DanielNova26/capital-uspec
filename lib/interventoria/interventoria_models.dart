@@ -531,8 +531,7 @@ int? seccionDeActa(String? tipoActa, String categoriaKey) {
 /// numeral" y ninguna regla del maestro se le aplica.
 ///
 /// En el acta regular el numeral sale del texto del aspecto, como siempre. En
-/// las actas propias es la posición del aspecto dentro de su sección, que es
-/// exactamente como están numeradas en el papel.
+/// las actas propias se usa la numeración impresa, incluidos sus saltos.
 String numeralDeAspectoEnActa(
   String? tipoActa,
   String categoriaKey,
@@ -543,7 +542,7 @@ String numeralDeAspectoEnActa(
   for (final seccion in propio) {
     if (claveCategoriaSeccion(seccion.numero) != categoriaKey) continue;
     final i = seccion.aspectos.indexOf(aspecto);
-    return i < 0 ? '' : numeralDeAspecto(seccion.numero, i);
+    return i < 0 ? '' : seccion.numeralEn(i);
   }
   return '';
 }
@@ -653,7 +652,7 @@ bool numeralPerteneceAActa(String tipoActa, String numeral) {
   if (propio != null) {
     for (final seccion in propio) {
       for (var i = 0; i < seccion.aspectos.length; i++) {
-        if (numeralDeAspecto(seccion.numero, i) == clave) return true;
+        if (seccion.numeralEn(i) == clave) return true;
       }
     }
     return false;
@@ -718,7 +717,7 @@ List<InterventoriaMaestroSubsanacion> construirMaestroSubsanaciones({
   String tipoActa = kActaRegular,
 }) {
   // Las actas que llegaron después traen su catálogo declarado tal como está
-  // impreso: secciones numeradas y el numeral es `sección.posición`. No tienen
+  // impreso: secciones y numerales propios, incluidos saltos. No tienen
   // matriz de responsabilidad incluida a propósito — se llena desde el maestro.
   // Un responsable equivocado por defecto no se nota; una regla sin responsable
   // queda marcada "sin asignar" y se ve.
@@ -728,7 +727,7 @@ List<InterventoriaMaestroSubsanacion> construirMaestroSubsanaciones({
       for (final seccion in propio)
         for (var i = 0; i < seccion.aspectos.length; i++)
           InterventoriaMaestroSubsanacion(
-            numeral: numeralDeAspecto(seccion.numero, i),
+            numeral: seccion.numeralEn(i),
             seccion: seccion.numero,
             seccionNombre: seccion.nombre,
             descripcion: seccion.aspectos[i],

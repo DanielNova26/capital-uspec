@@ -95,6 +95,14 @@ void main() {
       for (final entry in kSeccionesPorTipoActa.entries) {
         for (final seccion in entry.value) {
           final ref = '${entry.key} sección ${seccion.numero}';
+          if (seccion.numerosAspectos.isNotEmpty) {
+            expect(seccion.numerosAspectos, hasLength(seccion.aspectos.length));
+            expect(
+              seccion.numerosAspectos.toSet(),
+              hasLength(seccion.aspectos.length),
+            );
+            expect(seccion.numerosAspectos.every((n) => n > 0), isTrue);
+          }
           expect(
             seccion.aspectos.every((a) => a.trim().isNotEmpty),
             isTrue,
@@ -114,7 +122,7 @@ void main() {
         final numerales = <String>[];
         for (final seccion in entry.value) {
           for (var i = 0; i < seccion.aspectos.length; i++) {
-            numerales.add(numeralDeAspecto(seccion.numero, i));
+            numerales.add(seccion.numeralEn(i));
           }
         }
         expect(
@@ -181,13 +189,18 @@ void main() {
       );
     });
 
-    test('Alcaldía habilita Planta y Estaciones/CDT', () {
+    test('Alcaldía habilita las cuatro actas externas de CDT', () {
       final tipos = tiposActaHabilitadosParaEmpresa(
         const InterventoriaEmpresaConfig(
           programas: [kProgramaInterventoriaAlcaldiaBogota],
         ),
       );
-      expect(tipos, [kActaAlcaldiaPlanta, kActaAlcaldiaEstacionPolicia]);
+      expect(tipos, [
+        kActaAlcaldiaPlanta,
+        kActaAlcaldiaEstacionPolicia,
+        kActaAlcaldiaPlantaCalidad,
+        kActaAlcaldiaPlantaSst,
+      ]);
     });
 
     test('una empresa mixta recibe la unión ordenada sin duplicados', () {

@@ -25,6 +25,8 @@ const Map<String, List<String>> kTiposActaPorPrograma = {
   kProgramaInterventoriaAlcaldiaBogota: [
     kActaAlcaldiaPlanta,
     kActaAlcaldiaEstacionPolicia,
+    kActaAlcaldiaPlantaCalidad,
+    kActaAlcaldiaPlantaSst,
   ],
 };
 

@@ -9,9 +9,8 @@
 //
 // Las actas que llegaron después —Infraestructura y Estaciones de Policía— son
 // formularios distintos, no variantes del regular: otras secciones, otros
-// aspectos y otra numeración. Se declaran aquí con la forma más simple que
-// admite el formato impreso: secciones numeradas, aspectos en orden, y el
-// numeral es literalmente `sección.posición`, igual que en el papel.
+// aspectos y otra numeración. Se declaran aquí con secciones numeradas y
+// aspectos en orden. Se conserva la numeración impresa, incluidos sus saltos.
 //
 // Deliberadamente NO se modelan:
 //  - La columna FRQ/AD/CD (frecuencia y causal de descuento) del acta de
@@ -30,6 +29,8 @@ const String kActaInfraestructura = 'INFRAESTRUCTURA';
 const String kActaEstacionPolicia = 'ESTACION_POLICIA';
 const String kActaAlcaldiaPlanta = 'ALCALDIA_PLANTA';
 const String kActaAlcaldiaEstacionPolicia = 'ALCALDIA_ESTACION_POLICIA';
+const String kActaAlcaldiaPlantaCalidad = 'ALCALDIA_PLANTA_CALIDAD';
+const String kActaAlcaldiaPlantaSst = 'ALCALDIA_PLANTA_SST';
 
 const List<String> kTodosTiposActaInterventoria = [
   kActaRegular,
@@ -38,6 +39,8 @@ const List<String> kTodosTiposActaInterventoria = [
   kActaEstacionPolicia,
   kActaAlcaldiaPlanta,
   kActaAlcaldiaEstacionPolicia,
+  kActaAlcaldiaPlantaCalidad,
+  kActaAlcaldiaPlantaSst,
 ];
 
 /// Nombre legible del tipo de acta.
@@ -55,9 +58,13 @@ String etiquetaTipoActa(String? tipo) {
     case kActaEstacionPolicia:
       return 'Estación de policía';
     case kActaAlcaldiaPlanta:
-      return 'Alcaldía · Planta de preparación y ensamble';
+      return 'Alcaldía · Planta diaria';
     case kActaAlcaldiaEstacionPolicia:
       return 'Alcaldía · Estación de policía';
+    case kActaAlcaldiaPlantaCalidad:
+      return 'Alcaldía · Planta quincenal de Calidad';
+    case kActaAlcaldiaPlantaSst:
+      return 'Alcaldía · Planta SST';
     default:
       return tipo == null || tipo.trim().isEmpty ? 'Sin tipo' : tipo;
   }
@@ -82,6 +89,10 @@ String familiaReglasActa(String? tipoActa) {
       return kActaAlcaldiaPlanta;
     case kActaAlcaldiaEstacionPolicia:
       return kActaAlcaldiaEstacionPolicia;
+    case kActaAlcaldiaPlantaCalidad:
+      return kActaAlcaldiaPlantaCalidad;
+    case kActaAlcaldiaPlantaSst:
+      return kActaAlcaldiaPlantaSst;
     default:
       // REGULAR, SEGUIMIENTO, vacío o desconocido caen en la familia regular,
       // que es la única que existía cuando se guardaron las reglas actuales.
@@ -99,6 +110,8 @@ const List<String> kActasConMaestro = [
   kActaEstacionPolicia,
   kActaAlcaldiaPlanta,
   kActaAlcaldiaEstacionPolicia,
+  kActaAlcaldiaPlantaCalidad,
+  kActaAlcaldiaPlantaSst,
 ];
 
 /// Una sección del acta, con sus aspectos en el orden impreso.
@@ -107,11 +120,20 @@ class SeccionActa {
   final String nombre;
   final List<String> aspectos;
 
+  /// Numeración impresa cuando hay saltos. Vacío significa 1, 2, 3…
+  /// Calidad quincenal omite el 4.6: no se debe correr el 4.7 al 4.6.
+  final List<int> numerosAspectos;
+
   const SeccionActa({
     required this.numero,
     required this.nombre,
     required this.aspectos,
+    this.numerosAspectos = const [],
   });
+
+  String numeralEn(int indice) => numerosAspectos.isEmpty
+      ? numeralDeAspecto(numero, indice)
+      : '$numero.${numerosAspectos[indice]}';
 }
 
 /// Numeral de un aspecto: `sección.posición`, empezando en 1, igual que el
@@ -126,6 +148,8 @@ const Map<String, List<SeccionActa>> kSeccionesPorTipoActa = {
   kActaEstacionPolicia: kSeccionesActaEstacionPolicia,
   kActaAlcaldiaPlanta: kSeccionesActaAlcaldiaPlanta,
   kActaAlcaldiaEstacionPolicia: kSeccionesActaAlcaldiaEstacionPolicia,
+  kActaAlcaldiaPlantaCalidad: kSeccionesActaAlcaldiaPlantaCalidad,
+  kActaAlcaldiaPlantaSst: kSeccionesActaAlcaldiaPlantaSst,
 };
 
 /// ¿El tipo de acta trae su catálogo propio en este archivo?
@@ -154,7 +178,11 @@ List<String> actasPropiasConNumeral(String numeral) {
   return [
     for (final acta in kSeccionesPorTipoActa.entries)
       if (acta.value.any(
-        (s) => s.numero == seccion && s.aspectos.length >= posicion,
+        (s) =>
+            s.numero == seccion &&
+            (s.numerosAspectos.isEmpty
+                ? posicion <= s.aspectos.length
+                : s.numerosAspectos.contains(posicion)),
       ))
         acta.key,
   ];
@@ -647,6 +675,191 @@ const List<SeccionActa> kSeccionesActaAlcaldiaEstacionPolicia = [
       'El contratista garantiza el manejo adecuado de residuos sólidos y líquidos generados por el suministro.',
       'El almacenamiento temporal de residuos se realiza en canecas grandes, rotuladas, con tapa y en buen estado.',
       'La recolección y disposición final de residuos está a cargo de una empresa autorizada y evita acumulación o fuentes de contaminación.',
+    ],
+  ),
+];
+
+// Interventoría externa SCJ-2062-2026, formato versión 20261015.
+// Fuente: Calidad Planta.zip / 26100086_COMPACTA.pdf.
+// No es una inspección interna del módulo Visitas.
+const List<SeccionActa> kSeccionesActaAlcaldiaPlantaCalidad = [
+  SeccionActa(
+    numero: 1,
+    nombre: "Concepto higiénico sanitario",
+    aspectos: [
+      "Se cuenta con concepto sanitario Favorable o Favorable con requerimientos, emitido por "
+          "la Secretaria de salud o quien haga sus veces, con fecha de expedición no mayor a seis "
+          "(6) meses, dicho concepto debe indicar Servicios de Alimentación, Catering, Catering "
+          "Industrializado, Elaboración y o Fabricación de Comida Caliente.",
+      "El servicio se encuentra libre de cualquier medida sanitaria de cierre total o "
+          "parcial. Nota: En caso exigencias del ETS, el contratista adelanta acciones para "
+          "corregirlas, presenta soportes de solicitud de nueva visita.",
+    ],
+  ),
+  SeccionActa(
+    numero: 2,
+    nombre: "Localización, instalaciones físicas y sanitarias",
+    aspectos: [
+      "Cuenta con medidores de servicios públicos para verificar el consumo de captación de "
+          "agua, energía, gas destinados para la prestación del servicio de alimentación, "
+          "garantizando el flujo continuo e ininterrumpido para la prestación del servicio.",
+      "Cuentan, con iluminación adecuada, suficiente, las lámparas se encuentran funcionando, "
+          "protegidas en caso de rotura.",
+      "Las instalaciones eléctricas (cableado, tomacorrientes,cajas de instalación, entre "
+          "otros) se encuentran en buen estado, funcionales y no generan riesgo de accidente "
+          "laboral.",
+      "Los sistemas de evacuación de aguas residuales se encuentran protegidos (sifones o "
+          "rejillas) evitando malos olores, el ingreso de plagas, en buen estado.",
+      "Existen lavamanos de accionamiento no manual ubicados cerca a las áreas de proceso. "
+          "Las instalaciones sanitarias se encuentran en estado operativo y/o funcionales, se "
+          "garantiza el uso previsto.",
+      "Existen letreros alusivos a la correcta aplicación de BPM, entre estas el lavado de "
+          "manos, ubicados en las instalaciones sanitarias y áreas de proceso de forma visible.",
+      "Existe un espacio físico exclusivo para el depósito temporal de los residuos sólidos, "
+          "protegido, ventilado, señalizado, alejado de las áreas de producción y distribución, "
+          "en adecuadas condiciones.",
+      "Existe un área para la limpieza y desinfección de los utensilios y menaje.",
+    ],
+  ),
+  SeccionActa(
+    numero: 3,
+    nombre: "Condiciones de saneamiento",
+    aspectos: [
+      "Se encuentra documentado el Plan de saneamiento, que incluya los cuatro (4) programas, "
+          "limpieza y desinfección, manejo y disposicion de desechos sólidos y líquidos, manejo "
+          "integrado de plagas y abastecimiento de agua potable conforme con lo establecido.",
+      "Se implementa el plan de saneamiento de acuerdo con lo establecido en los manuales, "
+          "procedimientos, cronogramas, registros, listas de chequeo y responsables.",
+      "Cuenta con tanque de almacenamiento de agua de capacidad mínima de 5000 L, de material "
+          "sanitario, protegido, identificado. Se realiza limpieza y desinfección mínimo cada 6 "
+          "meses.",
+      "Se publica el plano de rutas de recolección y evacuación de residuos sólidos. Los "
+          "residuos sólidos del servicio de alimentación se retiran las veces que sea necerario "
+          "del área de proceso.",
+      "Se realiza manejo adecuado de recolección, clasificación y disposición final de los "
+          "residuos sólidos aprovechables (reciclaje), líquidos y peligrosos (Lavazas, lámparas "
+          "fluorescentes, baterías etc.).",
+      "Se realiza manejo adecuado, almacenamiento, recolección, tratamiento y disposición "
+          "final del aceite vegetal usado (AVU) según resolución 3957 de 2009 y resolución 316 de "
+          "2018, así como la recolección local establecida.",
+      "Se realizan procesos de limpieza y desinfección a las trampas de grasas. Se encuentran "
+          "registros actualizados. Mencione la frecuencia. (Si aplica).",
+    ],
+  ),
+  SeccionActa(
+    numero: 4,
+    nombre: "Aseguramiento y control de la calidad - Verificación documental",
+    numerosAspectos: [1, 2, 3, 4, 5, 7, 8, 9],
+    aspectos: [
+      "Se cuenta con la totalidad de los planes y programas establecidos, Plan de calidad y "
+          "aseguramiento, Sistema de control de calidad, Plan de capacitación en BPM, Programa de "
+          "proveedores y materias primas, Programa de calibración y verificación de equipos e "
+          "instrumentos de medición, Programa de Trazabilidad, Programa seguridad industrial y "
+          "salud en el trabajo, Plan de atención de emergencias.",
+      "Los planes y programas cuentan con el nivel de detalle para la verificación y "
+          "seguimiento, diseñados conforme en la reglamentación sanitaria vigente en materia de "
+          "alimentos y demás relacionada.",
+      "Se implementa la totalidad de los planes y programas establecidos, se cuenta con "
+          "formatos, registros, listas de chequeo actualizados, cronogramas, actas de reunión, "
+          "entre otros.",
+      "Se implementa el programa de mantenimiento preventivo y correctivo de equipos conforme "
+          "al listado maestro, hoja de vida de los equipos y cronograma.",
+      "Se cuentan con formatos estandarizados para el registro de producción temperaturas, "
+          "menú preparado, control de gramaje, sensorial, ración estándar, entre otros.",
+      "El operador implementa el programa de mantenimiento preventivo y correctivo de equipos "
+          "acordes al listado maestro, hoja de vida y cronograma (Mantenimiento preventivo y/o "
+          "correctivo menores).",
+      "Los equipos de medición termómetros, grameras, básculas son calibrados anualmente y "
+          "verificados conforme a la frecuencia establecida en el Programa de trazabilidad. Se "
+          "lleva un registro detallado de dichas actividades, el cual incluye los rangos de "
+          "tolerancia. Para el caso de los termómetros, se garantiza que la desviación no exceda "
+          "los ±1 °C.",
+      "Se cuenta con un plan de contingencia por cada zona que contenga cada uno de los "
+          "establecimientos, para dar continuidad al servicio de alimentación ante la ocurrencia "
+          "de eventos que impidan la normal prestación.",
+    ],
+  ),
+];
+
+// Interventoría externa SCJ-2062-2026, formato versión 20261015.
+// Fuente: SST Planta.zip / 26100277_COMPACTA.pdf.
+// No es una inspección interna del módulo Visitas.
+const List<SeccionActa> kSeccionesActaAlcaldiaPlantaSst = [
+  SeccionActa(
+    numero: 1,
+    nombre: "Seguridad y salud en el trabajo",
+    aspectos: [
+      "Se verifica que el botiquín se encuentre dotado de acuerdo con su clasificación (Tipo "
+          "A o B), conforme a los contenidos mínimos establecidos en la Resolución 0312 de 2019. "
+          "Se debe corroborar la vigencia de los medicamentos e insumos, asegurar que esté "
+          "ubicado en un lugar señalizado, de fácil acceso y conocido por todo el personal, y que "
+          "cuente con su formato de inspección mensual debidamente diligenciado que evidencie "
+          "estas condiciones.",
+      "Se verifica que los extintores se encuentren debidamente señalizados, visibles, "
+          "instalados a una altura máxima de 1.50 m (medida desde el piso hasta la parte superior "
+          "del equipo), operativos y aptos para atender emergencias. Esto incluye corroborar su "
+          "estado físico, presión dentro del rango permitido, integridad de mangueras y "
+          "boquillas, y sello de seguridad intacto, mediante el formato de inspección mensual. "
+          "Adicionalmente, se confirma la existencia de los tres tipos de extintores "
+          "reglamentarios para el servicio de alimentación: CO (para equipos eléctricos), acetato "
+          "de potasio (para grasas y aceites) y multipropósito (polvo químico ABC)",
+      "Se verifica la presencia de la manta antifuego en un lugar accesible y cercano a los "
+          "equipos de cocción de alto riesgo (frituras, hornos, parrillas). Adicionalmente, se "
+          "debe corroborar que el personal asignado a estas áreas ha sido capacitado y entrenado "
+          "de manera práctica en el protocolo correcto de uso de la manta (cómo desenvolarla, "
+          "cubrir completamente el fuego y no retirarla prematuramente), lo cual debe quedar "
+          "registrado en el programa de capacitaciones del SG-SST",
+      "Se verifica que la política de SST se encuentre socializada publicada en un lugar "
+          "visible y firmada por el representante legal. Adicionalmente, se confirma que la ruta "
+          "de evacuación cuenta con señalización fotoluminiscente, instalada a una altura no "
+          "mayor a 40 cm del piso según la normativa, y que ha sido socializada y capacitada a "
+          "todo el personal y la PPL, con evidencia de dicha actividad en los registros del "
+          "SG-SST",
+      "Se verifica que el personal externo empleado por el contratista cuente con exámenes "
+          "médicos ocupacionales de ingreso, los cuales deben estar sustentados en un "
+          "profesiograma específico para cada cargo y demostrar la aptitud del trabajador para "
+          "las labores asignadas. Este procedimiento debe estar documentado dentro del Sistema de "
+          "Gestión de Seguridad y Salud en el Trabajo (SG-SST) del contratista",
+      "Se verifica la existencia del registro de entrega de Elementos de Protección Personal "
+          "(EPP) a los manipuladores de alimentos, así como su uso obligatorio y adecuado durante "
+          "la ejecución de sus labores. Adicionalmente, se debe corroborar que el personal ha "
+          "recibido capacitación documentada sobre: la importancia de su uso, los métodos "
+          "correctos de limpieza y desinfección, los criterios de vida útil o desgaste para su "
+          "reposición, y los riesgos específicos que cada EPP mitiga. Los EPP deben ser "
+          "específicos para cada actividad, entre los que se incluyen: delantal industrial "
+          "(peto), guantes de neopreno para objetos calientes, chaqueta térmica, guantes de malla "
+          "de acero, careta para esmeril en fritura (si aplica), gafas de seguridad para limpieza "
+          "y desinfección, y mangas de protección para antebrazos en labores de asado, entre "
+          "otros.",
+      "Se verifica que los sistemas de ventilación forzada (campanas y extractores de aire) y "
+          "las protecciones físicas (barandas, si aplica) se encuentren operando, en buen estado, "
+          "correctamente ubicados y en cantidad suficiente. Adicionalmente, se confirma que la "
+          "ventilación natural o mecánica sea la adecuada para evitar la condensación de vapores "
+          "y mantener la calidad del aire.",
+      "Se verifica que el Sistema de Gestión de Seguridad y Salud en el Trabajo (SG-SST) se "
+          "diseña, implementa y supervisa conforme a la Resolución 0312 de 2019, adjuntando como "
+          "soporte el manual del SG-SST y la hoja de vida del profesional responsable.",
+    ],
+  ),
+  SeccionActa(
+    numero: 2,
+    nombre: "Aseguramiento y control de la calidad - Verificación documental",
+    aspectos: [
+      "Los muestreos microbiológicos cumplen con la frecuencia establecida (planta mensual). "
+          "Se cuenta con las actas de toma de muestras con toda la información. En caso de que se "
+          "presenten resultados por fuera de los parámetros, el contratista implementa un plan de "
+          "acción (correctivo y de mejora) con su respectivo seguimiento.",
+      "El laboratorio que realiza la toma de muestras esta previamente certificado y cumple "
+          "con la normatividad ACTUAL y VIGENTE que aplique.",
+      "Se realiza muestreo para análisis microbiológico a materia prima (derivado cárnico o "
+          "lácteo), preparaciones terminadas (proteína o verdura caliente o jugo de fruta), "
+          "frotis de superficie (equipos y/o utensilios), frotis de un manipulador de alimentos, "
+          "un ambiente de la planta y agua potable. Se realiza muestreo para análisis "
+          "fisicoquímico de agua potable.",
+      "Se cuenta con un plan de emergencias diseñado conforme a la estructura documental "
+          "establecida en el Anexo 1: Especificaciones Técnicas Mínimas 2025. Adicionalmente, se "
+          "capacita sobre su contenido al personal y a la PPL, y se ejecuta como mínimo un "
+          "simulacro anual.",
     ],
   ),
 ];

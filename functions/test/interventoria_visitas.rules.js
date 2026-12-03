@@ -75,6 +75,8 @@ test.before(async () => {
         tiposActaHabilitados: [
           "ALCALDIA_PLANTA",
           "ALCALDIA_ESTACION_POLICIA",
+          "ALCALDIA_PLANTA_CALIDAD",
+          "ALCALDIA_PLANTA_SST",
         ],
       }),
     ]);
@@ -233,3 +235,23 @@ test("configurar una empresa no bloquea la corrección de actas históricas", as
   await assertSucceeds(updateDoc(ref, {observacionesGenerales: "Corrección"}));
   await assertFails(updateDoc(ref, {tipoActa: "INFRAESTRUCTURA"}));
 });
+
+for (const tipoActa of ['ALCALDIA_PLANTA_CALIDAD', 'ALCALDIA_PLANTA_SST']) {
+  test(`${tipoActa}: alta y edición solo con acceso y empresa vigentes`, async () => {
+    const id = `TBL_INTERVENTORIA_VISITAS/nueva_${tipoActa}`;
+    await assertSucceeds(setDoc(doc(auth('kary'), id), {
+      empresaId: 'EMP_CFG', centroCostoId: 'planta', faseActa: 'puntajes', tipoActa,
+    }));
+    await assertSucceeds(updateDoc(doc(auth('kary'), id), {
+      'itemsEvaluacion.seccion1.valor': 90,
+    }));
+    await assertFails(setDoc(doc(auth('sin_acceso'), `${id}_sin_acceso`), {
+      empresaId: 'EMP_CFG', centroCostoId: 'planta', tipoActa,
+    }));
+    await assertFails(updateDoc(doc(auth('kary'), id), {empresaId: 'EMP_B'}));
+    await assertFails(setDoc(doc(auth('kary'), `${id}_otra_empresa`), {
+      empresaId: 'EMP_B', centroCostoId: 'planta', tipoActa,
+    }));
+    await assertFails(updateDoc(doc(auth('kary'), id), {tipoActa: 'REGULAR'}));
+  });
+}
