@@ -7,6 +7,7 @@
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 
 import '../services/task_service.dart';
@@ -1052,6 +1053,43 @@ class RutasService {
           ? Timestamp.fromDate(llegadaParadaAt)
           : null,
     }, SetOptions(merge: true));
+  }
+
+  // ─── ETA A LA PRÓXIMA PARADA (TomTom / Google) ────────────────────────────
+
+  /// Tiempo estimado con tráfico del conductor a [parada]. El servidor usa la
+  /// fuente configurada para la empresa y la otra como respaldo.
+  Future<RutaEtaParada> etaProximaParada({
+    required String empresaId,
+    required String conductorId,
+    required double lat,
+    required double lng,
+    required RutaStop parada,
+  }) async {
+    final res = await FirebaseFunctions.instanceFor(region: 'us-central1')
+        .httpsCallable('rutasEtaProximaParada')
+        .call<dynamic>({
+          'empresaId': empresaId,
+          'conductorId': conductorId,
+          'lat': lat,
+          'lng': lng,
+          'destLat': parada.lat,
+          'destLng': parada.lng,
+        });
+    final m = Map<String, dynamic>.from(res.data as Map);
+    final minutos = (m['minutos'] as num).toDouble();
+    final ahora = DateTime.now();
+    return RutaEtaParada(
+      paradaNombre: parada.nombre,
+      horaPlanificada: parada.horaPlanificada,
+      minutos: minutos,
+      demoraMin: (m['demoraMin'] as num?)?.toDouble(),
+      distanciaKm: (m['distanciaKm'] as num?)?.toDouble(),
+      fuente: (m['fuente'] ?? '').toString(),
+      respaldo: m['respaldo'] == true,
+      llegadaEstimada: ahora.add(Duration(seconds: (minutos * 60).round())),
+      consultadoAt: ahora,
+    );
   }
 
   // ─── VISITAS A PARADAS (llegada / salida) ─────────────────────────────────

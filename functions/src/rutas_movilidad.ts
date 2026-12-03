@@ -1616,3 +1616,82 @@ export const rutasMovilidadMedirAhora = functions
       throw new functions.https.HttpsError("internal", String(e));
     }
   });
+
+// ── 3) Callable: ETA del conductor a su próxima parada ──────────────────────
+
+/**
+ * Orden de consulta del ETA: la fuente principal de la empresa y, si falla o
+ * no tiene key, la otra como respaldo.
+ * @param {string} principal Fuente configurada ("google" | "tomtom").
+ * @param {Record<string, string>} keys Keys disponibles por fuente.
+ * @return {string[]} Fuentes a intentar, en orden, solo las que tienen key.
+ */
+export function ordenFuentesEta(
+  principal: string,
+  keys: Record<string, string>,
+): string[] {
+  const p = principal === "tomtom" ? "tomtom" : "google";
+  const s = p === "tomtom" ? "google" : "tomtom";
+  return [p, s].filter((f) => !!keys[f]);
+}
+
+export const rutasEtaProximaParada = functions
+  .region(REGION)
+  .runWith({timeoutSeconds: 60, memory: "256MB"})
+  .https.onCall(async (data, context) => {
+    const empresaId = String(data?.empresaId ?? "").trim();
+    const caller = await requireRutas(context, empresaId, true);
+    const conductorId = String(data?.conductorId ?? "")
+      .replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || caller.userDocId;
+    // 3 min de refresco por conductor ≈ 5 consultas / 15 min.
+    await reserveRequest(context, `rutas-eta:${empresaId}:${conductorId}`, 8);
+
+    const num = (v: unknown): number => Number(v);
+    const origen: PuntoGeo = {lat: num(data?.lat), lng: num(data?.lng)};
+    const destino: PuntoGeo = {
+      lat: num(data?.destLat),
+      lng: num(data?.destLng),
+    };
+    const valido = (p: PuntoGeo) =>
+      Number.isFinite(p.lat) && Number.isFinite(p.lng) &&
+      Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180;
+    if (!valido(origen) || !valido(destino)) {
+      throw new functions.https.HttpsError(
+        "invalid-argument", "Coordenadas inválidas.");
+    }
+
+    const cfgSnap = await db().collection(COL_CONFIG).doc(empresaId).get();
+    const config = cfgSnap.data() ?? {};
+    const keys: Record<string, string> = {
+      google: String(process.env.MOVILIDAD_GOOGLE_API_KEY ?? "").trim(),
+      tomtom: String(process.env.MOVILIDAD_TOMTOM_API_KEY ?? "").trim(),
+    };
+    const fuentes = ordenFuentesEta(String(config.fuente ?? "google"), keys);
+    if (fuentes.length === 0) {
+      throw new functions.https.HttpsError(
+        "failed-precondition", "No hay API key de tráfico configurada.");
+    }
+
+    let ultimoError = "";
+    for (let i = 0; i < fuentes.length; i++) {
+      const f = fuentes[i];
+      const r = f === "tomtom" ?
+        await medirTomTom(origen, destino, keys.tomtom) :
+        await medirGoogle(origen, destino, keys.google);
+      if (r.ok) {
+        return {
+          ok: true,
+          fuente: f,
+          respaldo: i > 0,
+          minutos: r.duracionTraficoMin,
+          minutosSinTrafico: r.duracionSinTraficoMin,
+          demoraMin: r.demoraTraficoMin,
+          distanciaKm: r.distanciaKm,
+          llegadaEstimadaMs: Date.now() + r.duracionTraficoMin * 60000,
+        };
+      }
+      ultimoError = r.errorMsg;
+    }
+    throw new functions.https.HttpsError(
+      "unavailable", `No se pudo estimar el tiempo: ${ultimoError}`);
+  });

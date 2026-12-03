@@ -171,6 +171,7 @@ export {
 export {
   rutasMovilidadTick,
   rutasMovilidadMedirAhora,
+  rutasEtaProximaParada,
 } from "./rutas_movilidad";
 
 // Compras — reporte diario de abastecimiento por grupo y período de consumo.

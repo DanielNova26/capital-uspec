@@ -1176,3 +1176,34 @@ class RutaRolDoc {
     'createdAt': createdAt,
   };
 }
+
+// ══════════════════════════════════════════════════════════════════════════════
+// RutaEtaParada — tiempo estimado (con tráfico) del conductor a su próxima
+// parada. Lo calcula el servidor con TomTom o Google (respaldo).
+// ══════════════════════════════════════════════════════════════════════════════
+
+class RutaEtaParada {
+  final String paradaNombre;
+  final String horaPlanificada;
+  final double minutos;
+  final double? demoraMin;
+  final double? distanciaKm;
+  final String fuente; // tomtom | google
+  final bool respaldo;
+  final DateTime llegadaEstimada;
+  final DateTime consultadoAt;
+
+  const RutaEtaParada({
+    required this.paradaNombre,
+    this.horaPlanificada = '',
+    required this.minutos,
+    this.demoraMin,
+    this.distanciaKm,
+    required this.fuente,
+    this.respaldo = false,
+    required this.llegadaEstimada,
+    required this.consultadoAt,
+  });
+
+  String get fuenteLabel => fuente == 'tomtom' ? 'TomTom' : 'Google';
+}

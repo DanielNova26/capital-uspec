@@ -28,6 +28,7 @@ import 'movilidad/movilidad_screen.dart';
 import 'rutas_conductor_screen.dart';
 import 'rutas_directions_bridge.dart';
 import 'rutas_excel_parser.dart';
+import 'rutas_geocerca.dart';
 import 'rutas_logic.dart';
 import 'rutas_models.dart';
 import 'rutas_service.dart';
@@ -1157,6 +1158,16 @@ class _CentroControlTabState extends State<_CentroControlTab> {
   RutaDirectionsResult? _directions;
   String _directionsError = '';
 
+  // ETA con tráfico a la próxima parada de cada conductor (TomTom/Google).
+  static const _etaCada = Duration(minutes: 3);
+  static const _toleranciaRetrasoMin = 10;
+  final Map<String, RutaEtaParada> _etas = {};
+  Timer? _etaTimer;
+  bool _etaEnCurso = false;
+  List<RutaDoc> _ultRutas = const [];
+  List<RutaUbicacionDoc> _ultUbicaciones = const [];
+  List<RutaVisitaDoc> _ultVisitas = const [];
+
   LatLng get _centroOperaciones => LatLng(
     _config?.origenLat ?? _kCentroOperacionesLat,
     _config?.origenLng ?? _kCentroOperacionesLng,
@@ -1180,8 +1191,80 @@ class _CentroControlTabState extends State<_CentroControlTab> {
 
   @override
   void dispose() {
+    _etaTimer?.cancel();
     _mapController?.dispose();
     super.dispose();
+  }
+
+  void _asegurarEtaTimer() {
+    if (_etaTimer != null) return;
+    _etaTimer = Timer.periodic(_etaCada, (_) => _refrescarEtas());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refrescarEtas());
+  }
+
+  /// Consulta el ETA de los conductores activos (con ubicación de los últimos
+  /// 15 min y una parada pendiente). Una consulta falla en silencio: el
+  /// centro de control sigue mostrando la posición.
+  Future<void> _refrescarEtas() async {
+    if (_etaEnCurso || !mounted) return;
+    _etaEnCurso = true;
+    try {
+      final limite = DateTime.now().subtract(const Duration(minutes: 15));
+      for (final u in _ultUbicaciones.take(20)) {
+        if (u.updatedAt.toDate().isBefore(limite)) {
+          _etas.remove(u.userId);
+          continue;
+        }
+        RutaDoc? ruta;
+        for (final r in _ultRutas) {
+          if (r.id == u.rutaId) ruta = r;
+        }
+        if (ruta == null) continue;
+        final siguiente = GeocercaParadas.proximaParadaPendiente(
+          ruta.stops,
+          _ultVisitas.where((v) => v.userId == u.userId),
+        );
+        if (siguiente == null) {
+          _etas.remove(u.userId);
+          continue;
+        }
+        try {
+          final eta = await _service.etaProximaParada(
+            empresaId: widget.empresaId,
+            conductorId: u.userId,
+            lat: u.lat,
+            lng: u.lng,
+            parada: siguiente,
+          );
+          _etas[u.userId] = eta;
+        } catch (_) {}
+        if (!mounted) return;
+      }
+      if (mounted) setState(() {});
+    } finally {
+      _etaEnCurso = false;
+    }
+  }
+
+  /// Línea de ETA del conductor y si va a llegar tarde. Null sin ETA vigente.
+  ({String texto, bool retraso})? _lineaEta(RutaUbicacionDoc u) {
+    final e = _etas[u.userId];
+    if (e == null) return null;
+    final hm = DateFormat('HH:mm');
+    final min = e.minutos.round();
+    final desfase = GeocercaParadas.desfaseMinutos(
+      e.horaPlanificada,
+      e.llegadaEstimada,
+    );
+    final retraso = desfase != null && desfase > _toleranciaRetrasoMin;
+    final partes = <String>[
+      'Próxima: ${e.paradaNombre} · ~$min min (${hm.format(e.llegadaEstimada)}) · ${e.fuenteLabel}${e.respaldo ? ' (respaldo)' : ''}',
+      if (desfase != null && desfase > 0)
+        'llegaría $desfase min tarde (plan ${e.horaPlanificada})'
+      else if (desfase != null)
+        'llega a tiempo (plan ${e.horaPlanificada})',
+    ];
+    return (texto: partes.join(' · '), retraso: retraso);
   }
 
   @override
@@ -1208,37 +1291,47 @@ class _CentroControlTabState extends State<_CentroControlTab> {
         }
 
         final selected = _selectedRuta(rutas);
-        return StreamBuilder<List<RutaUbicacionDoc>>(
-          stream: _service.streamUbicaciones(widget.empresaId),
-          builder: (context, locSnap) {
-            final ubicaciones = locSnap.data ?? const <RutaUbicacionDoc>[];
-            return Padding(
-              padding: const EdgeInsets.all(12),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 980;
-                  final map = _buildMap(rutas, selected, ubicaciones);
-                  final panel = _buildPanel(rutas, selected, ubicaciones);
-                  if (wide) {
-                    return Row(
+        return StreamBuilder<List<RutaVisitaDoc>>(
+          stream: _service.streamVisitasDelDia(
+            widget.empresaId,
+            RutasLogic.fechaKey(DateTime.now()),
+          ),
+          builder: (context, visSnap) => StreamBuilder<List<RutaUbicacionDoc>>(
+            stream: _service.streamUbicaciones(widget.empresaId),
+            builder: (context, locSnap) {
+              final ubicaciones = locSnap.data ?? const <RutaUbicacionDoc>[];
+              _ultRutas = rutas;
+              _ultUbicaciones = ubicaciones;
+              _ultVisitas = visSnap.data ?? const <RutaVisitaDoc>[];
+              _asegurarEtaTimer();
+              return Padding(
+                padding: const EdgeInsets.all(12),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= 980;
+                    final map = _buildMap(rutas, selected, ubicaciones);
+                    final panel = _buildPanel(rutas, selected, ubicaciones);
+                    if (wide) {
+                      return Row(
+                        children: [
+                          Expanded(child: map),
+                          const SizedBox(width: 12),
+                          SizedBox(width: 380, child: panel),
+                        ],
+                      );
+                    }
+                    return Column(
                       children: [
-                        Expanded(child: map),
-                        const SizedBox(width: 12),
-                        SizedBox(width: 380, child: panel),
+                        SizedBox(height: 360, child: map),
+                        const SizedBox(height: 12),
+                        Expanded(child: panel),
                       ],
                     );
-                  }
-                  return Column(
-                    children: [
-                      SizedBox(height: 360, child: map),
-                      const SizedBox(height: 12),
-                      Expanded(child: panel),
-                    ],
-                  );
-                },
-              ),
-            );
-          },
+                  },
+                ),
+              );
+            },
+          ),
         );
       },
     );
@@ -1684,16 +1777,36 @@ class _CentroControlTabState extends State<_CentroControlTab> {
                             : FontWeight.normal,
                       ),
                     ),
-                    subtitle: Text(
-                      [
-                        if (u.rutaCodigo.isNotEmpty) u.rutaCodigo,
-                        if (u.vehiculo.isNotEmpty) u.vehiculo,
-                        if (u.enParada && u.paradaNombre.isNotEmpty)
-                          'En sitio: ${u.paradaNombre}${u.llegadaParadaAt == null ? '' : ' desde ${DateFormat('HH:mm').format(u.llegadaParadaAt!.toDate())}'}',
-                        'GPS ${u.lat.toStringAsFixed(5)}, ${u.lng.toStringAsFixed(5)}',
-                        DateFormat('dd/MM HH:mm').format(u.updatedAt.toDate()),
-                      ].join(' · '),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          [
+                            if (u.rutaCodigo.isNotEmpty) u.rutaCodigo,
+                            if (u.vehiculo.isNotEmpty) u.vehiculo,
+                            if (u.enParada && u.paradaNombre.isNotEmpty)
+                              'En sitio: ${u.paradaNombre}${u.llegadaParadaAt == null ? '' : ' desde ${DateFormat('HH:mm').format(u.llegadaParadaAt!.toDate())}'}',
+                            'GPS ${u.lat.toStringAsFixed(5)}, ${u.lng.toStringAsFixed(5)}',
+                            DateFormat(
+                              'dd/MM HH:mm',
+                            ).format(u.updatedAt.toDate()),
+                          ].join(' · '),
+                        ),
+                        if (_lineaEta(u) case final eta?)
+                          Text(
+                            eta.texto,
+                            style: TextStyle(
+                              fontWeight: eta.retraso
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                              color: eta.retraso
+                                  ? Colors.deepOrange
+                                  : Colors.green.shade700,
+                            ),
+                          ),
+                      ],
                     ),
+                    isThreeLine: _lineaEta(u) != null,
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -3621,7 +3734,10 @@ class _UsoAppRutasTabState extends State<_UsoAppRutasTab> {
                       hintText: 'Buscar conductor o ayudante',
                       border: OutlineInputBorder(),
                     ),
-                    onChanged: debounceBusqueda(this, (value) => setState(() => _query = value)),
+                    onChanged: debounceBusqueda(
+                      this,
+                      (value) => setState(() => _query = value),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Expanded(

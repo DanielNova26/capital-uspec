@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:todo/rutas/rutas_geocerca.dart';
 import 'package:todo/rutas/rutas_models.dart';
@@ -151,5 +152,45 @@ void main() {
     expect(s.horaPlanificada, '07:30');
     expect(s.toMap()['horaPlanificada'], '07:30');
     expect(RutaStop.fromMap({'nombre': 'Y'}).horaPlanificada, '');
+  });
+
+  group('próxima parada pendiente', () {
+    RutaVisitaDoc visita(String parada) => RutaVisitaDoc(
+      empresaId: 'E',
+      userId: 'U',
+      fecha: '2026-12-03',
+      paradaNombre: parada,
+      llegadaAt: Timestamp.fromDate(t0),
+    );
+
+    test('es la primera por orden sin visita, aunque la visita siga abierta', () {
+      expect(
+        GeocercaParadas.proximaParadaPendiente(stops, const [])?.nombre,
+        'A',
+      );
+      expect(
+        GeocercaParadas.proximaParadaPendiente(stops, [visita('A')])?.nombre,
+        'B',
+      );
+      expect(
+        GeocercaParadas.proximaParadaPendiente(stops, [
+          visita('A'),
+          visita('B'),
+        ]),
+        isNull,
+      );
+    });
+
+    test('ignora paradas sin coordenadas y respeta el orden', () {
+      final mezcla = [
+        const RutaStop(nombre: 'Sin geo', orden: 0),
+        b,
+        a.copyWith(orden: 5),
+      ];
+      expect(
+        GeocercaParadas.proximaParadaPendiente(mezcla, const [])?.nombre,
+        'B',
+      );
+    });
   });
 }

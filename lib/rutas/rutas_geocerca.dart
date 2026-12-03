@@ -153,6 +153,21 @@ class GeocercaParadas {
     return eventos;
   }
 
+  /// Primera parada (por orden) con coordenadas que el conductor aún no ha
+  /// visitado hoy. Una visita abierta cuenta como visitada: la próxima es la
+  /// siguiente. Null si ya pasó por todas.
+  static RutaStop? proximaParadaPendiente(
+    List<RutaStop> stops,
+    Iterable<RutaVisitaDoc> visitas,
+  ) {
+    final visitadas = visitas.map((v) => v.paradaNombre).toSet();
+    final ordenadas = [...stops]..sort((a, b) => a.orden.compareTo(b.orden));
+    for (final s in ordenadas) {
+      if (s.geocodificada && !visitadas.contains(s.nombre)) return s;
+    }
+    return null;
+  }
+
   /// Minutos de desfase de la llegada [real] contra la hora planificada
   /// "HH:mm" de la parada. Positivo = tarde, negativo = temprano, null si la
   /// parada no tiene hora planificada válida.

@@ -13649,3 +13649,10 @@ Acta: «La reunión se inició a las 2026_10_15 18_27». Código: `functions/src
 - El rastreo ahora usa filtro de 30 m y envío cada 20 s (antes 80 m y 30 s): más precisión, algo más de batería.
 - Reanuda la visita abierta si la app se reinicia dentro de una parada. Limitación: el rastreo corre con la app abierta; sin servicio en segundo plano, con la pantalla bloqueada puede perder la salida (se cierra con la última lectura dentro).
 - Sin verificar en dispositivo: Android, iOS y Web (solo pruebas unitarias y análisis).
+
+## Claude · 3 dic 2026 · Rutas: ETA con TomTom/Google y aviso de retraso
+
+- Nueva Cloud Function `rutasEtaProximaParada` (`functions/src/rutas_movilidad.ts`): tiempo con tráfico del conductor a su próxima parada. Usa la fuente de `TBL_RUTAS_MOV_CONFIG.fuente` (TomTom o Google) y la otra de respaldo si falla o no tiene key; reutiliza las keys del estudio de movilidad (`MOVILIDAD_TOMTOM_API_KEY` / `MOVILIDAD_GOOGLE_API_KEY`). Solo administración de Rutas; límite de 8 consultas por conductor cada 15 min.
+- Centro de control: cada 3 min consulta a los conductores con ubicación de los últimos 15 min. Próxima parada = primera por orden sin visita hoy. Muestra «Próxima: X · ~N min (HH:mm) · TomTom» y, con hora planificada, «llegaría N min tarde» en naranja si pasa de 10 min.
+- **Pendiente publicar:** `firebase deploy --only functions:rutasEtaProximaParada` (y las reglas de `TBL_RUTAS_VISITAS`). Sin la función desplegada el centro de control sigue igual, sin ETA.
+- Costo: ~20 consultas/hora por conductor activo mientras el centro de control esté abierto. Sin verificar con claves reales ni en Web/Android/iOS.
