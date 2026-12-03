@@ -1257,6 +1257,75 @@ class _CentroControlTabState extends State<_CentroControlTab> {
 
   String _driverValue(RutaUbicacionDoc u) => 'driver:${u.id}';
 
+  /// Llegada, salida y tiempo en sitio de cada parada del conductor hoy.
+  Future<void> _verVisitasConductor(RutaUbicacionDoc u) {
+    final hoy = RutasLogic.fechaKey(DateTime.now());
+    final hm = DateFormat('HH:mm');
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Paradas de hoy · ${u.conductorNombre.isEmpty ? u.userId : u.conductorNombre}',
+        ),
+        content: SizedBox(
+          width: 480,
+          child: StreamBuilder<List<RutaVisitaDoc>>(
+            stream: _service.streamVisitasDelDia(widget.empresaId, hoy),
+            builder: (context, snap) {
+              if (snap.hasError) {
+                return const Text('No se pudieron cargar las visitas.');
+              }
+              if (!snap.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final visitas = snap.data!
+                  .where((v) => v.userId == u.userId)
+                  .toList();
+              if (visitas.isEmpty) {
+                return const Text('Aún no hay llegadas registradas hoy.');
+              }
+              return ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final v in visitas)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        v.abierta ? Icons.place : Icons.check_circle_outline,
+                        color: v.abierta ? kRutasColor : Colors.green,
+                      ),
+                      title: Text(v.paradaNombre),
+                      subtitle: Text(
+                        [
+                          'Llegó ${hm.format(v.llegadaAt.toDate())}',
+                          v.abierta
+                              ? 'en sitio'
+                              : 'salió ${hm.format(v.salidaAt!.toDate())} · ${v.minutosEnSitio ?? 0} min',
+                          if (v.desfaseMinutos != null)
+                            v.desfaseMinutos! > 0
+                                ? '${v.desfaseMinutos} min tarde'
+                                : v.desfaseMinutos! < 0
+                                ? '${-v.desfaseMinutos!} min antes'
+                                : 'a la hora',
+                        ].join(' · '),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+  }
+
   RutaUbicacionDoc? _selectedDriver(List<RutaUbicacionDoc> ubicaciones) {
     if (!_origenId.startsWith('driver:')) return null;
     for (final u in ubicaciones) {
@@ -1394,6 +1463,8 @@ class _CentroControlTabState extends State<_CentroControlTab> {
             title: u.conductorNombre.isEmpty ? u.userId : u.conductorNombre,
             snippet: [
               if (u.rutaCodigo.isNotEmpty) u.rutaCodigo,
+              if (u.enParada && u.paradaNombre.isNotEmpty)
+                'En ${u.paradaNombre}${u.llegadaParadaAt == null ? '' : ' desde ${DateFormat('HH:mm').format(u.llegadaParadaAt!.toDate())}'}',
               DateFormat('HH:mm').format(u.updatedAt.toDate()),
             ].join(' · '),
           ),
@@ -1617,14 +1688,27 @@ class _CentroControlTabState extends State<_CentroControlTab> {
                       [
                         if (u.rutaCodigo.isNotEmpty) u.rutaCodigo,
                         if (u.vehiculo.isNotEmpty) u.vehiculo,
+                        if (u.enParada && u.paradaNombre.isNotEmpty)
+                          'En sitio: ${u.paradaNombre}${u.llegadaParadaAt == null ? '' : ' desde ${DateFormat('HH:mm').format(u.llegadaParadaAt!.toDate())}'}',
                         'GPS ${u.lat.toStringAsFixed(5)}, ${u.lng.toStringAsFixed(5)}',
                         DateFormat('dd/MM HH:mm').format(u.updatedAt.toDate()),
                       ].join(' · '),
                     ),
-                    trailing: IconButton(
-                      tooltip: 'Ver conductor en mapa',
-                      onPressed: () => _enfocarConductor(u, rutas, ubicaciones),
-                      icon: const Icon(Icons.center_focus_strong),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Tiempos por parada (hoy)',
+                          onPressed: () => _verVisitasConductor(u),
+                          icon: const Icon(Icons.timer_outlined),
+                        ),
+                        IconButton(
+                          tooltip: 'Ver conductor en mapa',
+                          onPressed: () =>
+                              _enfocarConductor(u, rutas, ubicaciones),
+                          icon: const Icon(Icons.center_focus_strong),
+                        ),
+                      ],
                     ),
                     onTap: () => _enfocarConductor(u, rutas, ubicaciones),
                   );

@@ -17,6 +17,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:todo/services/company_branding_service.dart';
 
+import 'rutas_geocerca.dart';
 import 'rutas_image_analysis.dart';
 import 'rutas_logic.dart';
 import 'rutas_models.dart';
@@ -77,6 +78,8 @@ class _ConductorHomeScreenState extends State<ConductorHomeScreen>
   StreamSubscription<Position>? _trackingSub;
   DateTime? _lastTrackingReportAt;
   bool _trackingActivo = false;
+  GeocercaParadas? _geocerca;
+  String? _visitaAbiertaId;
   Future<Uint8List?>? _logoEmpresaFuture;
   Uint8List? _logoEmpresaBytes;
 
@@ -151,6 +154,8 @@ class _ConductorHomeScreenState extends State<ConductorHomeScreen>
       _asig = asig;
       _ruta = ruta;
       _meal = RutasLogic.comidaPorHora(DateTime.now(), cfg);
+      _geocerca = GeocercaParadas(radioMetros: cfg.radioValidacionMetros);
+      await _restaurarVisitaAbierta(ruta);
       setState(() => _loading = false);
       // El conductor no necesita pulsar ubicación: al entrar se obtiene una
       // posición fresca, se selecciona el establecimiento y se reporta al mapa.
@@ -191,6 +196,7 @@ class _ConductorHomeScreenState extends State<ConductorHomeScreen>
         _stopIndex = idx;
       });
       if (pos != null) {
+        await _evaluarGeocerca(pos);
         final reportStop = idx >= 0 && idx < ruta.stops.length
             ? ruta.stops[idx]
             : null;
@@ -238,14 +244,18 @@ class _ConductorHomeScreenState extends State<ConductorHomeScreen>
 
       const settings = LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 80,
+        distanceFilter: 30,
       );
       _trackingSub = Geolocator.getPositionStream(locationSettings: settings)
           .listen(
             (pos) async {
+              // La geocerca ve TODAS las lecturas: la salida necesita dos
+              // lecturas seguidas fuera y no debe depender del límite de
+              // envío a Firestore.
+              await _evaluarGeocerca(pos);
               final last = _lastTrackingReportAt;
               final now = DateTime.now();
-              if (last != null && now.difference(last).inSeconds < 30) return;
+              if (last != null && now.difference(last).inSeconds < 20) return;
               _lastTrackingReportAt = now;
               await _procesarUbicacionSeguimiento(pos);
             },
@@ -311,8 +321,72 @@ class _ConductorHomeScreenState extends State<ConductorHomeScreen>
         ruta: _ruta,
         asignacion: _asig,
         parada: stop,
+        enParada: _geocerca?.enParada ?? false,
+        llegadaParadaAt: _geocerca?.llegadaAt,
       );
     } catch (_) {}
+  }
+
+  /// Retoma una visita abierta de hoy (la app se cerró dentro de la parada).
+  Future<void> _restaurarVisitaAbierta(RutaDoc ruta) async {
+    try {
+      final v = await _service.visitaAbiertaDelConductor(
+        empresaId: widget.empresaId,
+        userId: widget.userId,
+        fecha: RutasLogic.fechaKey(DateTime.now()),
+      );
+      if (v == null || v.rutaId != ruta.id) return;
+      final idx = ruta.stops.indexWhere((s) => s.nombre == v.paradaNombre);
+      if (idx < 0) return;
+      _visitaAbiertaId = v.id;
+      _geocerca?.restaurar(stopIndex: idx, llegadaAt: v.llegadaAt.toDate());
+    } catch (_) {}
+  }
+
+  /// Detecta llegada/salida de paradas y las persiste. Nunca interrumpe el
+  /// rastreo: un fallo de red se descarta y la lectura siguiente reintenta
+  /// la salida (la llegada ya quedó registrada).
+  Future<void> _evaluarGeocerca(Position pos) async {
+    final ruta = _ruta;
+    final geo = _geocerca;
+    if (ruta == null || geo == null) return;
+    final eventos = geo.procesar(
+      stops: ruta.stops,
+      lat: pos.latitude,
+      lng: pos.longitude,
+      precisionMetros: pos.accuracy,
+      ahora: DateTime.now(),
+    );
+    for (final e in eventos) {
+      try {
+        if (e.tipo == GeocercaTipo.llegada) {
+          _visitaAbiertaId = await _service.registrarLlegadaParada(
+            empresaId: widget.empresaId,
+            userId: widget.userId,
+            parada: e.stop,
+            llegada: e.at,
+            distanciaMetros: e.distanciaMetros,
+            ruta: ruta,
+            asignacion: _asig,
+          );
+        } else {
+          final id = _visitaAbiertaId;
+          final llegada = e.llegadaAt;
+          if (id != null && llegada != null) {
+            await _service.registrarSalidaParada(
+              visitaId: id,
+              llegada: llegada,
+              salida: e.at,
+            );
+          }
+          _visitaAbiertaId = null;
+        }
+      } catch (_) {}
+    }
+    if (eventos.isNotEmpty) {
+      // El mapa del centro de control debe reflejar de inmediato el cambio.
+      await _procesarUbicacionSeguimiento(pos);
+    }
   }
 
   Future<bool> _recargarComidasPunto() async {

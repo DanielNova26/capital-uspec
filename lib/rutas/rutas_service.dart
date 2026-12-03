@@ -11,6 +11,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 
 import '../services/task_service.dart';
 import 'rutas_excel_parser.dart';
+import 'rutas_geocerca.dart';
 import 'rutas_logic.dart';
 import 'rutas_models.dart';
 
@@ -71,6 +72,7 @@ class RutasService {
   static const String _cResumen = 'TBL_RUTAS_RESUMEN_DIARIO';
   static const String _cRoles = 'TBL_RUTAS_ROLES';
   static const String _cUbicaciones = 'TBL_RUTAS_UBICACIONES';
+  static const String _cVisitas = 'TBL_RUTAS_VISITAS';
   static const String _cVehiculos = 'TBL_RUTAS_PLACAS';
   static const String _cEstablecimientos = 'TBL_RUTAS_ESTABLECIMIENTOS';
 
@@ -1024,6 +1026,8 @@ class RutasService {
     RutaStop? parada,
     double? precisionMetros,
     String direccion = '',
+    bool enParada = false,
+    DateTime? llegadaParadaAt,
   }) async {
     final eid = empresaId.trim();
     final uid = userId.trim();
@@ -1043,7 +1047,108 @@ class RutasService {
       'precisionMetros': precisionMetros,
       'direccion': direccion,
       'updatedAt': Timestamp.now(),
+      'enParada': enParada,
+      'llegadaParadaAt': enParada && llegadaParadaAt != null
+          ? Timestamp.fromDate(llegadaParadaAt)
+          : null,
     }, SetOptions(merge: true));
+  }
+
+  // ─── VISITAS A PARADAS (llegada / salida) ─────────────────────────────────
+
+  /// Visitas de un día (yyyy-MM-dd) de la empresa, para el centro de control.
+  /// Solo igualdades: no requiere índice compuesto.
+  Stream<List<RutaVisitaDoc>> streamVisitasDelDia(
+    String empresaId,
+    String fecha,
+  ) => _db
+      .collection(_cVisitas)
+      .where('empresaId', isEqualTo: empresaId)
+      .where('fecha', isEqualTo: fecha)
+      .snapshots()
+      .map((s) {
+        final list = s.docs
+            .map((d) => RutaVisitaDoc.fromMap(d.id, d.data()))
+            .toList();
+        list.sort((a, b) => a.llegadaAt.compareTo(b.llegadaAt));
+        return list;
+      });
+
+  /// Visita todavía abierta (sin salida) del conductor en [fecha], para
+  /// reanudar el rastreo si la app se reinició dentro de una parada.
+  Future<RutaVisitaDoc?> visitaAbiertaDelConductor({
+    required String empresaId,
+    required String userId,
+    required String fecha,
+  }) async {
+    final snap = await _db
+        .collection(_cVisitas)
+        .where('empresaId', isEqualTo: empresaId)
+        .where('userId', isEqualTo: userId)
+        .where('fecha', isEqualTo: fecha)
+        .get();
+    RutaVisitaDoc? abierta;
+    for (final d in snap.docs) {
+      final v = RutaVisitaDoc.fromMap(d.id, d.data());
+      if (!v.abierta) continue;
+      if (abierta == null || v.llegadaAt.compareTo(abierta.llegadaAt) > 0) {
+        abierta = v;
+      }
+    }
+    return abierta;
+  }
+
+  /// Registra la llegada a una parada y devuelve el id de la visita.
+  Future<String> registrarLlegadaParada({
+    required String empresaId,
+    required String userId,
+    required RutaStop parada,
+    required DateTime llegada,
+    double? distanciaMetros,
+    RutaDoc? ruta,
+    RutaAsignacionDoc? asignacion,
+  }) async {
+    final eid = empresaId.trim();
+    final uid = userId.trim();
+    final id = '${eid}__${uid}__${llegada.millisecondsSinceEpoch}'.replaceAll(
+      RegExp(r'[^A-Za-z0-9_-]+'),
+      '_',
+    );
+    final visita = RutaVisitaDoc(
+      id: id,
+      empresaId: eid,
+      userId: uid,
+      rutaId: ruta?.id ?? asignacion?.rutaId ?? '',
+      rutaCodigo: ruta?.codigo ?? asignacion?.rutaCodigo ?? '',
+      conductorNombre: asignacion?.conductorNombre ?? '',
+      vehiculo: asignacion?.vehiculo ?? '',
+      fecha: RutasLogic.fechaKey(llegada),
+      paradaNombre: parada.nombre,
+      paradaOrden: parada.orden,
+      llegadaAt: Timestamp.fromDate(llegada),
+      distanciaLlegadaMetros: distanciaMetros,
+      horaPlanificada: parada.horaPlanificada,
+      desfaseMinutos: GeocercaParadas.desfaseMinutos(
+        parada.horaPlanificada,
+        llegada,
+      ),
+    );
+    await _db.collection(_cVisitas).doc(id).set(visita.toMap());
+    return id;
+  }
+
+  /// Cierra la visita con la hora de salida y los minutos en sitio.
+  Future<void> registrarSalidaParada({
+    required String visitaId,
+    required DateTime llegada,
+    required DateTime salida,
+  }) async {
+    final seg = salida.difference(llegada).inSeconds;
+    final minutos = seg <= 0 ? 0 : (seg / 60.0).round();
+    await _db.collection(_cVisitas).doc(visitaId).update({
+      'salidaAt': Timestamp.fromDate(salida),
+      'minutosEnSitio': minutos,
+    });
   }
 
   // ─── CONFIG ──────────────────────────────────────────────────────────────

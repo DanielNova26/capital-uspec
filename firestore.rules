@@ -2439,6 +2439,26 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Visitas a paradas (llegada/salida por geocerca): las escribe el propio
+    // conductor desde el rastreo; la lee el centro de control y cada quien las
+    // suyas. La salida solo completa la visita, no cambia de dueño ni empresa.
+    match /TBL_RUTAS_VISITAS/{docId} {
+      allow get: if resource == null
+        || (resource.data.userId == request.auth.token.userDocId
+          && belongsToCompany(resource.data.empresaId))
+        || administraRutas(resource.data.empresaId);
+      allow list: if (resource.data.userId == request.auth.token.userDocId
+          && belongsToCompany(resource.data.empresaId))
+        || administraRutas(resource.data.empresaId);
+      allow create: if request.resource.data.userId == request.auth.token.userDocId
+        && participaEnRutas(request.resource.data.empresaId);
+      allow update: if resource.data.userId == request.auth.token.userDocId
+        && request.resource.data.userId == resource.data.userId
+        && empresaSeConserva()
+        && participaEnRutas(resource.data.empresaId);
+      allow delete: if desarrolloRutas(resource.data.empresaId);
+    }
+
     // Estudio de movilidad: la configuración guarda las claves de Google y
     // TomTom. Todo es de Administración de Rutas; las mediciones y corridas
     // las escribe la Cloud Function.

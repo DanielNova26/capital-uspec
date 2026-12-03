@@ -107,6 +107,10 @@ class RutaStop {
   final double? distanciaCentroKm;
   final String rangoDistancia;
 
+  /// Hora planificada de llegada "HH:mm" (opcional). Con ella se mide el
+  /// desfase de cada llegada real.
+  final String horaPlanificada;
+
   const RutaStop({
     required this.nombre,
     this.direccionRaw = '',
@@ -116,6 +120,7 @@ class RutaStop {
     this.orden = 0,
     this.distanciaCentroKm,
     this.rangoDistancia = '',
+    this.horaPlanificada = '',
   });
 
   bool get geocodificada => lat != null && lng != null;
@@ -138,6 +143,7 @@ class RutaStop {
           m['distanceKm'],
     ),
     rangoDistancia: (m['rangoDistancia'] ?? m['rango'] ?? '').toString(),
+    horaPlanificada: (m['horaPlanificada'] ?? '').toString(),
   );
 
   Map<String, dynamic> toMap() => {
@@ -149,6 +155,7 @@ class RutaStop {
     'orden': orden,
     'distanciaCentroKm': distanciaCentroKm,
     'rangoDistancia': rangoDistancia,
+    'horaPlanificada': horaPlanificada,
   };
 
   RutaStop copyWith({
@@ -160,6 +167,7 @@ class RutaStop {
     int? orden,
     double? distanciaCentroKm,
     String? rangoDistancia,
+    String? horaPlanificada,
     bool clearGeo = false,
   }) => RutaStop(
     nombre: nombre ?? this.nombre,
@@ -170,6 +178,7 @@ class RutaStop {
     orden: orden ?? this.orden,
     distanciaCentroKm: distanciaCentroKm ?? this.distanciaCentroKm,
     rangoDistancia: rangoDistancia ?? this.rangoDistancia,
+    horaPlanificada: horaPlanificada ?? this.horaPlanificada,
   );
 }
 
@@ -396,6 +405,10 @@ class RutaUbicacionDoc {
   final String direccion;
   final Timestamp updatedAt;
 
+  /// true mientras el conductor está dentro de la geocerca de [paradaNombre].
+  final bool enParada;
+  final Timestamp? llegadaParadaAt;
+
   const RutaUbicacionDoc({
     this.id = '',
     required this.empresaId,
@@ -411,6 +424,8 @@ class RutaUbicacionDoc {
     this.precisionMetros,
     this.direccion = '',
     required this.updatedAt,
+    this.enParada = false,
+    this.llegadaParadaAt,
   });
 
   factory RutaUbicacionDoc.fromMap(String id, Map<String, dynamic> m) =>
@@ -429,6 +444,8 @@ class RutaUbicacionDoc {
         precisionMetros: _asDouble(m['precisionMetros']),
         direccion: (m['direccion'] ?? '').toString(),
         updatedAt: m['updatedAt'] as Timestamp? ?? Timestamp.now(),
+        enParada: m['enParada'] as bool? ?? false,
+        llegadaParadaAt: m['llegadaParadaAt'] as Timestamp?,
       );
 
   Map<String, dynamic> toMap() => {
@@ -445,6 +462,96 @@ class RutaUbicacionDoc {
     'precisionMetros': precisionMetros,
     'direccion': direccion,
     'updatedAt': updatedAt,
+    'enParada': enParada,
+    'llegadaParadaAt': llegadaParadaAt,
+  };
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// RutaVisitaDoc — colección TBL_RUTAS_VISITAS
+// Una visita = una permanencia del conductor dentro de la geocerca de una
+// parada: hora de llegada, hora de salida y tiempo en sitio. Se genera sola
+// con el rastreo GPS; no se edita a mano.
+// ══════════════════════════════════════════════════════════════════════════════
+
+class RutaVisitaDoc {
+  final String id;
+  final String empresaId;
+  final String userId;
+  final String rutaId;
+  final String rutaCodigo;
+  final String conductorNombre;
+  final String vehiculo;
+  final String fecha; // yyyy-MM-dd
+  final String paradaNombre;
+  final int paradaOrden;
+  final Timestamp llegadaAt;
+  final Timestamp? salidaAt;
+  final int? minutosEnSitio;
+  final double? distanciaLlegadaMetros;
+  final String horaPlanificada;
+
+  /// Minutos de desfase de la llegada contra [horaPlanificada]
+  /// (positivo = tarde). Null si la parada no tiene hora planificada.
+  final int? desfaseMinutos;
+
+  const RutaVisitaDoc({
+    this.id = '',
+    required this.empresaId,
+    required this.userId,
+    this.rutaId = '',
+    this.rutaCodigo = '',
+    this.conductorNombre = '',
+    this.vehiculo = '',
+    required this.fecha,
+    required this.paradaNombre,
+    this.paradaOrden = 0,
+    required this.llegadaAt,
+    this.salidaAt,
+    this.minutosEnSitio,
+    this.distanciaLlegadaMetros,
+    this.horaPlanificada = '',
+    this.desfaseMinutos,
+  });
+
+  bool get abierta => salidaAt == null;
+
+  factory RutaVisitaDoc.fromMap(String id, Map<String, dynamic> m) =>
+      RutaVisitaDoc(
+        id: id,
+        empresaId: (m['empresaId'] ?? '').toString(),
+        userId: (m['userId'] ?? '').toString(),
+        rutaId: (m['rutaId'] ?? '').toString(),
+        rutaCodigo: (m['rutaCodigo'] ?? '').toString(),
+        conductorNombre: (m['conductorNombre'] ?? '').toString(),
+        vehiculo: (m['vehiculo'] ?? '').toString(),
+        fecha: (m['fecha'] ?? '').toString(),
+        paradaNombre: (m['paradaNombre'] ?? '').toString(),
+        paradaOrden: (m['paradaOrden'] as num?)?.toInt() ?? 0,
+        llegadaAt: m['llegadaAt'] as Timestamp? ?? Timestamp.now(),
+        salidaAt: m['salidaAt'] as Timestamp?,
+        minutosEnSitio: (m['minutosEnSitio'] as num?)?.toInt(),
+        distanciaLlegadaMetros: _asDouble(m['distanciaLlegadaMetros']),
+        horaPlanificada: (m['horaPlanificada'] ?? '').toString(),
+        desfaseMinutos: (m['desfaseMinutos'] as num?)?.toInt(),
+      );
+
+  Map<String, dynamic> toMap() => {
+    'empresaId': empresaId,
+    'userId': userId,
+    'rutaId': rutaId,
+    'rutaCodigo': rutaCodigo,
+    'conductorNombre': conductorNombre,
+    'vehiculo': vehiculo,
+    'fecha': fecha,
+    'paradaNombre': paradaNombre,
+    'paradaOrden': paradaOrden,
+    'llegadaAt': llegadaAt,
+    'salidaAt': salidaAt,
+    'minutosEnSitio': minutosEnSitio,
+    'distanciaLlegadaMetros': distanciaLlegadaMetros,
+    'horaPlanificada': horaPlanificada,
+    'desfaseMinutos': desfaseMinutos,
   };
 }
 
