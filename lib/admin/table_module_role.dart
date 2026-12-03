@@ -200,8 +200,8 @@ const visitasTableRoles = TableModuleRoleConfig(
         'Firma el acta desde su propio módulo cuando el profesional lo '
         'designa en la visita.',
     kVisitasRolCoordinador:
-        'Consulta las visitas de los profesionales de los grupos que '
-        'coordina, sin programar ni diligenciar.',
+        'Hace sus propias visitas, consulta las de sus grupos y programa '
+        'solo para los integrantes y establecimientos de los grupos que coordina.',
     kVisitasRolProfesional:
         'Hace las visitas de su área: las inicia, diligencia el formato y la '
         'cierra el día programado.',

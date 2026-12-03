@@ -48,6 +48,7 @@ Future<int> programarVisitas(
   required String jefeNombre,
   required bool esDesarrollador,
   required DateTime diaInicial,
+  String? rol,
 }) async {
   final angosta = MediaQuery.of(context).size.width < 720;
   final dialogo = _ProgramarVisitasDialog(
@@ -55,6 +56,7 @@ Future<int> programarVisitas(
     empresaId: empresaId,
     jefeId: jefeId,
     jefeNombre: jefeNombre,
+    rol: rol,
     esDesarrollador: esDesarrollador,
     diaInicial: diaInicial,
     pantallaCompleta: angosta,
@@ -72,6 +74,7 @@ class _ProgramarVisitasDialog extends StatefulWidget {
   final String empresaId;
   final String jefeId;
   final String jefeNombre;
+  final String? rol;
 
   /// Ve y programa todos los departamentos (Desarrollo y Gerencia).
   final bool esDesarrollador;
@@ -83,6 +86,7 @@ class _ProgramarVisitasDialog extends StatefulWidget {
     required this.empresaId,
     required this.jefeId,
     required this.jefeNombre,
+    required this.rol,
     required this.esDesarrollador,
     required this.diaInicial,
     required this.pantallaCompleta,
@@ -141,7 +145,9 @@ class _ProgramarVisitasDialogState extends State<_ProgramarVisitasDialog> {
       final centros = await widget.svc.centrosDeEmpresa(widget.empresaId);
       final grupos = await widget.svc.gruposDeEmpresa(
         widget.empresaId,
-        areaId: widget.esDesarrollador ? null : areaJefe,
+        areaId: widget.esDesarrollador || widget.rol == kVisitasRolCoordinador
+            ? null
+            : areaJefe,
       );
       final areas = await widget.svc.areasDeEmpresa(widget.empresaId);
       List<VisitaUbicacion>? ubicaciones;
@@ -155,7 +161,15 @@ class _ProgramarVisitasDialogState extends State<_ProgramarVisitasDialog> {
         _equipo = equipo;
         _areaJefe = areaJefe;
         _centros = centros;
-        _grupos = grupos;
+        _grupos = widget.rol == kVisitasRolCoordinador
+            ? grupos
+                  .where(
+                    (g) =>
+                        g.empresaId == widget.empresaId &&
+                        g.coordinadorIds.contains(widget.jefeId),
+                  )
+                  .toList()
+            : grupos;
         _areas = areas;
         _ubicaciones = ubicaciones;
         _cargando = false;
@@ -185,13 +199,22 @@ class _ProgramarVisitasDialogState extends State<_ProgramarVisitasDialog> {
     for (final p in _equipo)
       if (visitasRolEjecuta(p.rol) &&
           p.rolAreaId.isNotEmpty &&
-          (widget.esDesarrollador || p.rolAreaId == _areaJefe))
+          (widget.rol == kVisitasRolCoordinador
+              ? p.tieneAcceso &&
+                    p.id != widget.jefeId &&
+                    _grupos.any(
+                      (g) =>
+                          g.areaId == p.rolAreaId &&
+                          g.profesionalIds.contains(p.id),
+                    )
+              : (widget.esDesarrollador || p.rolAreaId == _areaJefe)))
         p,
   ];
 
   /// Profesionales del departamento con el rol guardado con otra variante
   /// del área: no se pueden programar hasta asignárselo de nuevo en Admin.
-  List<VisitaPersona> get _conAreaDescuadrada => widget.esDesarrollador
+  List<VisitaPersona> get _conAreaDescuadrada =>
+      widget.esDesarrollador || widget.rol == kVisitasRolCoordinador
       ? const []
       : [
           for (final p in _equipo)
@@ -325,6 +348,17 @@ class _ProgramarVisitasDialogState extends State<_ProgramarVisitasDialog> {
               profesionalId: p.id,
               profesionalNombre: p.nombre,
               asignadoPorId: widget.jefeId,
+              grupoAsignacionId: widget.rol == kVisitasRolCoordinador
+                  ? _grupos
+                        .firstWhere(
+                          (g) =>
+                              g.areaId == p.rolAreaId &&
+                              g.profesionalIds.contains(p.id) &&
+                              (g.centroIds.contains(centro.id) ||
+                                  g.centroIds.contains(fila.clave)),
+                        )
+                        .id
+                  : '',
               asignadoPorNombre: widget.jefeNombre,
               fechaProgramada: fila.fecha,
             );
@@ -365,7 +399,7 @@ class _ProgramarVisitasDialogState extends State<_ProgramarVisitasDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!widget.esDesarrollador)
+        if (!widget.esDesarrollador && widget.rol != kVisitasRolCoordinador)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
@@ -415,9 +449,12 @@ class _ProgramarVisitasDialogState extends State<_ProgramarVisitasDialog> {
         ),
         if (profesionales.isEmpty)
           _nota(
-            'No hay profesionales de visita en tu departamento. El rol '
-            'Profesional se asigna en Administración > Roles y permisos > '
-            'Visitas.',
+            widget.rol == kVisitasRolCoordinador
+                ? 'No hay integrantes disponibles en los grupos que coordinas. '
+                      'El director puede revisar sus integrantes y establecimientos.'
+                : 'No hay profesionales de visita en tu departamento. El rol '
+                      'Profesional se asigna en Administración > Roles y permisos > '
+                      'Visitas.',
           ),
         if (descuadrados.isNotEmpty)
           _nota(
@@ -758,9 +795,11 @@ class _ProgramarVisitasDialogState extends State<_ProgramarVisitasDialog> {
         bottomNavigationBar: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [acciones[0], const SizedBox(width: 8), acciones[1]],
+            child: OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              overflowSpacing: 8,
+              children: acciones,
             ),
           ),
         ),

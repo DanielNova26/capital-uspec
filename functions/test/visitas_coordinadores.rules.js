@@ -118,3 +118,91 @@ test('asignar visita al coordinador exige su área y un rol en la empresa destin
   await assertFails(setDoc(doc(auth('dev'), 'TBL_VISITAS/otra_area'), {...nueva, areaId: 'mantenimiento'}));
   await assertFails(setDoc(doc(auth('dev'), 'TBL_VISITAS/otra_empresa'), {...nueva, empresaId: 'B'}));
 });
+
+// Programación por grupo vigente, sin ampliar la administración del módulo.
+async function equipoProgramable() {
+  await seed(async (db) => {
+    await Promise.all([
+      setDoc(doc(db, 'TBL_USUARIOS/prof'), {empresaId: 'A', empresas: ['A'],
+        appsPorEmpresa: true, empresasDetalle: {A: {apps: ['visitasdashboard']}}}),
+      setDoc(doc(db, 'TBL_VISITAS_GRUPOS/g'), {empresaId: 'A', areaId: 'nutricion',
+        coordinadorIds: ['coor', 'coor2'], profesionalIds: ['prof'], centroIds: ['C1', 'C2|sanidad']}),
+    ]);
+  });
+}
+function programada(cambios = {}) {
+  const {coordinadorIds, ...v} = visita();
+  return {...v, asignadoPorId: 'coor', grupoAsignacionId: 'g', centroId: 'C1', ...cambios};
+}
+test('varios coordinadores del mismo grupo pueden asignar visitas', async () => {
+  await equipoProgramable();
+  await seed(async (db) => {
+    await setDoc(doc(db, 'TBL_USUARIOS/coor2'), {empresaId: 'A', empresas: ['A'],
+      appsPorEmpresa: true, empresasDetalle: {A: {apps: ['visitasdashboard']}}});
+    await setDoc(doc(db, 'TBL_VISITAS_ROLES/A_coor2'), {empresaId: 'A', userId: 'coor2', rol: 'coordinador'});
+  });
+  for (const id of ['coor', 'coor2']) {
+    const db = auth(id);
+    await assertSucceeds(setDoc(doc(db, `TBL_VISITAS/nueva_${id}`), programada({asignadoPorId: id})));
+    await assertSucceeds(getDocs(query(collection(db, 'TBL_VISITAS_ROLES'), where('empresaId', '==', 'A'))));
+  }
+});
+test('programar exige grupo, integrante, departamento, establecimiento y autor reales', async () => {
+  await equipoProgramable();
+  const db = auth('coor');
+  await assertSucceeds(setDoc(doc(db, 'TBL_VISITAS/subcentro'), programada({centroId: 'C2', subcentroId: 'sanidad'})));
+  for (const cambios of [
+    {grupoAsignacionId: ''}, {grupoAsignacionId: 'inexistente'}, {profesionalId: 'coor'},
+    {profesionalId: 'otro'}, {areaId: 'otra'}, {centroId: 'ajeno'},
+    {centroId: 'C2', subcentroId: ''}, {centroId: 'C2', subcentroId: 'otro'},
+    {empresaId: 'B'}, {asignadoPorId: 'dev'}, {coordinadorIds: ['coor']},
+  ]) await assertFails(setDoc(doc(db, 'TBL_VISITAS/denegada'), programada(cambios)));
+  await seed((root) => updateDoc(doc(root, 'TBL_VISITAS_GRUPOS/g'), {coordinadorIds: ['otro']}));
+  await assertFails(setDoc(doc(db, 'TBL_VISITAS/retirado'), programada()));
+});
+test('revocar rol, app o habilitación impide programar; rol histórico no reactiva permisos', async () => {
+  await equipoProgramable();
+  const db = auth('coor');
+  await seed((root) => updateDoc(doc(root, 'TBL_USUARIOS/coor'), {'empresasDetalle.A.apps': []}));
+  await assertFails(setDoc(doc(db, 'TBL_VISITAS/revocada'), programada()));
+  await seed(async (root) => {
+    await updateDoc(doc(root, 'TBL_USUARIOS/coor'), {'empresasDetalle.A.apps': ['visitasdashboard'], roleKey: 'coordinador'});
+    await updateDoc(doc(root, 'TBL_VISITAS_ROLES/A_coor'), {rol: ''});
+  });
+  await assertFails(setDoc(doc(db, 'TBL_VISITAS/historica'), programada()));
+  await seed(async (root) => {
+    await updateDoc(doc(root, 'TBL_VISITAS_ROLES/A_coor'), {rol: 'coordinador'});
+    await updateDoc(doc(root, 'TBL_USUARIOS/prof'), {'empresasDetalle.A.activo': false});
+  });
+  await assertFails(setDoc(doc(db, 'TBL_VISITAS/inactivo'), programada()));
+});
+
+test('retirar app del destinatario o cambiar su grupo impide asignarlo', async () => {
+  await equipoProgramable();
+  await seed((db) => updateDoc(doc(db, 'TBL_USUARIOS/prof'), {'empresasDetalle.A.apps': []}));
+  await assertFails(setDoc(doc(auth('coor'), 'TBL_VISITAS/sin_app'), programada()));
+  await seed(async (db) => {
+    await updateDoc(doc(db, 'TBL_USUARIOS/prof'), {'empresasDetalle.A.apps': ['visitasdashboard']});
+    await updateDoc(doc(db, 'TBL_VISITAS_GRUPOS/g'), {profesionalIds: []});
+  });
+  await assertFails(setDoc(doc(auth('coor'), 'TBL_VISITAS/fuera'), programada()));
+});
+
+test('asignación en empresa secundaria usa su grupo y roles, sin cruzar empresas', async () => {
+  await equipoProgramable();
+  await seed(async (db) => {
+    await Promise.all([
+      setDoc(doc(db, 'TBL_VISITAS_ROLES/B_coor'), {empresaId: 'B', userId: 'coor', rol: 'coordinador'}),
+      setDoc(doc(db, 'TBL_VISITAS_ROLES/B_prof'), {empresaId: 'B', userId: 'prof', rol: 'coordinador', areaId: 'calidad'}),
+      setDoc(doc(db, 'TBL_VISITAS_GRUPOS/grupoB'), {empresaId: 'B', areaId: 'calidad',
+        coordinadorIds: ['coor'], profesionalIds: ['prof'], centroIds: ['CB']}),
+      updateDoc(doc(db, 'TBL_USUARIOS/prof'), {empresas: ['A', 'B'],
+        'empresasDetalle.B': {apps: ['visitasdashboard']}}),
+    ]);
+  });
+  const v = programada({empresaId: 'B', areaId: 'calidad', centroId: 'CB', grupoAsignacionId: 'grupoB'});
+  await assertSucceeds(setDoc(doc(auth('coor'), 'TBL_VISITAS/programadaB'), v));
+  await assertFails(setDoc(doc(auth('coor'), 'TBL_VISITAS/grupoAjeno'), {...v, grupoAsignacionId: 'g'}));
+  await seed((db) => updateDoc(doc(db, 'TBL_USUARIOS/coor'), {'empresasDetalle.B.activo': false}));
+  await assertFails(setDoc(doc(auth('coor'), 'TBL_VISITAS/inactivaB'), v));
+});

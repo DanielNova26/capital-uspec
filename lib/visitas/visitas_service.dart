@@ -265,7 +265,12 @@ class VisitasService {
       _roles.where('empresaId', isEqualTo: empresaId);
 
   static List<VisitaRolDoc> _rolesDe(QuerySnapshot<Map<String, dynamic>> s) =>
-      s.docs.map((d) => VisitaRolDoc.fromMap(d.id, d.data())).toList()
+      s.docs
+          .where(
+            (d) => d.id == '${d.data()['empresaId']}_${d.data()['userId']}',
+          )
+          .map((d) => VisitaRolDoc.fromMap(d.id, d.data()))
+          .toList()
         ..sort((a, b) => a.nombre.compareTo(b.nombre));
 
   Stream<List<VisitaRolDoc>> streamRoles(String empresaId) =>
@@ -816,13 +821,11 @@ class VisitasService {
     ];
   }
 
-  /// Solo personas con rol Profesional pueden recibir visitas reales.
+  /// Solo los roles canónicos que ejecutan visitas pueden recibirlas.
   Future<Set<String>> idsProfesionales(String empresaId) async {
-    final snap = await _roles.where('empresaId', isEqualTo: empresaId).get();
     return {
-      for (final doc in snap.docs)
-        if (visitasRolEjecuta(doc.data()['rol']?.toString()))
-          (doc.data()['userId'] ?? '').toString(),
+      for (final rol in await rolesDeEmpresa(empresaId))
+        if (visitasRolEjecuta(rol.rol)) rol.userId,
     };
   }
 
@@ -1180,8 +1183,7 @@ class VisitasService {
       'empresaId',
       isEqualTo: empresaId,
     );
-    // El coordinador pide solo las visitas que lo nombran: las reglas lo
-    // exigen igual (`coordinadorIds` lo escribe el servidor).
+    // El servidor conserva el alcance de los grupos que coordina.
     if (coordinadorId != null) {
       q = q.where('coordinadorIds', arrayContains: coordinadorId);
     }
@@ -1215,7 +1217,9 @@ class VisitasService {
   Future<List<String>> programarVarias(List<VisitaProfesional> visitas) async {
     if (visitas.isEmpty) return const [];
     final v = visitas.first;
-    await _validarProgramacion(v);
+    final grupo = await _validarProgramacion(v);
+    final grupos = <String, VisitaGrupo>{};
+    if (grupo != null) grupos[grupo.id] = grupo;
     final refs = <DocumentReference<Map<String, dynamic>>>[];
     final batch = _db.batch();
     for (final visita in visitas) {
@@ -1225,6 +1229,20 @@ class VisitasService {
           visita.esPrueba != v.esPrueba) {
         throw const VisitasException(
           'Un lote es de un solo profesional y tipo de visita.',
+        );
+      }
+      if (grupo != null && !grupos.containsKey(visita.grupoAsignacionId)) {
+        final otro = await _validarProgramacion(visita);
+        if (otro != null) grupos[otro.id] = otro;
+      }
+      if (grupo != null &&
+          (grupos[visita.grupoAsignacionId] == null ||
+              !grupoPermiteAsignarVisita(
+                grupos[visita.grupoAsignacionId]!,
+                visita,
+              ))) {
+        throw const VisitasException(
+          'Solo puedes programar integrantes y establecimientos de tus grupos.',
         );
       }
       final ref = _visitas.doc();
@@ -1267,15 +1285,39 @@ class VisitasService {
     return [for (final r in refs) r.id];
   }
 
-  Future<void> _validarProgramacion(VisitaProfesional v) async {
+  Future<VisitaGrupo?> _validarProgramacion(VisitaProfesional v) async {
     if (v.areaId.trim().isEmpty) {
       throw const VisitasException(
         'El profesional no tiene departamento en su rol de Visitas. Pide en '
         'Administración > Roles y permisos que se lo vuelvan a asignar.',
       );
     }
+    VisitaGrupo? grupo;
+    final rol = await getRolUsuario(v.empresaId, v.asignadoPorId);
+    if (rol == kVisitasRolCoordinador) {
+      final grupoDoc = v.grupoAsignacionId.isEmpty
+          ? null
+          : await _grupos.doc(v.grupoAsignacionId).get();
+      if (grupoDoc?.exists == true) {
+        grupo = VisitaGrupo.fromMap(grupoDoc!.id, grupoDoc.data()!);
+      }
+      final persona =
+          (await _db.collection('TBL_USUARIOS').doc(v.profesionalId).get())
+              .data();
+      if (v.profesionalId == v.asignadoPorId ||
+          persona == null ||
+          !userBelongsToEmpresa(persona, v.empresaId) ||
+          !personaHabilitadaEn(persona, v.empresaId) ||
+          !userHasApp(persona, kVisitasAppId, empresaId: v.empresaId) ||
+          grupo == null ||
+          !grupoPermiteAsignarVisita(grupo, v)) {
+        throw const VisitasException(
+          'Solo puedes asignar integrantes y establecimientos de tus grupos.',
+        );
+      }
+    }
     final areaJefe = await areaDeUsuario(v.empresaId, v.asignadoPorId);
-    if (areaJefe != v.areaId) {
+    if (rol != kVisitasRolCoordinador && areaJefe != v.areaId) {
       // Desarrollo y Gerencia administran todas las áreas; Firestore decide
       // esa excepción.
       final actor = await _db
@@ -1309,6 +1351,7 @@ class VisitasService {
         'La visita va en el departamento del profesional.',
       );
     }
+    return grupo;
   }
 
   /// Formatos que el profesional puede escoger al iniciar la visita: los de

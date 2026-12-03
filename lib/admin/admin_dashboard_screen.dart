@@ -5839,7 +5839,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           case kVisitasRolConsulta:
             return 'Ve el cronograma y el consolidado sin modificar nada.';
           case kVisitasRolCoordinador:
-            return 'Hace sus propias visitas (como profesional de su área) y ve, solo para consulta, las de los profesionales de los grupos que coordina.';
+            return visitasTableRoles.levelDescriptions[roleKey]!;
           case kVisitasRolFirmante:
             return 'Administrador del establecimiento: firma desde su módulo las visitas que le envían.';
           case kVisitasRolGerencia:

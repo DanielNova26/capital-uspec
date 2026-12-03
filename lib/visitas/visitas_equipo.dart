@@ -857,9 +857,7 @@ class _GrupoDialogState extends State<_GrupoDialog> {
   /// Profesionales de visita del departamento.
   List<VisitaPersona> get _profesionalesDelArea => [
     for (final p in widget.equipo)
-      if (p.rol == kVisitasRolProfesional &&
-          mismaAreaVisitas(p.rolAreaId, _area))
-        p,
+      if (visitasRolEjecuta(p.rol) && mismaAreaVisitas(p.rolAreaId, _area)) p,
   ];
 
   /// Personas con rol Coordinador en Visitas (de cualquier departamento).
@@ -1159,8 +1157,8 @@ class _GrupoDialogState extends State<_GrupoDialog> {
                 ),
               const SizedBox(height: 6),
               const Text(
-                'El coordinador ve, solo para consulta, las visitas de los '
-                'profesionales de este grupo y de ningún otro.',
+                'El coordinador consulta las visitas de este grupo y puede '
+                'programar a sus integrantes en sus establecimientos.',
                 style: TextStyle(fontSize: 11, color: Colors.black54),
               ),
             ],

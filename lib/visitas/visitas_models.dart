@@ -104,7 +104,7 @@ const Map<String, String> kVisitasRolesLabel = {
   kVisitasRolProfesional: 'Profesional',
   kVisitasRolConsulta: 'Consulta',
   kVisitasRolFirmante: 'Firmante del establecimiento',
-  kVisitasRolCoordinador: 'Coordinador (hace visitas y ve las de sus grupos)',
+  kVisitasRolCoordinador: 'Coordinador (visita y asigna a su equipo)',
   kVisitasRolGerencia: 'Gerencia (ve y administra todo)',
 };
 
@@ -155,7 +155,8 @@ bool visitasTodoAcceso({required String? rol, required bool esDesarrollador}) =>
 bool _administra(String? rol) =>
     rol == kVisitasRolJefe || rol == kVisitasRolGerencia;
 
-bool visitasPuedeProgramar(String? rol) => _administra(rol);
+bool visitasPuedeProgramar(String? rol) =>
+    _administra(rol) || rol == kVisitasRolCoordinador;
 bool visitasPuedeGestionarFormatos(String? rol) => _administra(rol);
 
 /// El maestro de equipo (roles, grupos y centros) es del jefe de área. Un
@@ -2063,6 +2064,10 @@ class VisitaProfesional {
   final String profesionalId;
   final String profesionalNombre;
   final String asignadoPorId;
+
+  /// Grupo que autoriza la programación de un coordinador; las reglas
+  /// comprueban sus integrantes, coordinadores y establecimientos vigentes.
+  final String grupoAsignacionId;
   final String asignadoPorNombre;
   final DateTime fechaProgramada;
   final String estado;
@@ -2118,6 +2123,7 @@ class VisitaProfesional {
     required this.profesionalId,
     required this.profesionalNombre,
     required this.asignadoPorId,
+    this.grupoAsignacionId = '',
     required this.asignadoPorNombre,
     required this.fechaProgramada,
     this.estado = kVisitaProgramada,
@@ -2173,6 +2179,7 @@ class VisitaProfesional {
     'profesionalId': profesionalId,
     'profesionalNombre': profesionalNombre,
     'asignadoPorId': asignadoPorId,
+    if (grupoAsignacionId.isNotEmpty) 'grupoAsignacionId': grupoAsignacionId,
     'asignadoPorNombre': asignadoPorNombre,
     'fechaProgramada': Timestamp.fromDate(fechaProgramada),
     'estado': estado,
@@ -2246,6 +2253,7 @@ class VisitaProfesional {
       profesionalId: (d['profesionalId'] ?? '').toString(),
       profesionalNombre: (d['profesionalNombre'] ?? '').toString(),
       asignadoPorId: (d['asignadoPorId'] ?? '').toString(),
+      grupoAsignacionId: (d['grupoAsignacionId'] ?? '').toString(),
       asignadoPorNombre: (d['asignadoPorNombre'] ?? '').toString(),
       fechaProgramada: fp is Timestamp
           ? fp.toDate()
@@ -3102,7 +3110,20 @@ class VisitaGrupo {
   );
 }
 
-/// El coordinador solo consulta: ni programa, ni diligencia, ni aprueba.
+/// Alcance de programación del coordinador: el grupo vigente autoriza a
+/// la persona, el departamento y el establecimiento de cada visita.
+bool grupoPermiteAsignarVisita(VisitaGrupo grupo, VisitaProfesional visita) =>
+    grupo.id == visita.grupoAsignacionId &&
+    grupo.empresaId == visita.empresaId &&
+    grupo.areaId == visita.areaId &&
+    grupo.coordinadorIds.contains(visita.asignadoPorId) &&
+    grupo.profesionalIds.contains(visita.profesionalId) &&
+    visita.profesionalId != visita.asignadoPorId &&
+    (grupo.centroIds.contains(visita.centroId) ||
+        grupo.centroIds.contains(visita.claveEstablecimiento));
+
+/// Consulta las visitas de sus grupos; ejecuta las propias y programa
+/// únicamente para los integrantes de los grupos que coordina.
 bool visitasPuedeVerComoCoordinador(String? rol) =>
     rol == kVisitasRolCoordinador;
 

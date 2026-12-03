@@ -25,7 +25,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:table_calendar/table_calendar.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../core/area_directory.dart' show areaClave;
 import '../services/company_branding_service.dart';
 import '../widgets/dictado_dialog.dart';
 import '../widgets/internal_module_layout.dart';
@@ -1059,6 +1058,7 @@ class VisitasCronogramaState extends State<VisitasCronograma> {
       empresaId: widget.empresaId,
       jefeId: widget.userId,
       jefeNombre: widget.nombreUsuario,
+      rol: widget.rol,
       esDesarrollador: widget.esDesarrollador,
       // El día tocado en el calendario ya viene marcado en el diálogo.
       diaInicial: _diaElegido ?? _mesEnfocado,
@@ -6698,115 +6698,6 @@ class _FormatosTabState extends State<_FormatosTab> {
     }
   }
 
-  /// El formato SST va al departamento que lo lleva (28 sep 2026: el de
-  /// Talento Humano no lo veía porque estaba en "SST / HSE", que no es un
-  /// departamento). Desarrollo y Gerencia lo eligen; el director lo carga en
-  /// el suyo.
-  Future<void> _cargarSst() async {
-    final opciones = widget.esDesarrollador
-        ? _departamentos
-        : {
-            if (_areaJefe.isNotEmpty)
-              _areaJefe: _departamentos[_areaJefe] ?? _areaJefe,
-          };
-    if (opciones.isEmpty) {
-      _snack(
-        context,
-        'No hay departamentos para el formato: revisa el maestro de áreas.',
-        error: true,
-      );
-      return;
-    }
-    String area =
-        opciones.keys
-            .where(
-              (k) =>
-                  areaClave(opciones[k]!).contains('talento') ||
-                  areaClave(opciones[k]!).contains('sst'),
-            )
-            .firstOrNull ??
-        opciones.keys.first;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (context, setLocal) => AlertDialog(
-          title: const Text('Cargar formato SST oficial'),
-          content: SizedBox(
-            width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Crea o actualiza el formato "Inspección SST, extintores y '
-                  'botiquín" (F-UT-SST-02 / 03 / 01) tal como viene del Excel '
-                  'del contrato. Las visitas ya hechas conservan sus '
-                  'respuestas.',
-                  style: TextStyle(fontFamily: _kFont),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: area,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Departamento que lo diligencia',
-                  ),
-                  items: [
-                    for (final e in opciones.entries)
-                      DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  ],
-                  onChanged: opciones.length <= 1
-                      ? null
-                      : (v) => setLocal(() => area = v ?? area),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Volver'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: kVisitasColor),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Cargar'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true) return;
-    try {
-      final existia = await widget.svc.cargarFormatoSst(
-        widget.empresaId,
-        actorId: widget.userId,
-        areaId: area,
-        areaNombre: opciones[area] ?? area,
-      );
-      if (mounted) {
-        _snack(
-          context,
-          existia
-              ? 'Formato SST actualizado.'
-              : 'Formato SST cargado y vigente.',
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      // El formato SST es uno solo por empresa: si está en otro
-      // departamento, solo Desarrollo o Gerencia lo pueden pasar.
-      _snack(
-        context,
-        '$e'.contains('permission-denied')
-            ? 'El formato SST ya existe en otro departamento. Pídele a '
-                  'Desarrollo o a Gerencia que lo pase al tuyo.'
-            : 'No se pudo cargar: $e',
-        error: true,
-      );
-    }
-  }
-
   Future<bool?> _editar(VisitaFormato f, {List<String> avisos = const []}) =>
       Navigator.push<bool>(
         context,
@@ -7128,12 +7019,6 @@ class _FormatosTabState extends State<_FormatosTab> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    if (widget.esDesarrollador || _areaJefe.isNotEmpty)
-                      OutlinedButton.icon(
-                        onPressed: _cargarSst,
-                        icon: const Icon(Icons.health_and_safety_outlined),
-                        label: const Text('Cargar formato SST oficial'),
-                      ),
                     OutlinedButton.icon(
                       onPressed: _descargarPlantilla,
                       icon: const Icon(Icons.download_outlined),

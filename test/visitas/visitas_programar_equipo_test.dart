@@ -145,6 +145,51 @@ class _SvcFalso implements VisitasService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _SvcCoordinadores extends _SvcFalso {
+  @override
+  Future<List<VisitaPersona>> equipoVisitas(String empresaId) async => [
+    for (final p in await super.equipoVisitas(empresaId))
+      p.id == 'yesika'
+          ? p.copyWith(rol: kVisitasRolCoordinador)
+          : p.id == 'auditor'
+          ? p.copyWith(rolAreaId: _area)
+          : p,
+    for (final id in ['coor1', 'coor2'])
+      VisitaPersona(
+        id: id,
+        nombre: id,
+        tieneAcceso: true,
+        rol: kVisitasRolCoordinador,
+        rolAreaId: _area,
+      ),
+  ];
+
+  @override
+  Future<List<VisitaGrupo>> gruposDeEmpresa(
+    String empresaId, {
+    String? areaId,
+  }) async => [
+    VisitaGrupo(
+      id: 'g',
+      empresaId: empresaId,
+      nombre: 'Grupo coordinado',
+      areaId: _area,
+      profesionalIds: const ['yesika', 'coor1'],
+      coordinadorIds: const ['coor1', 'coor2'],
+      centroIds: const ['buen_pastor'],
+    ),
+    VisitaGrupo(
+      id: 'otro',
+      empresaId: empresaId,
+      nombre: 'Otro grupo',
+      areaId: _area,
+      profesionalIds: const ['auditor'],
+      coordinadorIds: const ['otro'],
+      centroIds: const ['choconta'],
+    ),
+  ];
+}
+
 void main() {
   // El calendario del diálogo está en español de Colombia, como en la app.
   setUpAll(() => initializeDateFormatting('es_CO'));
@@ -154,6 +199,104 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
   }
+
+  for (final platform in [
+    TargetPlatform.windows,
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+  ]) {
+    for (final width in [390.0, 768.0, 1024.0, 1366.0]) {
+      testWidgets('Coordinador asigna solo su grupo: $platform / $width', (
+        tester,
+      ) async {
+        await tamano(tester, Size(width, 1000));
+        final svc = _SvcCoordinadores();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(platform: platform),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(1.6)),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: FilledButton(
+                  onPressed: () => programarVisitas(
+                    context,
+                    svc: svc,
+                    empresaId: 'e',
+                    jefeId: 'coor1',
+                    jefeNombre: 'Coordinador',
+                    rol: kVisitasRolCoordinador,
+                    esDesarrollador: false,
+                    diaInicial: DateTime.now().add(const Duration(days: 1)),
+                  ),
+                  child: const Text('abrir'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('abrir'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Profesional de visita'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Auditor'), findsNothing);
+        expect(find.text('coor1'), findsNothing);
+        expect(find.text('coor2'), findsNothing);
+        await tester.tap(find.textContaining('Yesika Cárdenas').last);
+        await tester.pumpAndSettle();
+        final centro = find.byType(DropdownButtonFormField<String>).last;
+        await tester.ensureVisible(centro);
+        await tester.tap(centro);
+        await tester.pumpAndSettle();
+        expect(find.text('Chocontá'), findsNothing);
+        await tester.tap(find.text('Buen Pastor').last);
+        await tester.pumpAndSettle();
+        final guardar = find.widgetWithText(FilledButton, 'Programar');
+        await tester.ensureVisible(guardar);
+        await tester.tap(guardar);
+        await tester.pumpAndSettle();
+        expect(svc.programadas.single.profesionalId, 'yesika');
+        expect(svc.programadas.single.grupoAsignacionId, 'g');
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('Equipo incluye varios coordinadores como integrantes', (
+    tester,
+  ) async {
+    await tamano(tester, const Size(1366, 1000));
+    final svc = _SvcCoordinadores();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VisitasEquipoTab(
+            svc: svc,
+            empresaId: 'e',
+            userId: 'zuly',
+            esDesarrollador: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Grupos y establecimientos'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nuevo grupo'));
+    await tester.pumpAndSettle();
+    // Yesika pasó de Profesional a Coordinador en Admin y sigue disponible.
+    expect(
+      find.widgetWithText(CheckboxListTile, 'Yesika Cárdenas'),
+      findsNWidgets(2),
+    );
+    expect(find.widgetWithText(CheckboxListTile, 'coor1'), findsNWidgets(2));
+    expect(find.widgetWithText(CheckboxListTile, 'coor2'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Agregar visitas: solo profesionales y sus establecimientos', (
     tester,
