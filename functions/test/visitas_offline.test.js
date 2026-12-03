@@ -58,6 +58,27 @@ test('downloaded visit may start without a GPS fix or location master', () => {
   v.inicio.at = ts(time - 1);
   assert.throws(() => validarEntregaOffline(p, v, time + day), /día autorizado/);
 });
+
+test('Flutter null GPS marks preserve the signed report, photos and original capture times', () => {
+  const p = {...receipt(), ubicacion: null};
+  const v = input();
+  const mark = (at) => ({at, lat: null, lng: null, precisionMetros: null,
+    distanciaMetros: null, dentroDelRadio: null});
+  v.inicio = mark(v.inicio.at);
+  v.fin = mark(v.fin.at);
+  v.respuestas.q.evidencias = [{path: 'local:foto', url: 'local:foto'}];
+  const original = offlineWire(v);
+  const result = validarEntregaOffline(p, offlineDecode(original), time + 11 * day);
+  assert.deepEqual(result.inicio, {at: v.inicio.at});
+  assert.deepEqual(result.fin, {at: v.fin.at});
+  assert.deepEqual(result.respuestas, v.respuestas);
+  assert.deepEqual(result.firmaProfesional, v.firmaProfesional);
+  assert.deepEqual(result.firmaEstablecimiento, v.firmaEstablecimiento);
+  assert.deepEqual(offlineWire(v), original);
+  // An incomplete or out-of-range fix must still fail rather than be discarded.
+  v.inicio.lat = 4.6;
+  assert.throws(() => validarEntregaOffline(p, v, time + 11 * day), /ubicación válida/);
+});
 test('client cannot replace assignment, format, company or task IDs', () => {
   const result = validarEntregaOffline(receipt(), {...input(), empresaId: 'otra', profesionalId: 'otro',
     formatoAsignado: {nombre: 'inventado'}, tareasCreadas: ['fake']}, time + day);

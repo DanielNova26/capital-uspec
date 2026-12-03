@@ -71,7 +71,11 @@ test('offline preparation allows subcenters without coordinates and respects the
 });
 test('final report, tasks and receipt commit atomically and retries do not duplicate', async () => {
   const {p, v, payload} = await fixture('idempotent');
-  v.inicio = {at: v.inicio.at};
+  // VisitaMarca.toMap() sends explicit nulls from the installed mobile app.
+  v.inicio = {at: v.inicio.at, lat: null, lng: null, precisionMetros: null,
+    distanciaMetros: null, dentroDelRadio: null};
+  v.fin = {...v.inicio, at: v.fin.at};
+  await db.doc(`TBL_VISITAS_OFFLINE/${p.reservaId}`).update({ubicacion: null});
   const one = await sync.run(payload(), context());
   const two = await sync.run(payload(), context());
   assert.deepEqual(two, one);
@@ -80,6 +84,10 @@ test('final report, tasks and receipt commit atomically and retries do not dupli
   assert.equal(stored.estado, 'terminada');
   assert.equal(stored.fin.at.toMillis(), v.fin.at.toMillis());
   assert.deepEqual(stored.inicio, {at: v.inicio.at});
+  assert.deepEqual(stored.fin, {at: v.fin.at});
+  assert.deepEqual(stored.firmaProfesional, v.firmaProfesional);
+  assert.deepEqual(stored.firmaEstablecimiento, v.firmaEstablecimiento);
+  assert.deepEqual(stored.respuestas.q, v.respuestas.q);
   assert.equal(stored.offlineReservaId, p.reservaId);
   assert.equal((await db.collection('TBL_TAREAS').where('visitaId', '==', 'idempotent').get()).size, 1);
   v.observacionGeneral = 'changed after submission';
