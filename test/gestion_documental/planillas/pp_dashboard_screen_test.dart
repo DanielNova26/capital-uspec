@@ -57,13 +57,15 @@ PpPlanilla _planilla(String nombre, PpEstado estado, {DateTime? firma}) =>
 
 void main() {
   for (final (ancho, plataforma, escala) in [
-    (390.0, TargetPlatform.android, 1.8),
-    (390.0, TargetPlatform.iOS, 1.8),
-    (768.0, TargetPlatform.windows, 1.4),
-    (1024.0, TargetPlatform.windows, 1.4),
-    (1366.0, TargetPlatform.windows, 1.4),
+    (390.0, TargetPlatform.android, 2.0),
+    (390.0, TargetPlatform.iOS, 2.0),
+    (390.0, TargetPlatform.iOS, 1.0),
+    (768.0, TargetPlatform.windows, 2.0),
+    (1024.0, TargetPlatform.windows, 2.0),
+    (1366.0, TargetPlatform.windows, 2.0),
+    (1366.0, TargetPlatform.windows, 1.0),
   ]) {
-    testWidgets('Volver y firma se pueden pulsar a $ancho px ($plataforma)', (
+    testWidgets('Volver y firma a $ancho px ($plataforma), texto $escala', (
       tester,
     ) async {
       final db = MemoryFirestore();
@@ -72,8 +74,10 @@ void main() {
         'rolPlanillas': 'admin_doc',
       };
       addTearDown(db.close);
-      await tester.binding.setSurfaceSize(Size(ancho, 850));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(ancho, 850);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(platform: plataforma),
@@ -116,18 +120,26 @@ void main() {
       await tester.tap(find.text('Abrir planillas'));
       await tester.pumpAndSettle();
 
-      final volver = find.byType(BackButton);
+      final volver = find.byTooltip('Volver');
       final firmaCompacta = find.byTooltip('Mi identidad digital');
       final firma = firmaCompacta.evaluate().isNotEmpty
           ? firmaCompacta
           : find.text('MI IDENTIDAD DIGITAL');
       expect(volver.hitTestable(), findsOneWidget);
+      expect(tester.getSize(volver).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(volver).height, greaterThanOrEqualTo(44));
       expect(firma.hitTestable(), findsOneWidget);
       expect(
         tester.getRect(volver).right,
         lessThan(tester.getRect(firma).left),
       );
       expect(tester.getRect(volver).top, greaterThanOrEqualTo(28));
+      final titulo = find.text('PLANILLAS DE PAGO');
+      expect(
+        tester.getRect(volver).right,
+        lessThan(tester.getRect(titulo).left),
+      );
+      expect(tester.takeException(), isNull);
 
       await tester.tap(firma);
       await tester.pumpAndSettle();
@@ -177,8 +189,10 @@ void main() {
           ),
         ]);
         addTearDown(db.close);
-        await tester.binding.setSurfaceSize(Size(ancho, 850));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(ancho, 850);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(platform: plataforma),

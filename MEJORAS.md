@@ -1,5 +1,11 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-03 — Regreso de Planillas separado y legible en iPhone (Codex)
+
+- Botón de regreso explícito en la cabecera de Planillas, tanto durante la carga como en la bandeja: área de 44 × 44, fondo suave, borde fino y esquinas redondeadas. iPhone usa chevrón y Android/Web flecha; tiene espacio propio de 64 px, etiqueta accesible «Volver» y conserva `maybePop`, sin cerrar el módulo al pulsar acciones vecinas. Solo aparece cuando existe una ruta anterior. No modifica permisos, empresa activa, maestros ni datos.
+- **12 pruebas de widgets aprobadas**: regreso real a la pantalla anterior, apertura y regreso desde firma, bandejas y filtros; anchos lógicos 390/768/1024/1366, texto al 200 %, perfiles Android/iOS separados y Web amplia con texto normal. Las pruebas ahora fijan las métricas de la vista para que `MediaQuery` use realmente el ancho comprobado. Revisión visual de capturas con Arial e iconos Material reales, iPhone y Web; análisis sin incidencias. Evidencias temporales ignoradas en `build/pp-header-*` y `outputs/support/pp-back-button-*`.
+- Pendiente distribución de nuevos clientes y verificación con sesión/dispositivo físico, teclado y permisos nativos. No se publicaron Web ni binarios Android/iOS en esta entrega; el iPhone instalado necesita una compilación nueva para mostrar el ajuste. Se conservan sin incluir los cambios locales ajenos de firmware, Admin, Visitas, Rutas y reglas.
+
 ## 2026-12-02 — Diagnóstico del borrado de Planillas en iPhone (Codex)
 
 - Daniel confirma que las capturas corresponden a la **app instalada en iPhone**. Reproducido en emulador un fallo compatible con el aviso: el cliente histórico elimina el documento y después consulta las planillas restantes solo por `loteId`; Firestore rechaza esa consulta sin `empresaId`, también para Desarrollo. Por tanto, ese mensaje no garantiza que ninguna planilla se haya borrado. El código de `main` ya incorpora el filtro de empresa desde `e369934` (10 de noviembre); no se abrió el acceso entre empresas para dar compatibilidad al cliente antiguo. **Falta conocer la versión/compilación instalada para atribuirle esta causa al caso real.**

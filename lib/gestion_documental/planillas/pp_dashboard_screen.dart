@@ -176,6 +176,33 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
     );
   }
 
+  Widget? _buildBackButton(BuildContext context) {
+    if (!Navigator.of(context).canPop()) return null;
+    final esIos = Theme.of(context).platform == TargetPlatform.iOS;
+    return Center(
+      child: SizedBox.square(
+        dimension: 44,
+        child: IconButton(
+          tooltip: 'Volver',
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: Icon(
+            esIos ? Icons.arrow_back_ios_new_rounded : Icons.arrow_back_rounded,
+            size: 20,
+          ),
+          style: IconButton.styleFrom(
+            foregroundColor: GdPalette.primary,
+            backgroundColor: GdPalette.background,
+            padding: EdgeInsets.zero,
+            side: const BorderSide(color: GdPalette.border),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ancho = MediaQuery.sizeOf(context).width;
@@ -187,7 +214,12 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
       builder: (context, cleanupSnap) {
         if (cleanupSnap.connectionState != ConnectionState.done) {
           return Scaffold(
-            appBar: AppBar(title: const Text('Planillas de pago')),
+            appBar: AppBar(
+              automaticallyImplyLeading: false,
+              leadingWidth: 64,
+              leading: _buildBackButton(context),
+              title: const Text('Planillas de pago'),
+            ),
             body: const Center(child: CircularProgressIndicator()),
           );
         }
@@ -217,6 +249,9 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
             return Scaffold(
               backgroundColor: GdPalette.background,
               appBar: AppBar(
+                automaticallyImplyLeading: false,
+                leadingWidth: 64,
+                leading: _buildBackButton(context),
                 backgroundColor: GdPalette.surface,
                 foregroundColor: GdPalette.primary,
                 elevation: 0,
