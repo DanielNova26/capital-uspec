@@ -1,0 +1,7 @@
+<es-419>
+Interventoría: formatos de Planta diaria, EP, Calidad quincenal y SST para Alfa.
+Visitas: varios coordinadores y programación por grupo.
+Rutas: registro de llegadas y salidas, hora planificada y tiempo estimado a la próxima parada.
+Planillas: botón de regreso más claro en iPhone.
+Correcciones de permisos y estabilidad.
+</es-419>

@@ -1,0 +1,26 @@
+iPhone 2.8.48 (102)
+
+El código y la versión son comunes con Web y Android. Para generar y subir el
+IPA, usar el Mac con Xcode y la firma del proyecto. Windows no generó este IPA.
+
+Desde la raíz del repositorio en el Mac:
+
+git pull origin main
+flutter pub get --enforce-lockfile
+cd ios
+pod update --repo-update
+cd ..
+flutter build ipa --release --no-pub --build-name=2.8.48 --build-number=102
+open build/ios/archive/Runner.xcarchive
+
+Detenerse si falla algún paso; no subir un archivo anterior de Organizer.
+Seleccionar 2.8.48 (102) y Distribute App > App Store Connect > Upload.
+Esperar el procesamiento y comprobar la compilación en TestFlight antes de
+enviarla a revisión. La subida no equivale a aprobación o disponibilidad pública.
+
+Se conserva el equipo Apple 29TDC266FJ, Bundle ID com.capitaluspec.gestionapp
+y mínimo iOS 15.5. El Podfile.lock nativo del repositorio todavía necesita
+resolverse con los plugins Dart actuales en macOS; revisar y sincronizar el
+lock generado cuando la compilación termine correctamente.
+
+Notas de versión: play-assets/notas-version-2.8.48.txt.
