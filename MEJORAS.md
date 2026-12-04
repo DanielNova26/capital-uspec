@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-03 — Formatos de Interventoría asignados a Alfa (Codex)
+
+- Por solicitud explícita del usuario, creada en producción la configuración `TBL_INTERVENTORIA_CONFIG/UNION_TEMPORAL_ALFA`, tras confirmar en `TBL_EMPRESAS` la identidad **Unión Temporal ALFA**. Base `(default)` Standard de `integra360-94704`. Alfa no tenía configuración previa; alta condicionada a que el documento siguiera inexistente, sin sobrescribir configuraciones concurrentes.
+- Asignado el programa **Alcaldía Mayor de Bogotá / CDT** (`ALCALDIA_BOGOTA_CDT`) y sus cuatro tipos: `ALCALDIA_PLANTA`, `ALCALDIA_ESTACION_POLICIA`, `ALCALDIA_PLANTA_CALIDAD` y `ALCALDIA_PLANTA_SST`. Una única escritura, verificada mediante lectura posterior, con versión y marca horaria del servidor. No se copiaron reglas, no se inventaron responsables/aprobadores ni se cambiaron roles, accesos o empresas ajenas. Las actas históricas conservan su tipo y el camino existente de corrección.
+- La Web publicada **2.8.47+101** contiene los catálogos de Planta diaria y EP, pero no los de Calidad quincenal ni SST. Los cuatro quedan asignados en la configuración; los dos nuevos requieren publicar el cliente y el soporte de servidor ya preparados, además de distribuir los binarios móviles correspondientes. No se publicó código como parte de esta asignación. Sigue pendiente configurar responsables/aprobadores para estos formatos.
+- Validación de esta intervención: identidad de empresa, ausencia inicial del documento, precondición del alta, programa, lista exacta de cuatro tipos y fecha del servidor comprobados en producción. No hubo cambios de código ni de interfaz que requirieran repetir las 280 pruebas de la incorporación anterior. Sin navegación autenticada ni dispositivos Android/iPhone físicos. Respaldo y comprobación privados en `outputs/support/alfa-interventoria-asignacion-*.json`, ignorados por Git.
+
 ## 2026-12-03 — Recuperación del envío de Tumaco sin GPS (Codex)
 
 - Diagnóstico con lecturas de producción: la descarga autorizada de Diana Marcela Cordoba Delgado, Calidad, Tumaco, 02/12/2026, sigue pendiente de sincronización en EMPRESA_002. Se verificaron las **16 fotos ya cargadas**, presentes en Storage y con contenido (3.663.105 bytes). El acta completa, respuestas y firmas deben enviarse desde la tablet; la existencia de fotos no confirma la sincronización del acta.
