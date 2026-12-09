@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-09 — Visitas: diagnóstico de acceso de Marcela (Codex)
+
+- Revisión de solo lectura en la base Standard `(default)` de `integra360-94704`: Gineth Marcela Mateus Sanchez tiene cuenta activa, app Visitas habilitada y rol canónico Coordinador en `EMPRESA_001`, área Calidad. Coordina el grupo **Calidad G6**, con dos profesionales activos, acceso a Visitas y roles del mismo departamento. No se encontraron visitas asignadas a ella como profesional; esto explica que Registro de visita esté vacío, pero no permite identificar el bloqueo reportado al accionar.
+- Las reglas publicadas incluyen programación por grupo para Coordinador y coinciden con las locales tras normalizarlas con `prepararReglas`. El cliente permite **Cronograma → Agregar visita** para ese rol; no concede edición de Equipo, formatos ni roles. No se modificaron permisos, grupos, datos operativos, código ni despliegues. Evidencia privada ignorada en `outputs/support/visitas-permisos-marcela-2026-12-09/`.
+- Validación: **23 pruebas Flutter aprobadas** de coordinadores y programación de equipo, con aislamiento de grupos, retirada de acceso, roles históricos, asignación y perfiles simulados Windows/Android/iOS a 390/768/1024/1366 y texto aumentado. Son pruebas con datos sintéticos; las lecturas administrativas de producción no prueban la sesión efectiva de Marcela. No se repitieron pruebas de reglas en emulador ni se verificaron navegador autenticado, Android/iPhone físicos, teclado, áreas seguras o permisos nativos.
+- **Pendiente identificar la acción y el error exactos**: la captura solo muestra Registro de visita, sin aviso de denegación, y el usuario confirma que ella dice no poder accionar. Se necesita la pantalla al intentar la acción (por ejemplo, Cronograma → Agregar visita) y el mensaje que aparece para reproducir y corregir el caso sin ampliar privilegios por suposición. No se da el incidente por resuelto.
+
 ## 2026-12-07 — Diagnóstico de las visitas canceladas y las descargas de la tablet (Codex)
 
 - El usuario solicita recuperar solo las tres canceladas señaladas en la foto y confirma que el trabajo está en «Descargadas» de la misma tablet. Verificación de producción solo con lecturas, en `EMPRESA_002`: Tuluá 00173 (4 de diciembre), Planta Externa 00171 (3 de diciembre) y Bordo sin número (3 de noviembre) están canceladas, sin formato elegido, inicio, respuestas, tablas ni firmas. Ninguna tiene reserva offline asociada. Los motivos previos son doble programación o reprogramación.
