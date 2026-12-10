@@ -516,37 +516,98 @@ service cloud.firestore {
                 'lastLoginAt', 'lastLoginSource', 'lastLoginPlatform', 'lastLoginDevice'])))
           && !cuentaInhabilitada(currentUser());
       }
-      // Talento Humano gestiona accesos de su empresa activa, sin conceder
-      // administración ni Desarrollo ni tocar otras empresas.
+      // Personal/Estructura y contratación: solo datos operativos de la
+      // empresa activa. Identidad de acceso, roles, cuenta global y las otras
+      // empresas se conservan. Las claves las aprovisiona el servidor.
+      function camposLaboralesTalento() {
+        return ['cargo', 'cargoNombre', 'cargoId', 'area', 'areaNombre', 'areaId',
+          'correo', 'jefeId', 'jefeNombre', 'cargoJefe', 'centroId', 'centroCostos',
+          'centrosOperacionIds', 'centrosOperacionNombres', 'centroOperacionId',
+          'centroOperacion', 'centrosTrabajoIds', 'centrosTrabajoNombres',
+          'centroTrabajoId', 'centroTrabajo', 'gruposInterventoria', 'estadoLaboral'];
+      }
+      function camposContratacionTalento() {
+        return ['usuario', 'cedula', 'tipoDocumento', 'tipo_documento', 'nombre',
+          'nombres', 'apellidos', 'nombreCompleto', 'correo', 'telefono'];
+      }
+      function appsTalentoValidas(antes, despues) {
+        return despues is list && despues.size() <= 100
+          && !despues.toSet().difference(antes.toSet()).hasAny(['admindashboard', 'admin']);
+      }
+      function datosTalentoValidos(d) {
+        let cedula = d.get('cedula', userId);
+        let nombres = d.get('nombres', '');
+        let correo = d.get('correo', '');
+        return cedula is string && cedula.size() > 0 && cedula.size() <= 64
+          && nombres is string && nombres.size() <= 500
+          && correo is string && correo.size() <= 500
+          && d.get('estado', 'activo') in ['activo', 'inactivo']
+          && d.get('estadoLaboral', 'activo') in ['activo', 'inactivo'];
+      }
+      function nivelPermiteEditarTalento(e, cambios, propios) {
+        let nivel = nivelTalentoEn(e);
+        return nivel in ['gestor', 'administrador']
+          || (nivel == 'reclutador'
+            && cambios.hasOnly(camposContratacionTalento().concat(['empresasDetalle', 'updatedAt', 'estadoLaboral']))
+            && propios.hasOnly(['cargo', 'cargoNombre', 'centroCostos', 'estado', 'estadoLaboral', 'fechaIngreso', 'apps']));
+      }
+      function altaTalentoValida() {
+        let d = request.resource.data;
+        let e = empresaActivaAdmin();
+        let b = d.get('empresasDetalle', {}).get(e, {});
+        return d.keys().hasOnly(camposLaboralesTalento().concat(camposContratacionTalento())
+            .concat(['empresaId', 'empresas', 'empresasDetalle', 'apps', 'appsPorEmpresa',
+              'estado', 'role', 'createdAt', 'updatedAt']))
+          && d.get('empresaId', '') == e && d.cedula == userId
+          && d.get('empresas', []) == [e]
+          && d.get('empresasDetalle', {}).keys().hasOnly([e])
+          && b.keys().hasOnly(camposLaboralesTalento().concat(['apps', 'estado', 'fechaIngreso']))
+          && d.get('role', 'usuario') == 'usuario' && d.get('estado', '') == 'activo'
+          && appsTalentoValidas([], d.get('apps', []))
+          && appsTalentoValidas([], b.get('apps', []))
+          && datosTalentoValidos(d) && datosTalentoValidos(b)
+          && nivelTalentoEn(e) in ['reclutador', 'gestor', 'administrador'];
+      }
       function edicionTalentoLimitada() {
         let e = empresaActivaAdmin();
         let d = request.resource.data;
         let cambios = d.diff(resource.data).affectedKeys();
         let detalle = d.get('empresasDetalle', {});
         let anterior = resource.data.get('empresasDetalle', {});
-        return cambios.hasOnly(['empresasDetalle', 'apps', 'appsPorEmpresa', 'empresas',
-            'accesosActualizadoAt', 'accesosActualizadoPor', 'updatedAt'])
+        let a = anterior.get(e, {});
+        let b = detalle.get(e, {});
+        let laborales = camposLaboralesTalento();
+        return cambios.hasOnly(camposContratacionTalento().concat(laborales)
+            .concat(['empresasDetalle', 'apps', 'appsPorEmpresa', 'empresas',
+              'accesosActualizadoAt', 'accesosActualizadoPor', 'updatedAt']))
           && detalle.diff(anterior).affectedKeys().hasOnly([e])
-          && !detalle.get(e, {}).get('apps', []).hasAny(['admindashboard', 'admin'])
-          && !d.get('apps', []).hasAny(['admindashboard', 'admin'])
-          && !marcaDesarrollo(detalle.get(e, {}))
+          && b.diff(a).affectedKeys().hasOnly(laborales.concat([
+            'apps', 'estado', 'fechaIngreso', 'soloTalentoHumano', 'soloTalentoHumanoAt',
+            'soloTalentoHumanoPor', 'estadoLaboralActualizadoAt',
+            'estadoLaboralActualizadoPor', 'motivoEstadoLaboral']))
+          && appsTalentoValidas(a.get('apps', []), b.get('apps', []))
+          && appsTalentoValidas(resource.data.get('apps', []), d.get('apps', []))
+          && (resource.data.get('empresaId', '') == e
+            || !cambios.hasAny(laborales))
           && (!cambios.hasAny(['apps', 'appsPorEmpresa'])
             || (resource.data.get('empresaId', '') == e && d.get('appsPorEmpresa', false) == true))
-          && d.get('empresas', []).toSet().difference(resource.data.get('empresas', []).toSet()).hasOnly([e])
-          && resource.data.get('empresas', []).toSet().difference(d.get('empresas', []).toSet()).hasOnly([])
-          && tieneAppTalentoEn(e) && belongsToCompany(e) && fichaPertenece(resource.data, e);
+          && d.get('empresas', []) == resource.data.get('empresas', [])
+          && d.get('cedula', userId) == resource.data.get('cedula', userId)
+          && datosTalentoValidos(d) && datosTalentoValidos(b)
+          && fichaPertenece(resource.data, e)
+          && nivelPermiteEditarTalento(e, cambios, b.diff(a).affectedKeys());
       }
       // Carnet: solo sus tres campos, con empresa y token válidos. No permite
       // editar identidad, accesos ni el vínculo laboral del destinatario.
       function edicionCarnetValida() {
         let d = request.resource.data;
         let e = d.get('carnetEmpresaId', '');
-        return e is string && e.size() > 0 && e == empresaActivaAdmin()
+        return d.diff(resource.data).affectedKeys().hasOnly([
+            'carnetToken', 'carnetEmpresaId', 'carnetGeneradoEn'])
+          && e is string && e.size() > 0 && e == empresaActivaAdmin()
           && belongsToCompany(e) && fichaPertenece(resource.data, e)
           && (userId == request.auth.token.userDocId
             || nivelTalentoEn(e) in ['gestor', 'administrador'])
-          && d.diff(resource.data).affectedKeys().hasOnly([
-            'carnetToken', 'carnetEmpresaId', 'carnetGeneradoEn'])
           && d.get('carnetToken', '') is string
           && d.carnetToken.matches('^[A-Za-z0-9_-]{20,64}$')
           && d.get('carnetGeneradoEn', null) is timestamp
@@ -581,7 +642,7 @@ service cloud.firestore {
       // consulta y deja los módulos cargando. Las escrituras siguen cerradas
       // y la ficha ya no contiene contraseñas ni respuestas de seguridad.
       allow get, list: if isSignedIn() && !cuentaInhabilitada(currentUser());
-      allow create: if sinSecretos(request.resource.data) && (isDeveloper()
+      allow create: if sinSecretos(request.resource.data) && (altaTalentoValida() || isDeveloper()
         || (belongsToCompany(empresaActivaAdmin()) && tieneAppAdminEn(empresaActivaAdmin())
           && request.resource.data.get('empresaId', '') == empresaActivaAdmin()
           && request.resource.data.get('empresas', []).hasOnly([empresaActivaAdmin()])
@@ -590,8 +651,9 @@ service cloud.firestore {
           && !marcaDesarrollo(request.resource.data.get('empresasDetalle', {}).get(empresaActivaAdmin(), {}))));
       allow update: if isSignedIn() && sinSecretos(request.resource.data)
         && (
-          ingresoPropio()
-          || edicionCarnetValida()
+          edicionCarnetValida()
+          || ingresoPropio()
+          || edicionTalentoLimitada()
           || (userId == request.auth.token.userDocId
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'firmaNutricionUrl',
@@ -611,7 +673,7 @@ service cloud.firestore {
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ultimaEmpresaId'])
               || belongsToCompany(request.resource.data.ultimaEmpresaId)))
           || espejoModulo('interventoriadashboard', 'TBL_INTERVENTORIA_ROLES', 'rolInterventoria')
-          || isDeveloper() || edicionTalentoLimitada() || edicionAdminLimitada());
+          || isDeveloper() || edicionAdminLimitada());
       allow delete: if isDeveloper();
       match /hoja_de_vida/{id} {
         allow get: if id == 'datos'
@@ -815,12 +877,30 @@ service cloud.firestore {
     // Acceso efectivo al trabajo de Talento Humano. Una app histórica sin
     // fila canónica conserva sus capacidades hasta la consolidación manual.
     function nivelTalentoEn(empresaId) {
+      let u = currentUser();
+      let detalle = u.get('empresasDetalle', {});
+      let bloque = detalle is map ? detalle.get(empresaId, {}) : {};
+      let b = bloque is map ? bloque : {};
+      let propias = b.get('apps', null);
+      let globales = u.get('apps', []);
+      let raiz = globales is list ? globales : [];
+      let apps = u.get('appsPorEmpresa', false) == true
+        ? (propias is list ? propias : (raizEsDeEmpresa(u, empresaId) ? raiz : []))
+        : raiz.concat(propias is list ? propias : []);
       let rolePath = /databases/$(database)/documents/TBL_TALENTO_HUMANO_ROLES/$(empresaId + '_' + request.auth.token.userDocId);
-      return !belongsToCompany(empresaId) ? ''
-        : (isDeveloper() || isDeveloperIn(empresaId)
-            || tieneAppAdminEn(empresaId)) ? 'administrador'
-        : !tieneAppTalentoEn(empresaId) ? ''
-        : exists(rolePath) ? estadoTexto(get(rolePath).data.get('rol', ''))
+      // Misma pertenencia y habilitación que belongsToCompany; se reutiliza
+      // la ficha y su bloque para no superar 1000 expresiones al guardar.
+      return !(isSignedIn() && empresaId is string && empresaId.size() > 0
+          && (fichaPertenece(u, empresaId) || marcaDesarrollo(u))
+          && !cuentaInhabilitada(u) && !apagadaEnEmpresa(u, empresaId)) ? ''
+        : (marcaDesarrollo(u)
+            || esRolDeDesarrollo(b.get('roleKey', ''))
+            || esRolDeDesarrollo(b.get('roleId', ''))
+            || apps.hasAny(['admindashboard', 'admin'])) ? 'administrador'
+        : !apps.hasAny(['talentohumanodashboard', 'talentohumano', 'talento']) ? ''
+        : exists(rolePath) ? (get(rolePath).data.get('empresaId', '') == empresaId
+            && get(rolePath).data.get('userId', '') == request.auth.token.userDocId
+            ? estadoTexto(get(rolePath).data.get('rol', '')) : '')
             : 'administrador';
     }
 

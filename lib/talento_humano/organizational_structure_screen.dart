@@ -18,10 +18,7 @@ import '../core/multiempresa_sync.dart';
 import '../widgets/internal_module_layout.dart';
 import 'personnel_access_picker.dart';
 import 'personnel_requisition_service.dart'
-    show
-        personnelAccessCredentials,
-        personnelNeedsTemporaryPassword,
-        personnelTemporaryPassword;
+    show personnelTemporaryPassword;
 import 'personnel_access_service.dart';
 import 'personnel_cost_center_selection.dart';
 import '../widgets/user_avatar.dart';
@@ -2619,9 +2616,7 @@ class _OrganizationalStructureScreenState
                   'estadoLaboral',
                 ];
                 final userData = userSnap.data() ?? const <String, dynamic>{};
-                final asignaClaveTemporal =
-                    !userSnap.exists ||
-                    personnelNeedsTemporaryPassword(userData);
+                final asignaClaveTemporal = !userSnap.exists;
                 final detalle = <String, dynamic>{
                   for (final key in scopedKeys)
                     key: payload[key == 'estadoLaboral' ? 'estado' : key] ?? '',
@@ -2646,14 +2641,6 @@ class _OrganizationalStructureScreenState
                       userUpdate[key] = value;
                     }
                   });
-                  // Cuentas creadas antes, que quedaron sin forma de entrar:
-                  // se les asigna la temporal. A quien ya ingresó alguna vez
-                  // no se le toca la clave (ver personnelNeedsTemporaryPassword).
-                  if (personnelNeedsTemporaryPassword(userData)) {
-                    userUpdate.addAll(
-                      personnelAccessCredentials(const <String, dynamic>{}),
-                    );
-                  }
                   batch.update(userRef, userUpdate);
                 } else {
                   // set() NO interpreta los puntos, así que va anidado.
@@ -2674,10 +2661,8 @@ class _OrganizationalStructureScreenState
                     'estado': 'activo',
                     'createdAt': FieldValue.serverTimestamp(),
                     'updatedAt': FieldValue.serverTimestamp(),
-                    // Contraseña temporal para que la persona pueda entrar
-                    // el mismo día, igual que al registrar una contratación.
-                    // La cambia en su primer ingreso.
-                    ...personnelAccessCredentials(const <String, dynamic>{}),
+                    // El servidor aprovisiona la clave inicial cifrada
+                    // mediante securityRegistrarUsuarioNuevo.
                   }, SetOptions(merge: true));
                 }
                 batch.set(

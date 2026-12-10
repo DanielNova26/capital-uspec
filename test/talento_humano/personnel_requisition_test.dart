@@ -7,25 +7,6 @@ import 'package:todo/talento_humano/personnel_requisition_models.dart';
 import 'package:todo/talento_humano/personnel_requisition_service.dart';
 
 void main() {
-  group('acceso del usuario contratado', () {
-    test('asigna la contraseña temporal al crear el usuario', () {
-      expect(personnelAccessCredentials(const <String, dynamic>{}), const {
-        'password': personnelTemporaryPassword,
-        'needsPasswordChange': true,
-      });
-    });
-
-    test('conserva la contraseña de un usuario existente', () {
-      expect(
-        personnelAccessCredentials(const {
-          'password': 'ClaveActual2026',
-          'needsPasswordChange': false,
-        }),
-        const {'password': 'ClaveActual2026', 'needsPasswordChange': false},
-      );
-    });
-  });
-
   group('semaforo de requerimientos', () {
     test('cuenta dias habiles de Colombia y excluye festivos', () {
       expect(

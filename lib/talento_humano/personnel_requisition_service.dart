@@ -23,24 +23,6 @@ bool personnelNeedsTemporaryPassword(Map<String, dynamic> existing) {
   return (existing['password'] ?? '').toString().trim().isEmpty;
 }
 
-/// Credenciales de acceso al crear o vincular a una persona.
-///
-/// Nunca pisa una contraseña existente: solo asigna la temporal cuando la
-/// cuenta todavía no tiene forma de entrar.
-Map<String, dynamic> personnelAccessCredentials(Map<String, dynamic> existing) {
-  if (!personnelNeedsTemporaryPassword(existing)) {
-    final currentPassword = (existing['password'] ?? '').toString().trim();
-    return {
-      if (currentPassword.isNotEmpty) 'password': existing['password'],
-      'needsPasswordChange': existing['needsPasswordChange'] == true,
-    };
-  }
-  return const {
-    'password': personnelTemporaryPassword,
-    'needsPasswordChange': true,
-  };
-}
-
 class RequisitionImportSection {
   final String name;
   final List<PersonnelRequisition> rows;
@@ -633,6 +615,9 @@ class PersonnelRequisitionService {
         reqSnapshot.id,
         reqSnapshot.data() ?? const <String, dynamic>{},
       );
+      if (current.empresaId != requisition.empresaId) {
+        throw StateError('La solicitud no pertenece a la empresa activa.');
+      }
       if (current.stage == PersonnelRequisitionStage.cancelled) {
         throw StateError(
           'No se puede contratar sobre una solicitud cancelada.',
@@ -647,7 +632,14 @@ class PersonnelRequisitionService {
 
       final userSnapshot = await transaction.get(userRef);
       final existing = userSnapshot.data() ?? const <String, dynamic>{};
-      final temporaryPasswordAssigned = _text(existing['password']).isEmpty;
+      if (userSnapshot.exists &&
+          !userBelongsToEmpresa(existing, current.empresaId)) {
+        throw StateError(
+          'La persona debe estar vinculada a esta empresa desde Admin → '
+          'Usuarios → Multiempresa antes de registrar su contratación.',
+        );
+      }
+      final temporaryPasswordAssigned = !userSnapshot.exists;
       final companies = <String>{
         ..._stringList(existing['empresas']),
         current.empresaId,
@@ -676,22 +668,9 @@ class PersonnelRequisitionService {
         ...extractUserApps(existing, empresaId: current.empresaId),
         ...hire.apps,
       ]).ids..sort();
-      // Módulos por empresa: esta empresa con lo que tenía más lo elegido al
-      // contratar; las demás, con lo que ven hoy (ver planearAppsPorEmpresa).
-      final planApps = planearAppsPorEmpresa(
-        existing,
-        cambios: {current.empresaId: nextApps},
-      );
-      company['apps'] = planApps.porEmpresa[current.empresaId] ?? nextApps;
-      for (final otra in planApps.porEmpresa.entries) {
-        if (otra.key == current.empresaId) continue;
-        final raw = details[otra.key];
-        final bloque = raw is Map
-            ? raw.map((key, value) => MapEntry(key.toString(), value))
-            : <String, dynamic>{};
-        bloque['apps'] = otra.value;
-        details[otra.key] = bloque;
-      }
+      // El alta solo suma accesos en esta empresa. No migra la configuración
+      // de otras empresas ni cambia la lista global de una cuenta existente.
+      company['apps'] = nextApps;
 
       details[current.empresaId] = company;
       // Contratar en otra empresa no cambia la principal de quien ya tenía
@@ -715,12 +694,12 @@ class PersonnelRequisitionService {
         'empresaId': principal,
         'empresas': companies,
         'empresasDetalle': details,
-        'apps': planApps.raiz,
-        kCampoAppsPorEmpresa: true,
-        'estado': 'activo',
-        'estadoLaboral': 'activo',
-        'role': existing['role'] ?? 'usuario',
-        ...personnelAccessCredentials(existing),
+        if (!userSnapshot.exists) 'apps': nextApps,
+        if (!userSnapshot.exists) kCampoAppsPorEmpresa: true,
+        if (!userSnapshot.exists) 'estado': 'activo',
+        if (principal == current.empresaId) 'estadoLaboral': 'activo',
+        if (!userSnapshot.exists) 'role': 'usuario',
+        // securityRegistrarUsuarioNuevo aprovisiona la clave cifrada.
         'updatedAt': FieldValue.serverTimestamp(),
         if (!userSnapshot.exists) 'createdAt': FieldValue.serverTimestamp(),
       });
