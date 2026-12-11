@@ -1,4 +1,5 @@
 import '../compras/compras_models.dart';
+import '../compras/compras_role_access.dart';
 import '../interventoria/interventoria_models.dart';
 import '../rutas/rutas_models.dart';
 import '../utils/user_company.dart';
@@ -83,13 +84,7 @@ const comprasTableRoles = TableModuleRoleConfig(
   moduleName: 'Compras',
   collection: 'TBL_COMPRAS_ROLES',
   fichaField: 'rolCompras',
-  levels: {
-    kRolConsultas: 'Consultas',
-    kRolBodega: 'Bodega',
-    kRolCompras: 'Compras',
-    kRolCalidad: 'Director de Calidad',
-    kRolAdmin: 'Admin Documental',
-  },
+  levels: comprasRoleLevelLabels,
   levelDescriptions: {
     kRolConsultas: 'Solo consulta: no crea ni cambia nada.',
     kRolBodega: 'Recibe mercancía y consulta.',
@@ -98,6 +93,8 @@ const comprasTableRoles = TableModuleRoleConfig(
         'la aprobación de Calidad.',
     kRolCalidad:
         'Aprueba o rechaza fichas técnicas y documentos, además de gestionar.',
+    kRolCalidadDocumental:
+        'Solo Documentos pendientes, Vigencias documentales y Consultas; revisión documental sin gestión operativa.',
     kRolAdmin:
         'Acceso total: ve y puede eliminar recepciones, marcas, fichas '
         'técnicas y documentos, y administra los roles de Compras.',

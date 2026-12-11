@@ -69,6 +69,41 @@ void main() {
   String? resolved([String id = 'A']) =>
       resolveComprasLevel(user(), id, assignedRole: table(id)['rol']);
 
+  test('Calidad se crea, asigna, inactiva y revoca por empresa', () async {
+    final role = await repo.save(
+      empresaId: 'A',
+      name: 'Calidad',
+      level: 'calidad_documental',
+    );
+    await assign(role);
+    expect(resolved(), 'calidad_documental');
+    expect(table()['rolComprasNombre'], 'Calidad');
+    expect(detail('B'), person()['empresasDetalle']['B']);
+    final inactive = await repo.save(
+      empresaId: 'A',
+      name: 'Calidad',
+      level: 'calidad_documental',
+      enabled: false,
+      previous: role,
+    );
+    await repo.synchronize('A', inactive.id);
+    expect(resolved(), 'consultas');
+    final active = await repo.save(
+      empresaId: 'A',
+      name: 'Calidad',
+      level: 'calidad_documental',
+      previous: inactive,
+    );
+    await repo.synchronize('A', active.id);
+    expect(resolved(), 'calidad_documental');
+    await repo.setIndividualLevel(
+      empresaId: 'A',
+      userId: 'persona',
+      level: 'consultas',
+    );
+    expect(resolved(), 'consultas');
+  });
+
   test(
     'creador separa definiciones de asignaciones y de otros módulos',
     () async {
@@ -324,7 +359,7 @@ void main() {
     },
   );
   test('roles iniciales son idempotentes y no se autoasignan', () async {
-    expect(await repo.ensureDefaults('A'), 5);
+    expect(await repo.ensureDefaults('A'), 6);
     expect(await repo.ensureDefaults('A'), 0);
     expect(user(), person());
     expect(

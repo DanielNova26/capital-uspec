@@ -5609,13 +5609,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         appId: 'comprasdashboard',
         icon: Icons.shopping_bag_rounded,
         color: Color(0xFF2563EB),
-        roles: {
-          kRolAdmin: 'Admin Documental',
-          kRolCalidad: 'Director de Calidad',
-          kRolCompras: 'Compras',
-          kRolBodega: 'Bodega',
-          kRolConsultas: 'Consultas',
-        },
+        roles: comprasRoleLevelLabels,
       ),
       _AccessMatrixModule(
         key: 'correo',
@@ -5783,18 +5777,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       case 'planillas_pago':
         return ppLevelDescription(roleKey);
       case 'compras':
-        switch (roleKey) {
-          case kRolAdmin:
-            return 'Control completo de proveedores, documentos, recepciones y configuración.';
-          case kRolCalidad:
-            return 'Revisa documentos y puede aprobar, rechazar o aceptar con requerimientos.';
-          case kRolCompras:
-            return 'Gestiona proveedores, productos y el flujo operativo de compras.';
-          case kRolBodega:
-            return 'Gestiona recepciones de mercancía y sus evidencias.';
-          case kRolConsultas:
-            return 'Consulta información, reportes y exportaciones sin modificar el flujo.';
-        }
+        return comprasLevelDescription(roleKey);
       case 'interventoria':
         switch (roleKey) {
           case kRolInterventoriaAdmin:

@@ -850,7 +850,7 @@ service cloud.firestore {
           : (moduleId == 'nutriciondashboard'
             ? ['consulta','clinico','menus','coordinador','administrador']
             : (moduleId == 'comprasdashboard'
-              ? ['admin','calidad','compras','bodega','consultas'] : [])));
+              ? ['admin','calidad','calidad_documental','compras','bodega','consultas'] : [])));
     }
     // Su `match` está al final, con las colecciones agrupadas.
 
@@ -2083,7 +2083,7 @@ service cloud.firestore {
         return data.get('empresaId', '') is string && data.get('userId', '') is string
           && data.empresaId.size() > 0 && data.userId.size() > 0
           && docId == data.empresaId + '_' + data.userId
-          && data.get('rol', '') in ['admin','calidad','compras','bodega','consultas'];
+          && data.get('rol', '') in ['admin','calidad','calidad_documental','compras','bodega','consultas'];
       }
 
       allow get: if isSignedIn() && (resource == null || belongsToCompany(resource.data.empresaId));
@@ -3154,6 +3154,7 @@ service cloud.firestore {
       function leeSolicitudCompras(empresaId) {
         let app = /databases/$(database)/documents/TBL_APPS/$(empresaId + '_comprasdashboard');
         return belongsToCompany(empresaId) && tieneAppComprasEn(empresaId)
+          && !soloCalidadDocumentalEn(empresaId)
           && (!exists(app) || get(app).data.get('enabled', true) != false);
       }
       allow read: if collection.matches('TBL_PLANEACION_(MENUS|PRECIOS|PARTES|CICLOS|SOLICITUDES|SALIDAS)')
@@ -3169,21 +3170,94 @@ service cloud.firestore {
     // que estuviera debajo (Tareas, Rutas, Facturación) contra el tope de
     // 1000 expresiones. Aquí solo lo pagan estas colecciones y las de la
     // regla general.
+    function soloCalidadDocumentalEn(empresaId) {
+      let path = comprasRolePath(empresaId);
+      return exists(path) && get(path).data.get('rol', '') == 'calidad_documental';
+    }
     // Compras: maestros y operación (`esColeccionCompras`).
     match /{collection}/{docId} {
-      allow get: if esColeccionCompras(collection) && isSignedIn() && (resource == null || belongsToCompany(resource.data.empresaId));
-      allow list: if esColeccionCompras(collection) && belongsToCompany(resource.data.empresaId);
+      // Calidad documental solo cambia la revisión de un adjunto existente.
+      // revisionCalidad identifica el documento y, en recepciones, su índice.
+      function revisionAdjuntoValida(antes, despues) {
+        return antes is map && despues is map
+          && despues.diff(antes).affectedKeys().hasOnly([
+            'estadoCalidad', 'observacionCalidad', 'revisadoPor', 'fechaRevision',
+            'revertidoPor', 'fechaReversion', 'motivoReversion', 'estadoAnteriorReversion',
+            'requerimientoNota', 'requerimientoRequiereAdjunto', 'requerimientoEstado',
+            'requerimientoResponsableId', 'requerimientoFechaLimite', 'requerimientoCreadoAt',
+            'requerimientoCreadoPor', 'requerimientoResueltoAt', 'requerimientoResueltoPor'])
+          && despues.get('estadoCalidad', '') in ['aprobado', 'rechazado',
+            'aprobado_con_requerimientos', 'pendiente_revision_calidad', 'consulta_calidad', 'consultado']
+          && (despues.get('revisadoPor', '') == request.auth.token.userDocId
+            || despues.get('revertidoPor', '') == request.auth.token.userDocId);
+      }
+      function revisionMapaValida(antes, despues, key) {
+        return antes is map && despues is map && key is string
+          && antes.keys().hasAll([key]) && despues.keys().hasAll([key])
+          && despues.diff(antes).affectedKeys().hasOnly([key])
+          && revisionAdjuntoValida(antes[key], despues[key]);
+      }
+      function revisionProductoValida(antes, despues, index, key) {
+        return antes is list && despues is list && index is int
+          && index >= 0 && index < antes.size() && antes.size() == despues.size()
+          && despues[index].diff(antes[index]).affectedKeys().hasOnly(['documentos'])
+          && antes.removeAll([antes[index]]) == despues.removeAll([despues[index]])
+          && revisionMapaValida(antes[index].documentos, despues[index].documentos, key);
+      }
+      function revisionComprasValida(collection) {
+        let nuevo = request.resource.data;
+        let previo = resource.data;
+        let key = nuevo.get('revisionCalidad', {}).get('docKey', '');
+        let campos = nuevo.diff(previo).affectedKeys();
+        return collection == 'TBL_COMPRAS_RECEPCIONES'
+          ? (campos.hasOnly(['productos', 'revisionCalidad', 'updatedAt'])
+            && revisionProductoValida(previo.productos, nuevo.productos,
+              nuevo.revisionCalidad.productoIdx, key))
+          : (collection == 'TBL_COMPRAS_FICHAS_TECNICAS'
+            ? (campos.hasOnly(['documentoActual', 'documentoAprobado', 'revisionCalidad', 'updatedAt'])
+              && revisionAdjuntoValida(previo.documentoActual, nuevo.documentoActual)
+              && (!campos.hasAny(['documentoAprobado'])
+                || nuevo.documentoAprobado == null || nuevo.documentoAprobado == nuevo.documentoActual))
+            : (collection == 'TBL_COMPRAS_MARCAS'
+              ? (campos.hasOnly(['documentosAsociados', 'revisionCalidad', 'updatedAt'])
+                && revisionMapaValida(previo.documentosAsociados, nuevo.documentosAsociados, key))
+              : (collection == 'TBL_COMPRAS_PROVEEDORES'
+                && campos.hasOnly(['documentos', 'revisionCalidad', 'updatedAt'])
+                && revisionMapaValida(previo.documentos, nuevo.documentos, key))));
+      }
+      function calidadLeeCompras(collection, empresaId) {
+        return !soloCalidadDocumentalEn(empresaId)
+          || (tieneAppComprasEn(empresaId)
+            && !collection.matches('TBL_COMPRAS_(ABASTECIMIENTO|ABASTECIMIENTO_REPORTES)'));
+      }
+      function historialCalidadValido(data) {
+        return data.keys().hasOnly(['empresaId', 'tipo', 'entidadId', 'productoId',
+            'productoNombre', 'docKey', 'docLabel', 'accion', 'usuarioId', 'nota', 'fecha'])
+          && data.usuarioId == request.auth.token.userDocId
+          && data.tipo in ['recepcion', 'marca', 'ficha', 'proveedor']
+          && data.entidadId is string && data.entidadId.size() > 0
+          && data.accion in ['aprobado', 'aprobado_con_requerimientos', 'rechazado',
+            'consultado', 'reversion', 'requerimiento_resuelto']
+          && data.fecha is timestamp;
+      }
+      allow get: if esColeccionCompras(collection) && isSignedIn() && (resource == null
+        || (belongsToCompany(resource.data.empresaId) && calidadLeeCompras(collection, resource.data.empresaId)));
+      allow list: if esColeccionCompras(collection) && belongsToCompany(resource.data.empresaId)
+        && calidadLeeCompras(collection, resource.data.empresaId);
       allow create: if esColeccionCompras(collection)
         && (collection != 'TBL_COMPRAS_PROVEEDORES' || request.resource.data.get('esPequenoProductor', false) is bool)
+        && (!soloCalidadDocumentalEn(request.resource.data.empresaId)
+          || (collection == 'TBL_COMPRAS_APROBACIONES' && historialCalidadValido(request.resource.data)))
         && comprasEscrituraEn(request.resource.data.empresaId,
           collection == 'TBL_COMPRAS_PROVEEDORES' && request.resource.data.get('esPequenoProductor', false) == true
-            ? ['admin','calidad','compras'] : ['admin','calidad','compras','bodega']);
+            ? ['admin','calidad','compras'] : ['admin','calidad','calidad_documental','compras','bodega']);
       allow update: if esColeccionCompras(collection) && empresaSeConserva()
         && (collection != 'TBL_COMPRAS_PROVEEDORES' || request.resource.data.get('esPequenoProductor', false) is bool)
+        && (!soloCalidadDocumentalEn(resource.data.empresaId) || revisionComprasValida(collection))
         && comprasEscrituraEn(resource.data.empresaId,
           collection == 'TBL_COMPRAS_PROVEEDORES'
             && request.resource.data.get('esPequenoProductor', false) != resource.data.get('esPequenoProductor', false)
-            ? ['admin','calidad','compras'] : ['admin','calidad','compras','bodega']);
+            ? ['admin','calidad','compras'] : ['admin','calidad','calidad_documental','compras','bodega']);
       allow delete: if esColeccionCompras(collection) && comprasEscrituraEn(resource.data.empresaId, ['admin','compras','bodega']);
     }
 

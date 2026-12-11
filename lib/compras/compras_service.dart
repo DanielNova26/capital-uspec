@@ -57,7 +57,96 @@ class ComprasService {
 
   static const _gestion = {kRolCompras, kRolBodega, kRolCalidad, kRolAdmin};
   static const _catalogo = {kRolCompras, kRolCalidad, kRolAdmin};
-  static const _calidad = {kRolCalidad, kRolAdmin};
+  static const _calidad = {kRolCalidad, kRolCalidadDocumental, kRolAdmin};
+
+  /// Revisa un solo adjunto conservando los campos operativos y los archivos.
+  /// La misma forma de escritura permite a las reglas verificar el alcance.
+  Future<void> _guardarRevisionDocumental({
+    required String collection,
+    required String id,
+    required String docKey,
+    required DocAdjunto documento,
+    int? productoIdx,
+    bool? guardarAprobado,
+  }) async {
+    final ref = _db.collection(collection).doc(id);
+    final actor = await ComprasAccessService(db: _db).userDocument(
+      actorId ?? documento.revisadoPor ?? documento.revertidoPor ?? '',
+    );
+    await _transaccion((tx) async {
+      final data = (await tx.get(ref)).data();
+      if (data == null) throw StateError('El registro ya no existe.');
+      final field = collection == 'TBL_COMPRAS_MARCAS'
+          ? 'documentosAsociados'
+          : 'documentos';
+      final productos = productoIdx == null
+          ? null
+          : List<dynamic>.from(data['productos'] as List);
+      final contenedor = productos == null
+          ? data
+          : Map<String, dynamic>.from(productos[productoIdx!] as Map);
+      final docs = collection == 'TBL_COMPRAS_FICHAS_TECNICAS'
+          ? null
+          : Map<String, dynamic>.from(contenedor[field] as Map);
+      final raw = docs == null ? data['documentoActual'] : docs[docKey];
+      if (raw is! Map ||
+          raw['url'] != documento.url ||
+          raw['path'] != documento.path) {
+        throw StateError('El documento cambió. Actualiza antes de revisarlo.');
+      }
+      final revision = <String, dynamic>{...Map<String, dynamic>.from(raw)};
+      final values = documento.toMap();
+      for (final field in const [
+        'estadoCalidad',
+        'observacionCalidad',
+        'revisadoPor',
+        'fechaRevision',
+        'revertidoPor',
+        'fechaReversion',
+        'motivoReversion',
+        'estadoAnteriorReversion',
+        'requerimientoNota',
+        'requerimientoRequiereAdjunto',
+        'requerimientoEstado',
+        'requerimientoResponsableId',
+        'requerimientoFechaLimite',
+        'requerimientoCreadoAt',
+        'requerimientoCreadoPor',
+        'requerimientoResueltoAt',
+        'requerimientoResueltoPor',
+      ]) {
+        revision[field] = values[field];
+      }
+      if (actor != null) {
+        for (final field in const ['revisadoPor', 'revertidoPor']) {
+          if (revision[field] != null &&
+              (revision[field] == actorId ||
+                  revision[field] == actor.data()?['cedula'])) {
+            revision[field] = actor.id;
+          }
+        }
+      }
+      final patch = <String, dynamic>{
+        'revisionCalidad': {'docKey': docKey, 'productoIdx': productoIdx},
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+      if (docs == null) {
+        patch['documentoActual'] = revision;
+        if (guardarAprobado != null) {
+          patch['documentoAprobado'] = guardarAprobado ? revision : null;
+        }
+      } else if (productos == null) {
+        patch['$field.$docKey'] = revision;
+      } else {
+        docs[docKey] = revision;
+        contenedor[field] = docs;
+        productos[productoIdx!] = contenedor;
+        patch['productos'] = productos;
+      }
+      tx.update(ref, patch);
+    });
+  }
+
   Future<String> _exigirEmpresa(
     String empresaId,
     Set<String> allowed, {
@@ -1076,6 +1165,9 @@ class ComprasService {
     String nota = '',
   }) async {
     try {
+      final actor = await ComprasAccessService(
+        db: _db,
+      ).userDocument(actorId ?? usuarioId);
       await _db.collection(kComprasAprobacionesColl).add({
         'empresaId': empresaId,
         'tipo': tipo,
@@ -1085,7 +1177,7 @@ class ComprasService {
         'docKey': docKey,
         'docLabel': docLabel,
         'accion': accion,
-        'usuarioId': usuarioId,
+        'usuarioId': actor?.id ?? usuarioId,
         'nota': nota.trim(),
         // Hora del cliente a propósito: el historial se lee ordenado y
         // `serverTimestamp` llega null en la primera emisión del stream.
@@ -1140,9 +1232,13 @@ class ComprasService {
       ..[docKey] = docActualizado;
     productos[productoIdx] = rp.copyWith(documentos: docsActualizados);
 
-    await _db.collection('TBL_COMPRAS_RECEPCIONES').doc(recepcion.id).update({
-      'productos': productos.map((p) => p.toMap()).toList(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_RECEPCIONES',
+      id: recepcion.id,
+      docKey: docKey,
+      productoIdx: productoIdx,
+      documento: productos[productoIdx].documentos[docKey]!,
+    );
 
     await _finalizarTareasCorreccionAprobadas(
       empresaId: recepcion.empresaId,
@@ -1205,10 +1301,13 @@ class ComprasService {
         ),
       },
     );
-    await _db.collection('TBL_COMPRAS_RECEPCIONES').doc(recepcion.id).update({
-      'productos': productos.map((item) => item.toMap()).toList(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_RECEPCIONES',
+      id: recepcion.id,
+      docKey: docKey,
+      productoIdx: productoIdx,
+      documento: productos[productoIdx].documentos[docKey]!,
+    );
     await _registrarAprobacion(
       empresaId: recepcion.empresaId,
       tipo: 'recepcion',
@@ -1304,10 +1403,13 @@ class ComprasService {
       ..[docKey] = docActualizado;
     productos[productoIdx] = rp.copyWith(documentos: docsActualizados);
 
-    await _db.collection('TBL_COMPRAS_RECEPCIONES').doc(recepcion.id).update({
-      'productos': productos.map((p) => p.toMap()).toList(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_RECEPCIONES',
+      id: recepcion.id,
+      docKey: docKey,
+      productoIdx: productoIdx,
+      documento: productos[productoIdx].documentos[docKey]!,
+    );
 
     if (!rechazar) return;
 
@@ -1361,6 +1463,7 @@ class ComprasService {
   }) async {
     await _exigirDocumento('TBL_COMPRAS_RECEPCIONES', recepcion.id, {
       ..._gestion,
+      kRolCalidadDocumental,
       kRolConsultas,
     }, empresaId: recepcion.empresaId);
 
@@ -1384,10 +1487,13 @@ class ComprasService {
         ),
       },
     );
-    await _db.collection('TBL_COMPRAS_RECEPCIONES').doc(recepcion.id).update({
-      'productos': productos.map((item) => item.toMap()).toList(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_RECEPCIONES',
+      id: recepcion.id,
+      docKey: docKey,
+      productoIdx: productoIdx,
+      documento: productos[productoIdx].documentos[docKey]!,
+    );
   }
 
   /// Rechaza un documento específico en una recepción y crea notificación.
@@ -1421,9 +1527,13 @@ class ComprasService {
       ..[docKey] = docActualizado;
     productos[productoIdx] = rp.copyWith(documentos: docsActualizados);
 
-    await _db.collection('TBL_COMPRAS_RECEPCIONES').doc(recepcion.id).update({
-      'productos': productos.map((p) => p.toMap()).toList(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_RECEPCIONES',
+      id: recepcion.id,
+      docKey: docKey,
+      productoIdx: productoIdx,
+      documento: productos[productoIdx].documentos[docKey]!,
+    );
 
     await _registrarAprobacion(
       empresaId: recepcion.empresaId,
@@ -1608,9 +1718,11 @@ class ComprasService {
             ? revisadoPor
             : actual.requerimientoResueltoPor,
       );
-    await actualizarDocumentosAsociadosMarca(
-      marcaId: marcaId,
-      documentos: documentos,
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_MARCAS',
+      id: marcaId,
+      docKey: docKey,
+      documento: documentos[docKey]!,
     );
     await _finalizarTareasCorreccionAprobadas(
       empresaId: marca.empresaId,
@@ -1653,19 +1765,18 @@ class ComprasService {
       empresaId: marca.empresaId,
       preferido: actual.subidoPor ?? '',
     );
-    await actualizarDocumentosAsociadosMarca(
-      marcaId: marcaId,
-      documentos: {
-        ...marca.documentosAsociados,
-        docKey: _conRequerimiento(
-          actual,
-          responsableId: responsable.id,
-          nota: nota,
-          requiereAdjunto: requiereAdjunto,
-          fechaLimite: fechaLimite,
-          revisadoPor: revisadoPor,
-        ),
-      },
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_MARCAS',
+      id: marcaId,
+      docKey: docKey,
+      documento: _conRequerimiento(
+        actual,
+        responsableId: responsable.id,
+        nota: nota,
+        requiereAdjunto: requiereAdjunto,
+        fechaLimite: fechaLimite,
+        revisadoPor: revisadoPor,
+      ),
     );
     await _notificarYTareaRequerimiento(
       empresaId: marca.empresaId,
@@ -1728,9 +1839,11 @@ class ComprasService {
         motivoReversion: motivoLimpio,
         estadoAnteriorReversion: actual.estadoCalidad,
       );
-    await actualizarDocumentosAsociadosMarca(
-      marcaId: marcaId,
-      documentos: documentos,
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_MARCAS',
+      id: marcaId,
+      docKey: docKey,
+      documento: documentos[docKey]!,
     );
 
     await _registrarAprobacion(
@@ -1767,9 +1880,11 @@ class ComprasService {
         revisadoPor: revisadoPor,
         fechaRevision: Timestamp.now(),
       );
-    await actualizarDocumentosAsociadosMarca(
-      marcaId: marcaId,
-      documentos: documentos,
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_MARCAS',
+      id: marcaId,
+      docKey: docKey,
+      documento: documentos[docKey]!,
     );
 
     final label = kDocumentosAsociadosLabels[docKey] ?? docKey;
@@ -2464,6 +2579,10 @@ class ComprasService {
   ) async {
     final objetivo = normalizeComprasRol(rol);
     if (objetivo == null) return const [];
+    bool coincide(String? value) =>
+        normalizeComprasRol(value) == objetivo ||
+        (objetivo == kRolCalidad &&
+            normalizeComprasRol(value) == kRolCalidadDocumental);
     final snap = await _db
         .collection('TBL_COMPRAS_ROLES')
         .where('empresaId', isEqualTo: empresaId)
@@ -2482,7 +2601,7 @@ class ComprasService {
     final conRol = {
       ...byUser,
       ...canonical,
-    }.values.where((r) => normalizeComprasRol(r.rol) == objetivo).toList();
+    }.values.where((r) => coincide(r.rol)).toList();
     // A un inhabilitado no se le asigna ni notifica nada: no puede entrar a
     // la app y la tarea quedaría huérfana. Su rol se conserva por si lo
     // habilitan de nuevo.
@@ -2493,7 +2612,7 @@ class ComprasService {
       );
       final data = doc?.data();
       if (data != null &&
-          (await resolveRolUsuario(empresaId, doc!.id))?.rol == objetivo) {
+          coincide((await resolveRolUsuario(empresaId, doc!.id))?.rol)) {
         activos.add(r);
       }
     }
@@ -3406,11 +3525,13 @@ class ComprasService {
           : ficha.documentoActual!.requerimientoResueltoPor,
     );
 
-    await ref.update({
-      'documentoActual': documentoAprobado.toMap(),
-      'documentoAprobado': documentoAprobado.toMap(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_FICHAS_TECNICAS',
+      id: fichaId,
+      docKey: 'fichaTecnica',
+      documento: documentoAprobado,
+      guardarAprobado: true,
+    );
 
     await _registrarAprobacion(
       empresaId: ficha.empresaId,
@@ -3461,12 +3582,13 @@ class ComprasService {
       fechaLimite: fechaLimite,
       revisadoPor: revisadoPor,
     );
-    await ref.update({
-      'documentoActual': actualizado.toMap(),
-      // Es utilizable, por eso también es la última versión aceptada.
-      'documentoAprobado': actualizado.toMap(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_FICHAS_TECNICAS',
+      id: fichaId,
+      docKey: 'fichaTecnica',
+      documento: actualizado,
+      guardarAprobado: true,
+    );
     await _notificarYTareaRequerimiento(
       empresaId: ficha.empresaId,
       responsableId: responsable.id,
@@ -3532,10 +3654,12 @@ class ComprasService {
             ? revisadoPor
             : docActual.requerimientoResueltoPor,
       );
-    await ref.update({
-      'documentos': actualizado.map((k, v) => MapEntry(k, v.toMap())),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_PROVEEDORES',
+      id: proveedorId,
+      docKey: docKey,
+      documento: actualizado[docKey]!,
+    );
 
     await _finalizarTareasCorreccionAprobadas(
       empresaId: prov.empresaId,
@@ -3586,10 +3710,11 @@ class ComprasService {
       fechaLimite: fechaLimite,
       revisadoPor: revisadoPor,
     );
-    await actualizarDocProveedor(
-      proveedorId: proveedorId,
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_PROVEEDORES',
+      id: proveedorId,
       docKey: docKey,
-      doc: actualizado,
+      documento: actualizado,
     );
     await _notificarYTareaRequerimiento(
       empresaId: proveedor.empresaId,
@@ -3634,10 +3759,12 @@ class ComprasService {
         revisadoPor: revisadoPor,
         fechaRevision: Timestamp.now(),
       );
-    await ref.update({
-      'documentos': actualizado.map((k, v) => MapEntry(k, v.toMap())),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_PROVEEDORES',
+      id: proveedorId,
+      docKey: docKey,
+      documento: actualizado[docKey]!,
+    );
 
     // Notificar (subidor + todo Calidad) y crear la tarea de corrección.
     final subidoPor = docActual.subidoPor ?? '';
@@ -3715,10 +3842,12 @@ class ComprasService {
         motivoReversion: motivoLimpio,
         estadoAnteriorReversion: docActual.estadoCalidad,
       );
-    await ref.update({
-      'documentos': actualizado.map((k, v) => MapEntry(k, v.toMap())),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_PROVEEDORES',
+      id: proveedorId,
+      docKey: docKey,
+      documento: actualizado[docKey]!,
+    );
 
     if (!rechazar) return;
 
@@ -3794,13 +3923,13 @@ class ComprasService {
       motivoReversion: motivoLimpio,
       estadoAnteriorReversion: actual.estadoCalidad,
     );
-    await ref.update({
-      'documentoActual': revertido.toMap(),
-      // Una aprobación revertida no puede seguir disponible para nuevas
-      // recepciones a través de documentoAprobado.
-      'documentoAprobado': null,
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_FICHAS_TECNICAS',
+      id: fichaId,
+      docKey: 'fichaTecnica',
+      documento: revertido,
+      guardarAprobado: false,
+    );
 
     if (!rechazar) return;
     final subidoPor = (actual.subidoPor?.trim().isNotEmpty ?? false)
@@ -3848,17 +3977,17 @@ class ComprasService {
     final ficha = FichaTecnicaDoc.fromMap(snap.id, snap.data()!);
     if (ficha.documentoActual == null) return;
 
-    await ref.update({
-      'documentoActual': ficha.documentoActual!
-          .copyWith(
-            estadoCalidad: 'rechazado',
-            observacionCalidad: motivo,
-            revisadoPor: revisadoPor,
-            fechaRevision: Timestamp.now(),
-          )
-          .toMap(),
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
+    await _guardarRevisionDocumental(
+      collection: 'TBL_COMPRAS_FICHAS_TECNICAS',
+      id: fichaId,
+      docKey: 'fichaTecnica',
+      documento: ficha.documentoActual!.copyWith(
+        estadoCalidad: 'rechazado',
+        observacionCalidad: motivo,
+        revisadoPor: revisadoPor,
+        fechaRevision: Timestamp.now(),
+      ),
+    );
 
     await _registrarAprobacion(
       empresaId: empresaId,

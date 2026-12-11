@@ -323,6 +323,31 @@ List<String> docsParaCategoria(String? categoria) {
 // (usada desde notificaciones del Home)
 // ══════════════════════════════════════════════════════════════════════════════
 
+/// Las notificaciones de Calidad abren la revisión, nunca un editor operativo.
+Future<bool> _abrirRevisionSiSoloCalidad(
+  BuildContext context, {
+  required ComprasService svc,
+  required String userId,
+  required String empresaId,
+}) async {
+  final rol = await svc.resolveRolUsuario(empresaId, userId);
+  if (rol?.rol != kRolCalidadDocumental) return false;
+  if (!context.mounted) return true;
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => GuardedModulePage(
+        userIdentity: userId,
+        appId: 'comprasdashboard',
+        pageTitle: 'Documentos pendientes',
+        fallbackEmpresaId: empresaId,
+        child: _CalidadScreen(empresaId: empresaId, userId: userId, svc: svc),
+      ),
+    ),
+  );
+  return true;
+}
+
 /// Navega directamente al formulario de edición de un proveedor,
 /// cargando sus datos desde Firestore por su ID.
 /// Usada desde las notificaciones de rechazo de documentos.
@@ -358,6 +383,16 @@ Future<void> abrirDetalleProveedor(
     );
     return;
   }
+
+  if (await _abrirRevisionSiSoloCalidad(
+    context,
+    svc: svc,
+    userId: userId,
+    empresaId: empresaId,
+  )) {
+    return;
+  }
+  if (!context.mounted) return;
 
   // Al entrar por notificación no venimos del dashboard, así que el rol no
   // llega por parámetro: hay que resolverlo para saber si mostrar "Revertir".
@@ -415,6 +450,16 @@ Future<void> abrirDocumentosMarcaCompras(
     );
     return;
   }
+
+  if (await _abrirRevisionSiSoloCalidad(
+    context,
+    svc: svc,
+    userId: userId,
+    empresaId: marca.empresaId,
+  )) {
+    return;
+  }
+  if (!context.mounted) return;
 
   await _showComprasAdaptiveSheet<void>(
     context: context,
@@ -522,6 +567,16 @@ Future<void> abrirDetalleRecepcionCompras(
     );
     return;
   }
+
+  if (await _abrirRevisionSiSoloCalidad(
+    context,
+    svc: svc,
+    userId: userId,
+    empresaId: recepcion.empresaId,
+  )) {
+    return;
+  }
+  if (!context.mounted) return;
 
   Navigator.push(
     context,
@@ -786,6 +841,39 @@ class _ComprasDashboardScreenState extends State<ComprasDashboardScreen> {
   );
 }
 
+/// Menú adaptable que se presenta después de resolver el acceso a Compras.
+class ComprasDashboardMenu extends StatelessWidget {
+  const ComprasDashboardMenu({
+    super.key,
+    required this.userId,
+    required this.empresaId,
+    required this.rolCompras,
+    required this.service,
+    required this.subtitle,
+    required this.accentColor,
+  });
+  final String userId;
+  final String empresaId;
+  final String? rolCompras;
+  final ComprasService service;
+  final String subtitle;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) =>
+      _ComprasDashboardBody(
+        userId: userId,
+        empresaId: empresaId,
+        rolCompras: rolCompras,
+      )._buildDashboardShell(
+        context,
+        service,
+        subtitle,
+        accentColor,
+        isDesktop: MediaQuery.sizeOf(context).width >= 900,
+      );
+}
+
 class _ComprasDashboardBody extends StatelessWidget {
   final String userId;
   final String empresaId;
@@ -802,13 +890,14 @@ class _ComprasDashboardBody extends StatelessWidget {
 
   String? get _rolNormalizado => normalizeComprasRol(rolCompras);
   bool get _esBodega => _rolNormalizado == kRolBodega;
-  bool get _esCalidad => _rolNormalizado == kRolCalidad;
+  bool get _soloCalidad => _rolNormalizado == kRolCalidadDocumental;
+  bool get _esCalidad => _rolNormalizado == kRolCalidad || _soloCalidad;
   bool get _esCompras => _rolNormalizado == kRolCompras;
   bool get _esConsultas => _rolNormalizado == kRolConsultas;
   bool get _esAdmin => _rolNormalizado == kRolAdmin;
 
   /// Oculta la sección de gestión (proveedores/productos/marcas/recepción)
-  bool get _sinGestion => _esConsultas;
+  bool get _sinGestion => _esConsultas || _soloCalidad;
 
   @override
   Widget build(BuildContext context) {
@@ -861,40 +950,15 @@ class _ComprasDashboardBody extends StatelessWidget {
             ),
           ),
         ],
-        child: isDesktop
-            ? _buildWebLayout(context, svc, subtituloRol, colorRol)
-            : _buildMobileLayout(context, svc, subtituloRol, colorRol),
+        child: ComprasDashboardMenu(
+          userId: userId,
+          empresaId: empresaId,
+          rolCompras: rolCompras,
+          service: svc,
+          subtitle: subtituloRol,
+          accentColor: colorRol,
+        ),
       ),
-    );
-  }
-
-  Widget _buildMobileLayout(
-    BuildContext context,
-    ComprasService svc,
-    String subtituloRol,
-    Color colorRol,
-  ) {
-    return _buildDashboardShell(
-      context,
-      svc,
-      subtituloRol,
-      colorRol,
-      isDesktop: false,
-    );
-  }
-
-  Widget _buildWebLayout(
-    BuildContext context,
-    ComprasService svc,
-    String subtituloRol,
-    Color colorRol,
-  ) {
-    return _buildDashboardShell(
-      context,
-      svc,
-      subtituloRol,
-      colorRol,
-      isDesktop: true,
     );
   }
 
@@ -1059,7 +1123,7 @@ class _ComprasDashboardBody extends StatelessWidget {
           ),
         ),
       ],
-      if (!_esConsultas)
+      if (!_esConsultas && !_soloCalidad)
         card(
           icon: Icons.local_shipping,
           titulo: 'Recepciones',
@@ -1117,23 +1181,24 @@ class _ComprasDashboardBody extends StatelessWidget {
             ),
           ),
         ),
-      card(
-        icon: Icons.calendar_month_outlined,
-        titulo: 'Solicitudes de Planeación',
-        subtitulo:
-            'Necesidades por producto, cantidades, costos y seguimiento de compra',
-        color: const Color(0xFF0F766E),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => PlaneacionScreen(
-              empresaId: empresaId,
-              userId: userId,
-              desdeCompras: true,
+      if (!_soloCalidad)
+        card(
+          icon: Icons.calendar_month_outlined,
+          titulo: 'Solicitudes de Planeación',
+          subtitulo:
+              'Necesidades por producto, cantidades, costos y seguimiento de compra',
+          color: const Color(0xFF0F766E),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => PlaneacionScreen(
+                empresaId: empresaId,
+                userId: userId,
+                desdeCompras: true,
+              ),
             ),
           ),
         ),
-      ),
       card(
         icon: Icons.manage_search,
         titulo: 'Consultas',
@@ -1152,7 +1217,7 @@ class _ComprasDashboardBody extends StatelessWidget {
               ),
               // Solo Calidad (y Admin) pueden descargar/exportar. El resto de
               // roles consulta en modo solo-lectura.
-              canExport: _esCalidad || _esAdmin,
+              canExport: comprasRolPuedeExportarConsultas(_rolNormalizado),
             ),
           ),
         ),
@@ -1255,7 +1320,7 @@ class _ComprasDashboardBody extends StatelessWidget {
 
   Widget _buildOverviewContext(Color colorRol) {
     final pills = <String>[
-      if (!_esConsultas) 'Recepción activa',
+      if (!_esConsultas && !_soloCalidad) 'Recepción activa',
       if (!_sinGestion && !_esBodega) 'Gestión maestra',
       if (_esCalidad) 'Control de calidad',
       if (_esConsultas) 'Solo lectura',
@@ -5230,7 +5295,10 @@ class _ProveedoresScreenState extends State<_ProveedoresScreen> {
                     filled: true,
                     fillColor: Colors.white,
                   ),
-                  onChanged: debounceBusqueda(this, (v) => setState(() => _query = v.toLowerCase())),
+                  onChanged: debounceBusqueda(
+                    this,
+                    (v) => setState(() => _query = v.toLowerCase()),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Align(
@@ -6623,7 +6691,10 @@ class _ProductosScreenState extends State<_ProductosScreen> {
                 filled: true,
                 fillColor: Colors.white,
               ),
-              onChanged: debounceBusqueda(this, (v) => setState(() => _query = v.toLowerCase())),
+              onChanged: debounceBusqueda(
+                this,
+                (v) => setState(() => _query = v.toLowerCase()),
+              ),
             ),
           ),
           // Filtro por categoría
@@ -9967,7 +10038,10 @@ class _MarcaSelectorSheetState extends State<_MarcaSelectorSheet> {
               fillColor: Colors.grey.shade50,
             ),
             style: const TextStyle(fontFamily: _kFont, fontSize: 13),
-            onChanged: debounceBusqueda(this, (v) => setState(() => _q = v.toLowerCase())),
+            onChanged: debounceBusqueda(
+              this,
+              (v) => setState(() => _q = v.toLowerCase()),
+            ),
           ),
         ),
         ConstrainedBox(
@@ -13660,7 +13734,10 @@ class _ProductoSelectorSheetState extends State<_ProductoSelectorSheet> {
               fillColor: Colors.grey.shade50,
             ),
             style: const TextStyle(fontFamily: _kFont, fontSize: 13),
-            onChanged: debounceBusqueda(this, (v) => setState(() => _q = v.toLowerCase())),
+            onChanged: debounceBusqueda(
+              this,
+              (v) => setState(() => _q = v.toLowerCase()),
+            ),
           ),
         ),
         // Nota de filtro por categoría del proveedor
@@ -19447,7 +19524,10 @@ class _MarcasScreenState extends State<_MarcasScreen> {
                   horizontal: 12,
                 ),
               ),
-              onChanged: debounceBusqueda(this, (v) => setState(() => _query = v.toLowerCase())),
+              onChanged: debounceBusqueda(
+                this,
+                (v) => setState(() => _query = v.toLowerCase()),
+              ),
             ),
           ),
           // Lista
@@ -20063,7 +20143,10 @@ class _CalidadScreenState extends State<_CalidadScreen> {
               fillColor: Colors.grey.shade50,
             ),
             style: const TextStyle(fontFamily: _kFont, fontSize: 13),
-            onChanged: debounceBusqueda(this, (v) => setState(() => _filtroProducto = v.toLowerCase())),
+            onChanged: debounceBusqueda(
+              this,
+              (v) => setState(() => _filtroProducto = v.toLowerCase()),
+            ),
           );
           final dateActions = Wrap(
             spacing: 4,

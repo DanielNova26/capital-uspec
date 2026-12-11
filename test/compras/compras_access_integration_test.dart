@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:todo/admin/purchase_module_roles_repository.dart';
@@ -65,6 +66,147 @@ void main() {
     repo = PurchaseModuleRolesRepository(db: db, actorId: 'admin');
   });
   tearDown(() => db.close());
+
+  test(
+    'Calidad documental revisa adjuntos sin editar maestros ni recepción',
+    () async {
+      level(kRolCalidadDocumental);
+      final rawDoc = {
+        'url': 'https://example.test/doc.pdf',
+        'path': 'compras/A/doc.pdf',
+        'estadoCalidad': 'pendiente',
+        'campoHistorico': 42,
+      };
+      db.documents['TBL_COMPRAS_PROVEEDORES/prov'] = {
+        'empresaId': 'A',
+        'razonSocial': 'Proveedor',
+        'documentos': {'rut': rawDoc},
+      };
+      db.documents['TBL_COMPRAS_MARCAS/marca'] = {
+        'empresaId': 'A',
+        'documentosAsociados': {
+          'fichaTecnica': {
+            ...rawDoc,
+            'fechaVencimiento': Timestamp.fromDate(DateTime(2028)),
+          },
+        },
+      };
+      db.documents['TBL_COMPRAS_FICHAS_TECNICAS/ficha'] = {
+        'empresaId': 'A',
+        'documentoActual': rawDoc,
+      };
+      final producto = {
+        'productoId': 'p',
+        'cantidad': 10,
+        'documentos': {'fichaTecnica': rawDoc},
+        'campoHistorico': 'conservar',
+      };
+      db.documents['TBL_COMPRAS_RECEPCIONES/r'] = {
+        'empresaId': 'A',
+        'productos': [
+          producto,
+          {'productoId': 'otro', 'cantidad': 20},
+        ],
+      };
+      await service.aprobarDocProveedor(
+        proveedorId: 'prov',
+        docKey: 'rut',
+        revisadoPor: 'persona',
+      );
+      await service.aprobarDocMarca(
+        marcaId: 'marca',
+        docKey: 'fichaTecnica',
+        revisadoPor: 'persona',
+      );
+      await service.aprobarFichaTecnica(
+        fichaId: 'ficha',
+        revisadoPor: 'persona',
+      );
+      final recepcion = RecepcionDoc.fromMap(
+        'r',
+        db.documents['TBL_COMPRAS_RECEPCIONES/r']!,
+      );
+      await service.aprobarDocRecepcion(
+        recepcion: recepcion,
+        productoIdx: 0,
+        docKey: 'fichaTecnica',
+        revisadoPor: 'persona',
+      );
+      final productos =
+          db.documents['TBL_COMPRAS_RECEPCIONES/r']!['productos'] as List;
+      expect(productos[0]['cantidad'], 10);
+      expect(productos[0]['campoHistorico'], 'conservar');
+      expect(productos[1], {'productoId': 'otro', 'cantidad': 20});
+      expect(
+        productos[0]['documentos']['fichaTecnica']['estadoCalidad'],
+        'aprobado',
+      );
+      expect(productos[0]['documentos']['fichaTecnica']['campoHistorico'], 42);
+      await service.revertirAprobacionDocMarca(
+        marcaId: 'marca',
+        docKey: 'fichaTecnica',
+        motivo: 'Revisar',
+        revertidoPor: 'persona',
+      );
+      await expectLater(
+        service.cambiarEstadoProveedor(
+          proveedorId: 'prov',
+          activo: false,
+          userId: 'persona',
+        ),
+        throwsStateError,
+      );
+      await expectLater(service.guardarRecepcion(recepcion), throwsStateError);
+      await expectLater(
+        service.eliminarArchivo('compras/A/doc.pdf'),
+        throwsStateError,
+      );
+      level(kRolConsultas);
+      await expectLater(
+        service.aprobarDocProveedor(
+          proveedorId: 'prov',
+          docKey: 'rut',
+          revisadoPor: 'persona',
+        ),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
+    'revisión por cédula conserva identidad canónica y no inventa reversión',
+    () async {
+      level(kRolCalidadDocumental);
+      db.documents['TBL_COMPRAS_PROVEEDORES/prov'] = {
+        'empresaId': 'A',
+        'documentos': {
+          'rut': {'url': 'https://example.test/rut.pdf'},
+        },
+      };
+      final porCedula = ComprasService(
+        db: db,
+        actorId: '123',
+        storage: NoStorage(),
+        functions: CorrespondenceFunctions(),
+      );
+      await porCedula.aprobarDocProveedor(
+        proveedorId: 'prov',
+        docKey: 'rut',
+        revisadoPor: '123',
+      );
+      final doc =
+          db.documents['TBL_COMPRAS_PROVEEDORES/prov']!['documentos']['rut'];
+      expect(doc['revisadoPor'], 'persona');
+      expect(doc['revertidoPor'], isNull);
+      expect(
+        db.documents.entries
+            .where((e) => e.key.startsWith('TBL_COMPRAS_APROBACIONES/'))
+            .single
+            .value['usuarioId'],
+        'persona',
+      );
+    },
+  );
 
   test('cargo y aliases solo de la empresa correspondiente', () {
     detail().remove('rolCompras');

@@ -181,6 +181,9 @@ const Map<String, String> kDocumentosAsociadosLabels = {
 /// bodega: recepción de mercancía + consultas
 /// consultas: solo consultas (solo lectura)
 const String kRolCalidad = 'calidad';
+
+/// Revisión documental exclusivamente; no gestiona catálogos ni recepciones.
+const String kRolCalidadDocumental = 'calidad_documental';
 const String kRolCompras = 'compras';
 const String kRolBodega = 'bodega';
 const String kRolConsultas = 'consultas';
@@ -251,6 +254,8 @@ String labelComprasRol(String? raw) {
       return 'Admin Documental';
     case kRolCalidad:
       return 'Director de Calidad';
+    case kRolCalidadDocumental:
+      return 'Calidad';
     case kRolCompras:
       return 'Compras';
     case kRolBodega:
@@ -262,6 +267,13 @@ String labelComprasRol(String? raw) {
       return text.isEmpty ? 'Sin rol' : text;
   }
 }
+
+/// La descarga de Excel en Consultas corresponde a Calidad y Administración.
+bool comprasRolPuedeExportarConsultas(String? raw) => const {
+  kRolAdmin,
+  kRolCalidad,
+  kRolCalidadDocumental,
+}.contains(normalizeComprasRol(raw));
 
 /// Abastecimiento es un flujo operativo, no una vista de solo lectura.
 bool comprasRolPuedeVerAbastecimiento(String? raw) => const {

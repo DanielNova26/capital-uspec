@@ -63,7 +63,7 @@ exports.planeacionOperar = functions.region("us-central1").https.onCall(async (r
             (0, planeacion_policy_1.exigir)(compras ? habilitacion.data()?.enabled !== false : habilitacion.data()?.enabled === true, "El módulo está deshabilitado en esta empresa.");
             const rol = (await tx.get(db.collection(compras ? "TBL_COMPRAS_ROLES" : "TBL_PLANEACION_ROLES").doc(`${empresaId}_${userId}`))).data();
             const nivel = rol?.empresaId === empresaId && rol?.userId === userId ? String(rol.rol) : "";
-            const permitido = compras ? (accion === "cargarCompras" || ["admin", "compras", "calidad"].includes(nivel)) :
+            const permitido = compras ? (nivel !== "calidad_documental" && (accion === "cargarCompras" || ["admin", "compras", "calidad"].includes(nivel))) :
                 (0, planeacion_policy_1.puedePlaneacion)(nivel, accion);
             (0, planeacion_policy_1.exigir)(permitido, "Tu nivel no permite esta acción. Solicita la asignación en Admin.");
             const listar = async (tabla) => {

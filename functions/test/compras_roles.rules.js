@@ -2,7 +2,7 @@ const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const {initializeTestEnvironment, assertFails, assertSucceeds} = require('@firebase/rules-unit-testing');
-const {doc, setDoc, updateDoc, deleteDoc, getDocs, collection, query, where} = require('firebase/firestore');
+const {doc, setDoc, updateDoc, deleteDoc, getDocs, collection, query, where, Timestamp} = require('firebase/firestore');
 let env;
 const auth = (id) => env.authenticatedContext(id, {authVersion: 2, userDocId: id}).firestore();
 const assignment = (userId, rol) => ({empresaId: 'A', userId, rol});
@@ -21,6 +21,7 @@ test.before(async () => {
       setDoc(doc(db, 'TBL_USUARIOS/comprador'), person(['comprasdashboard'])),
       setDoc(doc(db, 'TBL_USUARIOS/bodega'), person(['comprasdashboard'])),
       setDoc(doc(db, 'TBL_USUARIOS/calidad'), person(['comprasdashboard'])),
+      setDoc(doc(db, 'TBL_USUARIOS/documental'), person(['comprasdashboard'])),
       setDoc(doc(db, 'TBL_USUARIOS/consultas'), person(['comprasdashboard'])),
       setDoc(doc(db, 'TBL_USUARIOS/sinApp'), person([])),
       setDoc(doc(db, 'TBL_USUARIOS/sinAppHistorico'), person([])),
@@ -31,6 +32,7 @@ test.before(async () => {
       setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_comprador'), assignment('comprador', 'compras')),
       setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_bodega'), assignment('bodega', 'bodega')),
       setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_calidad'), assignment('calidad', 'calidad')),
+      setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_documental'), assignment('documental', 'calidad_documental')),
       setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_consultas'), assignment('consultas', 'consultas')),
       setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_sinApp'), assignment('sinApp', 'admin')),
       setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_inactivo'), assignment('inactivo', 'admin')),
@@ -118,4 +120,60 @@ test('período de consumo: Admin o administrador de Compras, con forma válida',
   }
   // El contador de marcas del comprador sigue funcionando con el período guardado.
   await assertSucceeds(updateDoc(doc(auth('comprador'), 'TBL_COMPRAS_CONFIG/A'), {marcaSeq: 3}));
+});
+
+
+test('Calidad documental: revisión sin catálogos, archivos ni operación', async () => {
+  const original = {url: 'https://example.test/a.pdf', path: 'compras/A/a.pdf', estadoCalidad: 'pendiente'};
+  const revisado = {...original, estadoCalidad: 'aprobado', revisadoPor: 'documental', fechaRevision: Timestamp.now()};
+  const producto = {productoId: 'p', cantidad: 10, documentos: {fichaTecnica: original}};
+  const segundo = {productoId: 'otro', cantidad: 20, documentos: {fichaTecnica: original}};
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await Promise.all([
+      setDoc(doc(db, 'TBL_COMPRAS_PROVEEDORES/revision'), {empresaId: 'A', razonSocial: 'Proveedor', documentos: {rut: original}}),
+      setDoc(doc(db, 'TBL_COMPRAS_MARCAS/revision'), {empresaId: 'A', descripcion: 'Marca', documentosAsociados: {fichaTecnica: original}}),
+      setDoc(doc(db, 'TBL_COMPRAS_FICHAS_TECNICAS/revision'), {empresaId: 'A', productoId: 'p', documentoActual: original}),
+      setDoc(doc(db, 'TBL_COMPRAS_RECEPCIONES/revision'), {empresaId: 'A', productos: [producto, segundo]}),
+    ]);
+  });
+  const db = auth('documental');
+  await assertSucceeds(setDoc(doc(auth('admin'), 'TBL_ROLES/A_mod_compras_calidad'), definition('calidad_documental')));
+  const prov = doc(db, 'TBL_COMPRAS_PROVEEDORES/revision');
+  await assertSucceeds(updateDoc(prov, {'documentos.rut': revisado, revisionCalidad: {docKey: 'rut'}}));
+  await assertFails(updateDoc(prov, {razonSocial: 'Otra'}));
+  await assertFails(updateDoc(prov, {'documentos.rut.url': 'https://example.test/alterado.pdf'}));
+  await assertFails(updateDoc(prov, {'documentos.nuevo': revisado, revisionCalidad: {docKey: 'nuevo'}}));
+  await assertFails(updateDoc(prov, {'documentos.rut.revisadoPor': 'calidad'}));
+  await assertSucceeds(updateDoc(doc(db, 'TBL_COMPRAS_MARCAS/revision'), {
+    'documentosAsociados.fichaTecnica': revisado, revisionCalidad: {docKey: 'fichaTecnica'}}));
+  await assertSucceeds(updateDoc(doc(db, 'TBL_COMPRAS_FICHAS_TECNICAS/revision'), {
+    documentoActual: revisado, documentoAprobado: revisado, revisionCalidad: {docKey: 'fichaTecnica'}}));
+  const ref = doc(db, 'TBL_COMPRAS_RECEPCIONES/revision');
+  const revisadoProducto = {...producto, documentos: {fichaTecnica: revisado}};
+  await assertSucceeds(updateDoc(ref, {productos: [revisadoProducto, segundo], revisionCalidad: {docKey: 'fichaTecnica', productoIdx: 0}}));
+  await assertFails(updateDoc(ref, {productos: [{...revisadoProducto, cantidad: 999}, segundo]}));
+  await assertFails(updateDoc(ref, {productos: [revisadoProducto, {...segundo, cantidad: 999}]}));
+  await assertFails(updateDoc(ref, {productos: [revisadoProducto]}));
+  await assertFails(updateDoc(ref, {revisionCalidad: {docKey: 'fichaTecnica', productoIdx: -1}}));
+  await assertFails(updateDoc(ref, {empresaId: 'B'}));
+  await assertFails(deleteDoc(ref));
+  for (const tabla of ['PRODUCTOS', 'PROVEEDORES', 'MARCAS', 'RECEPCIONES', 'ABASTECIMIENTO', 'BODEGAS', 'GRUPOS', 'REQ_DOCUMENTOS']) {
+    await assertFails(setDoc(doc(db, `TBL_COMPRAS_${tabla}/documental`), {empresaId: 'A'}));
+  }
+  await assertFails(setDoc(doc(db, 'TBL_COMPRAS_ROLES/A_documental'), assignment('documental', 'admin')));
+  await assertSucceeds(setDoc(doc(db, 'TBL_COMPRAS_APROBACIONES/documental'), {
+    empresaId: 'A', tipo: 'proveedor', entidadId: 'revision', usuarioId: 'documental', accion: 'aprobado', fecha: Timestamp.now()}));
+  await assertFails(updateDoc(doc(db, 'TBL_COMPRAS_APROBACIONES/documental'), {accion: 'rechazado'}));
+  await assertFails(setDoc(doc(db, 'TBL_COMPRAS_APROBACIONES/suplantado'), {
+    empresaId: 'A', tipo: 'proveedor', entidadId: 'revision', usuarioId: 'calidad', accion: 'aprobado', fecha: Timestamp.now()}));
+  await assertSucceeds(getDocs(query(collection(db, 'TBL_COMPRAS_PROVEEDORES'), where('empresaId', '==', 'A'))));
+  await assertFails(getDocs(query(collection(db, 'TBL_COMPRAS_PROVEEDORES'), where('empresaId', '==', 'B'))));
+  await assertFails(getDocs(query(collection(db, 'TBL_COMPRAS_ABASTECIMIENTO'), where('empresaId', '==', 'A'))));
+  await assertFails(getDocs(query(collection(db, 'TBL_PLANEACION_SOLICITUDES'), where('empresaId', '==', 'A'))));
+  await env.withSecurityRulesDisabled(async (context) => {
+    await updateDoc(doc(context.firestore(), 'TBL_USUARIOS/documental'), {apps: []});
+  });
+  await assertFails(updateDoc(prov, {'documentos.rut': revisado}));
+  await assertFails(getDocs(query(collection(db, 'TBL_COMPRAS_PROVEEDORES'), where('empresaId', '==', 'A'))));
 });

@@ -5,6 +5,7 @@ const comprasRoleLevelLabels = <String, String>{
   kRolConsultas: 'Consultas',
   kRolCompras: 'Compras',
   kRolBodega: 'Bodega',
+  kRolCalidadDocumental: 'Calidad',
   kRolCalidad: 'Director de Calidad',
   kRolAdmin: 'Admin Documental',
 };
@@ -63,6 +64,8 @@ String comprasLevelDescription(String level) => switch (level) {
     'Gestionar proveedores, productos y marcas; registrar recepciones, corregir documentos y programar Abastecimiento.',
   kRolCalidad =>
     'Gestionar catálogos y recepciones; revisar, aprobar, requerir, rechazar y revertir documentos. Exportar consultas.',
+  kRolCalidadDocumental =>
+    'Solo Documentos pendientes, Vigencias documentales y Consultas. Revisar documentos y exportar consultas, sin gestionar catálogos, recepciones, Abastecimiento ni Planeación.',
   kRolAdmin =>
     'Administrar el módulo, gestionar catálogos, recepción y Abastecimiento; revisar documentos, exportar y eliminar según las validaciones existentes.',
   _ => 'Sin acceso al módulo.',

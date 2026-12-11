@@ -115,3 +115,12 @@ test('edita un maestro copiado sin crear duplicados, y precios no se superponen'
   assert.equal((await db.collection('TBL_PLANEACION_PRECIOS').get()).size, 1);
   assert.equal((await db.doc('TBL_PLANEACION_PRECIOS/precio').get()).data().desde, '2026-11-02');
 });
+
+
+test('Calidad documental no accede a Planeación desde Compras', async () => {
+  await db.doc('TBL_USUARIOS/calidadDoc').set(usuario(['comprasdashboard']));
+  await db.doc('TBL_COMPRAS_ROLES/A_calidadDoc').set({empresaId: 'A', userId: 'calidadDoc', rol: 'calidad_documental'});
+  await assert.rejects(ejecutar('calidadDoc', 'cargarCompras'), /nivel/);
+  await assert.rejects(ejecutar('calidadDoc', 'gestionarSolicitud', {id: 'cualquiera', estado: 'en_gestion'}), /nivel/);
+  await assertFails(getDocs(query(collection(cliente('calidadDoc'), 'TBL_PLANEACION_SOLICITUDES'), where('empresaId', '==', 'A'))));
+});

@@ -44,7 +44,7 @@ exports.comprasNotificarRecepcionCalidad = functions
         .where("empresaId", "==", empresaId).get();
     const recipients = new Set();
     for (const role of roles.docs) {
-        if (normalize(role.get("rol")) !== "calidad")
+        if (!["calidad", "calidad documental"].includes(normalize(role.get("rol"))))
             continue;
         const userId = comprasRoleRecipient(role);
         if (userId)
@@ -139,7 +139,7 @@ async function notifyInAppNewSupplier(input) {
         .where("empresaId", "==", input.empresaId)
         .get();
     for (const role of roles.docs) {
-        if (normalize(role.get("rol")) !== "calidad")
+        if (!["calidad", "calidad documental"].includes(normalize(role.get("rol"))))
             continue;
         const recipient = comprasRoleRecipient(role);
         if (recipient)
