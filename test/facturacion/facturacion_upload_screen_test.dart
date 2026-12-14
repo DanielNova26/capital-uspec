@@ -132,8 +132,16 @@ Widget _screen(
   _FacturacionServiceFake service, {
   DateTime? taskDeadline,
   bool taskFlow = false,
+  TargetPlatform? platform,
+  double textScale = 1,
 }) => MaterialApp(
-  theme: ThemeData(fontFamily: 'Arial'),
+  theme: ThemeData(fontFamily: 'Arial', platform: platform),
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(
+      context,
+    ).copyWith(textScaler: TextScaler.linear(textScale)),
+    child: child!,
+  ),
   home: FacturacionDocumentUploadScreen(
     userId: 'test-user',
     empresaId: 'test-empresa',
@@ -163,9 +171,18 @@ void main() {
         );
   });
 
-  for (final size in [const Size(1440, 900), const Size(390, 844)]) {
+  for (final scenario in [
+    for (final platform in [
+      TargetPlatform.windows,
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    ])
+      for (final width in [390.0, 768.0, 1024.0, 1366.0])
+        (size: Size(width, 900), platform: platform),
+  ]) {
+    final size = scenario.size;
     testWidgets(
-      'mes asignado con plazo vencido muestra documentos y permite subir a $size',
+      'documentos y carga a $size, ${scenario.platform}, texto 160 %',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
@@ -177,7 +194,9 @@ void main() {
         final picker = _FilePickerFake();
         FilePicker.platform = picker;
 
-        await tester.pumpWidget(_screen(service));
+        await tester.pumpWidget(
+          _screen(service, platform: scenario.platform, textScale: 1.6),
+        );
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
@@ -268,6 +287,35 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'cerrar la sede con el selector abierto cancela la carga pendiente',
+    (tester) async {
+      final service = _FacturacionServiceFake();
+      addTearDown(service.updates.close);
+      final picker = _FilePickerFake()
+        ..pending = Completer<FilePickerResult?>();
+      FilePicker.platform = picker;
+      await tester.pumpWidget(_screen(service));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Subir').first);
+      await tester.pumpAndSettle();
+      expect(picker.calls, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      picker.pending!.complete(
+        FilePickerResult([
+          PlatformFile(
+            name: 'soporte.pdf',
+            size: 4,
+            bytes: Uint8List.fromList([1, 2, 3, 4]),
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(service.uploads, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'la carga conserva el mes mientras el selector de archivos está abierto',

@@ -2,6 +2,8 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../utils/user_company.dart';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Constantes del módulo
 // ─────────────────────────────────────────────────────────────────────────────
@@ -89,6 +91,24 @@ FacAccessMode resolveFacAccessMode(
   return FacAccessMode.invalidRole;
 }
 
+/// Centro vigente de Talento Humano. `null` identifica una ficha histórica
+/// sin centro; vacío significa que se retiró y no debe recuperar el anterior.
+String? facCentroPersonal(Map<String, dynamic> data, String empresaId) {
+  final scoped = getUserCompanyDetail(data, empresaId);
+  const keys = ['centroId', 'centroCostos'];
+  final source = scoped != null && keys.any(scoped.containsKey)
+      ? scoped
+      : raizEsDeEmpresa(data, empresaId)
+      ? data
+      : const <String, dynamic>{};
+  if (!keys.any(source.containsKey)) return null;
+  for (final key in keys) {
+    final value = (source[key] ?? '').toString().trim();
+    if (value.isNotEmpty) return value;
+  }
+  return '';
+}
+
 /// Resuelve el rol desde la misma estructura que administra Admin Dashboard.
 /// Si existe un bloque para la empresa activa, ese bloque es autoritativo:
 /// un rol vacío no debe heredar accidentalmente el rol global de otra empresa.
@@ -107,6 +127,7 @@ FacUserInfo resolveFacUserInfoFromData(
     (hasCompanyScope ? scoped['rolFac'] : data['rolFac'])?.toString(),
   );
   final establecimientoId =
+      facCentroPersonal(data, empresaId) ??
       (hasCompanyScope
               ? scoped['establecimientoFacId']
               : data['establecimientoFacId'])

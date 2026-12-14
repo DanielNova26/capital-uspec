@@ -119,6 +119,7 @@ class _FacturacionDashboardScreenState
   FacUserInfo? _userInfo;
   bool _loaded = false;
   String? _loadError;
+  StreamSubscription<FacUserInfo>? _userInfoSub;
 
   @override
   void initState() {
@@ -126,29 +127,50 @@ class _FacturacionDashboardScreenState
     _loadUserInfo();
   }
 
-  Future<void> _loadUserInfo() async {
+  @override
+  void didUpdateWidget(covariant FacturacionDashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.empresaId != widget.empresaId ||
+        oldWidget.userId != widget.userId) {
+      _loadUserInfo();
+    }
+  }
+
+  @override
+  void dispose() {
+    _userInfoSub?.cancel();
+    super.dispose();
+  }
+
+  void _loadUserInfo() {
+    _userInfoSub?.cancel();
     if (mounted) {
       setState(() {
         _loaded = false;
         _loadError = null;
       });
     }
-    try {
-      final info = await _svc.getRolFac(widget.empresaId, widget.userId);
-      if (mounted) {
-        setState(() {
-          _userInfo = info;
-          _loaded = true;
-        });
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _loadError = error.toString();
-          _loaded = true;
-        });
-      }
-    }
+    _userInfoSub = _svc
+        .streamRolFac(widget.empresaId, widget.userId)
+        .listen(
+          (info) {
+            if (mounted) {
+              setState(() {
+                _userInfo = info;
+                _loadError = null;
+                _loaded = true;
+              });
+            }
+          },
+          onError: (Object error) {
+            if (mounted) {
+              setState(() {
+                _loadError = error.toString();
+                _loaded = true;
+              });
+            }
+          },
+        );
   }
 
   @override
@@ -184,6 +206,11 @@ class _FacturacionDashboardScreenState
 
     if (mode == FacAccessMode.establishment) {
       return _EstablecimientoView(
+        key: ValueKey((
+          widget.empresaId,
+          widget.userId,
+          info.establecimientoId,
+        )),
         userId: widget.userId,
         empresaId: widget.empresaId,
         estId: info.establecimientoId!,
@@ -3450,6 +3477,7 @@ class _EstablecimientoViewState extends State<_EstablecimientoView> {
     for (final file in valid) {
       final ext = file.name.split('.').last.toLowerCase();
       final bytes = await file.readAsBytes();
+      if (!mounted) return;
       final uploaded = await widget.svc.uploadArchivo(
         empresaId: widget.empresaId,
         estId: widget.estId,
@@ -3462,6 +3490,7 @@ class _EstablecimientoViewState extends State<_EstablecimientoView> {
       );
       uploadedPaths.add(uploaded.fullPath);
     }
+    if (!mounted) return;
     await _cargar();
     if (_isTaskFlow) {
       await widget.svc.submitDocumentTaskForReview(
@@ -3675,7 +3704,7 @@ class _EstablecimientoViewState extends State<_EstablecimientoView> {
     } else {
       result = await FilePicker.platform.pickFiles(allowMultiple: true);
     }
-    if (result == null || result.files.isEmpty) return;
+    if (!mounted || result == null || result.files.isEmpty) return;
 
     final allowed = {'pdf', 'jpg', 'jpeg', 'png', 'xls', 'xlsx', 'doc', 'docx'};
     final files = result.files
@@ -3694,6 +3723,7 @@ class _EstablecimientoViewState extends State<_EstablecimientoView> {
       } else {
         throw StateError('No se pudo leer el archivo seleccionado.');
       }
+      if (!mounted) return;
       final uploaded = await widget.svc.uploadArchivo(
         empresaId: widget.empresaId,
         estId: widget.estId,
@@ -3706,6 +3736,7 @@ class _EstablecimientoViewState extends State<_EstablecimientoView> {
       );
       uploadedPaths.add(uploaded.fullPath);
     }
+    if (!mounted) return;
     await _cargar();
     if (_isTaskFlow) {
       await widget.svc.submitDocumentTaskForReview(

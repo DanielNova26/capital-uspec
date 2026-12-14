@@ -36,12 +36,9 @@ class FacturacionService {
 
   // ─── Rol del usuario ───────────────────────────────────────────────────────
 
-  /// Lee el rol de facturación del usuario en esta empresa desde TBL_USUARIOS.
-  /// Si el usuario tiene rol establecimiento pero no tiene establecimientoFacId
-  /// explícito, lo deriva del campo centroCostos (nombre → centroId en
-  /// TBL_CENTROS_COSTOS). Esto cubre usuarios migrados que ya tenían rol asignado
-  /// antes de la integración con centros de costo.
-  Future<FacUserInfo> getRolFac(String empresaId, String userId) async {
+  Future<DocumentReference<Map<String, dynamic>>?> _userRef(
+    String userId,
+  ) async {
     var doc = await _db.collection(_colUsers).doc(userId).get();
     if (!doc.exists) {
       final byCedula = await _db
@@ -49,50 +46,54 @@ class FacturacionService {
           .where('cedula', isEqualTo: userId)
           .limit(1)
           .get();
-      if (byCedula.docs.isEmpty) return const FacUserInfo(rol: '');
+      if (byCedula.docs.isEmpty) return null;
       doc = byCedula.docs.first;
     }
-    final data = doc.data()!;
+    return doc.reference;
+  }
+
+  /// Talento Humano es la fuente del centro vigente. No guarda una copia al
+  /// consultar: esa copia dejaba a la persona en su establecimiento anterior.
+  Future<FacUserInfo> getRolFac(String empresaId, String userId) async {
+    final ref = await _userRef(userId);
+    if (ref == null) return const FacUserInfo(rol: '');
+    return _resolveRolFac(empresaId, (await ref.get()).data() ?? {});
+  }
+
+  Stream<FacUserInfo> streamRolFac(String empresaId, String userId) async* {
+    final ref = await _userRef(userId);
+    if (ref == null) {
+      yield const FacUserInfo(rol: '');
+      return;
+    }
+    yield* ref.snapshots().asyncMap(
+      (doc) => _resolveRolFac(empresaId, doc.data() ?? {}),
+    );
+  }
+
+  Future<FacUserInfo> _resolveRolFac(
+    String empresaId,
+    Map<String, dynamic> data,
+  ) async {
     final resolved = resolveFacUserInfoFromData(data, empresaId);
     final role = resolved.rol;
     String estId = resolved.establecimientoId ?? '';
-
-    // Fallback: si no hay establecimientoFacId, derivarlo de centroCostos.
-    // centroCostos puede almacenar el nombre o el centroId del centro.
-    if (estId.isEmpty && role == kRolEstablecimiento) {
-      // El centro de ESTA empresa: el de la raíz es de la principal y se
-      // quedaba guardado como establecimiento de la otra.
-      final ccVal = resolveScopedStringWithFallbacks(
-        data,
-        empresaId,
-        const ['centroCostos'],
-        const ['centroCostos'],
-      ).trim();
-      if (ccVal.isNotEmpty) {
-        try {
-          final centrosSnap = await _db
-              .collection(_colCentros)
-              .where('empresaId', isEqualTo: empresaId)
-              .get();
-          for (final centroDoc in centrosSnap.docs) {
-            final cd = centroDoc.data();
-            final cId = (cd['centroId'] ?? centroDoc.id).toString().trim();
-            final cNombre = (cd['nombre'] ?? '').toString().trim();
-            if (cNombre.toLowerCase() == ccVal.toLowerCase() ||
-                cId.toLowerCase() == ccVal.toLowerCase()) {
-              estId = cId;
-              _db.collection(_colUsers).doc(doc.id).set({
-                'empresasDetalle': {
-                  empresaId: {'establecimientoFacId': estId},
-                },
-              }, SetOptions(merge: true)).ignore();
-              break;
-            }
-          }
-          // Compatibilidad con centros migrados cuyo ID ya estaba guardado.
-          if (estId.isEmpty) estId = ccVal;
-        } catch (_) {
-          estId = ccVal;
+    final centro = facCentroPersonal(data, empresaId);
+    if (role == kRolEstablecimiento && centro != null && centro.isNotEmpty) {
+      final centros = await _db
+          .collection(_colCentros)
+          .where('empresaId', isEqualTo: empresaId)
+          .get();
+      estId = '';
+      for (final doc in centros.docs) {
+        final cd = doc.data();
+        if ([doc.id, cd['centroId'], cd['nombre'], cd['codigo']].any(
+          (value) =>
+              (value ?? '').toString().trim().toLowerCase() ==
+              centro.toLowerCase(),
+        )) {
+          estId = (cd['centroId'] ?? doc.id).toString().trim();
+          break;
         }
       }
     }
