@@ -139,7 +139,10 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace> {
   var _working = false;
   final _seleccion = <String>{};
   String get _nivel => '${widget.data['nivel'] ?? ''}';
-  bool get _edita => tesoreriaEditaPresupuesto(_nivel);
+  bool get _edita => tesoreriaEditaPresupuesto(
+    _nivel,
+    gerenciaAutorizada: widget.data['puedeEditarPresupuesto'] == true,
+  );
   bool get _opera => tesoreriaPreparaPagos(_nivel);
   List<TesoreriaDato> _filas(String key) => filasTesoreria(widget.data[key]);
   String _cop(Object? n) => NumberFormat.currency(

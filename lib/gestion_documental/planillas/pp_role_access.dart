@@ -9,7 +9,6 @@ const ppRoleLevelLabels = <String, String>{
 };
 
 const ppActionLabels = <String, String>{
-  'ajustar_presupuesto': 'Definir conceptos y ajustar presupuesto',
   'preparar_tesoreria':
       'Registrar cuentas por pagar y preparar borradores (al habilitar Tesorería)',
   'confirmar_carga': 'Cargar y generar planillas',

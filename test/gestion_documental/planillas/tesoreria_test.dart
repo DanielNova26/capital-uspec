@@ -28,6 +28,7 @@ final conceptos = <TesoreriaDato>[
 ];
 TesoreriaDato datos(String nivel) => {
   'nivel': nivel,
+  'puedeEditarPresupuesto': nivel == 'gerencia',
   'config': {},
   'conceptos': conceptos,
   'presupuesto': [
@@ -152,7 +153,11 @@ void main() {
         'reservado': 12500,
         'pendiente': 15000,
       });
-      expect(tesoreriaEditaPresupuesto('gerencia'), isTrue);
+      expect(tesoreriaEditaPresupuesto('gerencia'), isFalse);
+      expect(
+        tesoreriaEditaPresupuesto('gerencia', gerenciaAutorizada: true),
+        isTrue,
+      );
       expect(tesoreriaEditaPresupuesto('admin_doc'), isFalse);
       expect(tesoreriaEditaPresupuesto('tesoreria'), isFalse);
       expect(tesoreriaPreparaPagos('gerencia'), isFalse);

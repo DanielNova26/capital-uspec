@@ -4,6 +4,7 @@ exports.TESORERIA_TABLAS = exports.TESORERIA_APP = void 0;
 exports.validarTesoreria = validarTesoreria;
 exports.nivelTesoreria = nivelTesoreria;
 exports.appTesoreriaHabilitada = appTesoreriaHabilitada;
+exports.gerenciaPresupuestoVigente = gerenciaPresupuestoVigente;
 exports.permisoTesoreria = permisoTesoreria;
 exports.rolConfiguradoVigente = rolConfiguradoVigente;
 exports.centavosTesoreria = centavosTesoreria;
@@ -60,15 +61,21 @@ function appTesoreriaHabilitada(registros, empresaId) {
         .sort((a, b) => b.updatedAt.toMillis() - a.updatedAt.toMillis());
     return (canonico ?? recientes[0] ?? docs.find((d) => d.enabled !== false) ?? docs[0]).enabled !== false;
 }
-function permisoTesoreria(nivel, accion, operacionHabilitada = false) {
-    if (!nivel || (!operacionHabilitada && !["gerencia", "desarrollador"].includes(nivel)))
+function gerenciaPresupuestoVigente(u, empresaId, config, rol) {
+    const id = u.empresasDetalle?.[empresaId]?.rolGerenciaId;
+    return !!id && id === config.gerenciaRolId && !!rol && rol.empresaId === empresaId &&
+        rol.type === "module_role" && rol.moduleId === "gerenciadashboard" && rol.enabled === true &&
+        (0, apps_por_empresa_1.appsDeEmpresa)(u, empresaId).includes("gerenciadashboard");
+}
+function permisoTesoreria(nivel, accion, operacionHabilitada = false, gerenciaAutorizada = false) {
+    if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada))
         return false;
     if (accion === "cargar")
         return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
     if (accion === "configurar")
         return nivel === "desarrollador";
     if (["guardarConcepto", "guardarPresupuesto"].includes(accion))
-        return ["gerencia", "desarrollador"].includes(nivel);
+        return nivel === "desarrollador" || gerenciaAutorizada;
     if (["importarCuentas", "crearBorrador", "anularBorrador"].includes(accion))
         return ["tesoreria", "admin_doc", "desarrollador"].includes(nivel);
     return false;

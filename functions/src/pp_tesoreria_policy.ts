@@ -47,11 +47,20 @@ export function appTesoreriaHabilitada(registros: TesoreriaDato[], empresaId: st
   return (canonico ?? recientes[0] ?? docs.find((d) => d.enabled !== false) ?? docs[0]).enabled !== false;
 }
 
-export function permisoTesoreria(nivel: string, accion: string, operacionHabilitada = false): boolean {
-  if (!nivel || (!operacionHabilitada && !["gerencia", "desarrollador"].includes(nivel))) return false;
+export function gerenciaPresupuestoVigente(u: TesoreriaDato, empresaId: string,
+  config: TesoreriaDato, rol: TesoreriaDato | undefined): boolean {
+  const id = u.empresasDetalle?.[empresaId]?.rolGerenciaId;
+  return !!id && id === config.gerenciaRolId && !!rol && rol.empresaId === empresaId &&
+    rol.type === "module_role" && rol.moduleId === "gerenciadashboard" && rol.enabled === true &&
+    appsDeEmpresa(u, empresaId).includes("gerenciadashboard");
+}
+
+export function permisoTesoreria(nivel: string, accion: string, operacionHabilitada = false,
+  gerenciaAutorizada = false): boolean {
+  if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada)) return false;
   if (accion === "cargar") return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
   if (accion === "configurar") return nivel === "desarrollador";
-  if (["guardarConcepto", "guardarPresupuesto"].includes(accion)) return ["gerencia", "desarrollador"].includes(nivel);
+  if (["guardarConcepto", "guardarPresupuesto"].includes(accion)) return nivel === "desarrollador" || gerenciaAutorizada;
   if (["importarCuentas", "crearBorrador", "anularBorrador"].includes(accion)) return ["tesoreria", "admin_doc", "desarrollador"].includes(nivel);
   return false;
 }

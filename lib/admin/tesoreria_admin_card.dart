@@ -25,6 +25,11 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
       .doc(widget.empresaId)
       .snapshots();
   final _empresaExcel = TextEditingController();
+  late final _roles = _db
+      .collection('TBL_ROLES')
+      .where('empresaId', isEqualTo: widget.empresaId)
+      .get();
+  String _gerenciaRolId = '';
   bool _busy = false;
   bool _inicializada = false;
   bool _operacion = false;
@@ -40,6 +45,7 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
       await TesoreriaService(widget.empresaId).operar('configurar', {
         'operacionHabilitada': _operacion,
         'empresaExcel': _empresaExcel.text.trim(),
+        'gerenciaRolId': _gerenciaRolId,
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -80,11 +86,11 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'Usa la misma app y los roles de Planillas. No requiere otra asignación. Acceso inicial: nivel Gerencia de Planillas y Desarrollo.',
+                'Usa la app Planillas. El acceso inicial es para Desarrollo y el rol de Gerencia autorizado aquí; el nivel de firma de Planillas no concede edición del presupuesto.',
               ),
               const SizedBox(height: 8),
               const Text(
-                'Gerencia y Desarrollo: conceptos y ajustes del presupuesto con motivo e historial. '
+                'Gerencia autorizada y Desarrollo: conceptos y ajustes del presupuesto con motivo e historial. '
                 'Tesorería y Administrador documental: cuentas por pagar y borradores. Auditoría: consulta. '
                 'La firma conserva sus etapas actuales. Administrador documental no puede modificar el presupuesto.',
               ),
@@ -102,12 +108,63 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                   if (!_inicializada) {
                     _empresaExcel.text = '${config['empresaExcel'] ?? ''}';
                     _operacion = config['operacionHabilitada'] == true;
+                    _gerenciaRolId = '${config['gerenciaRolId'] ?? ''}';
                     _inicializada = true;
                   }
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (dev) ...[
+                        FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          future: _roles,
+                          builder: (context, roles) {
+                            if (roles.hasError) {
+                              return const Text(
+                                'No se pudieron consultar los roles de Gerencia.',
+                              );
+                            }
+                            if (!roles.hasData) {
+                              return const LinearProgressIndicator();
+                            }
+                            final opciones = roles.data!.docs
+                                .where(
+                                  (r) =>
+                                      r.data()['moduleId'] ==
+                                          'gerenciadashboard' &&
+                                      r.data()['type'] == 'module_role',
+                                )
+                                .toList();
+                            return DropdownButtonFormField<String>(
+                              initialValue:
+                                  opciones.any((r) => r.id == _gerenciaRolId)
+                                  ? _gerenciaRolId
+                                  : '',
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText:
+                                    'Rol de Gerencia que puede modificar presupuesto',
+                              ),
+                              items: [
+                                const DropdownMenuItem(
+                                  value: '',
+                                  child: Text('Ninguno · solo Desarrollo'),
+                                ),
+                                for (final r in opciones)
+                                  DropdownMenuItem(
+                                    value: r.id,
+                                    child: Text(
+                                      '${r.data()['nombre']}${r.data()['enabled'] == false ? ' · Inactivo' : ''}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: _busy
+                                  ? null
+                                  : (v) => _gerenciaRolId = v ?? '',
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
                         TextField(
                           controller: _empresaExcel,
                           decoration: const InputDecoration(
@@ -139,10 +196,20 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                         Text(
                           config['operacionHabilitada'] == true
                               ? 'Operación habilitada para los roles de Planillas.'
-                              : 'Acceso inicial reservado a Gerencia y Desarrollo.',
+                              : 'Acceso inicial reservado al rol de Gerencia autorizado y Desarrollo.',
                         ),
                       if (dev ||
-                          nivel == 'gerencia' ||
+                          (userHasApp(
+                                actor,
+                                'gerenciadashboard',
+                                empresaId: widget.empresaId,
+                              ) &&
+                              _gerenciaRolId.isNotEmpty &&
+                              getUserCompanyDetail(
+                                    actor,
+                                    widget.empresaId,
+                                  )?['rolGerenciaId'] ==
+                                  _gerenciaRolId) ||
                           (config['operacionHabilitada'] == true &&
                               nivel != null)) ...[
                         const SizedBox(height: 12),

@@ -63,7 +63,10 @@ async function operarTesoreria(raw, context) {
             (0, pp_tesoreria_policy_1.validarTesoreria)(accion === "configurar" || (0, pp_tesoreria_policy_1.appTesoreriaHabilitada)(apps.docs.map((s) => ({ ...s.data(), id: s.id })), empresaId), "Planillas está deshabilitado en esta empresa.");
             const configRef = db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.config).doc(empresaId);
             const config = (await tx.get(configRef)).data() ?? {};
-            if (!(0, pp_tesoreria_policy_1.permisoTesoreria)(nivel, accion, config.operacionHabilitada === true)) {
+            const gerenteId = user.empresasDetalle?.[empresaId]?.rolGerenciaId;
+            const gerente = gerenteId ? (await tx.get(db.collection("TBL_ROLES").doc(identificador(gerenteId)))).data() : undefined;
+            const gerenciaAutorizada = (0, pp_tesoreria_policy_1.gerenciaPresupuestoVigente)(user, empresaId, config, gerente);
+            if (!(0, pp_tesoreria_policy_1.permisoTesoreria)(nivel, accion, config.operacionHabilitada === true, gerenciaAutorizada)) {
                 throw new functions.https.HttpsError("permission-denied", "Este espacio está en ejecución. Acceso inicial para Gerencia y Desarrollo; el presupuesto solo lo modifica Gerencia o Desarrollo.");
             }
             const listar = async (tabla) => {
@@ -79,13 +82,19 @@ async function operarTesoreria(raw, context) {
             if (accion === "configurar") {
                 (0, pp_tesoreria_policy_1.validarTesoreria)(typeof d.operacionHabilitada === "boolean", "Indica si se habilita la operación.");
                 const empresaExcel = String(d.empresaExcel ?? "").trim();
+                const gerenciaRolId = String(d.gerenciaRolId ?? config.gerenciaRolId ?? "").trim();
+                if (gerenciaRolId) {
+                    const rol = (await tx.get(db.collection("TBL_ROLES").doc(identificador(gerenciaRolId)))).data();
+                    (0, pp_tesoreria_policy_1.validarTesoreria)(rol?.empresaId === empresaId && rol?.moduleId === "gerenciadashboard" &&
+                        rol?.type === "module_role" && rol?.enabled === true, "Selecciona un rol activo de Gerencia de esta empresa.");
+                }
                 (0, pp_tesoreria_policy_1.validarTesoreria)(empresaExcel.length <= 160, "El nombre de empresa en Excel es demasiado largo.");
-                guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.config, empresaId, { operacionHabilitada: d.operacionHabilitada, empresaExcel });
-                auditar({ anterior: config, operacionHabilitada: d.operacionHabilitada, empresaExcel });
+                guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.config, empresaId, { operacionHabilitada: d.operacionHabilitada, empresaExcel, gerenciaRolId });
+                auditar({ anterior: config, operacionHabilitada: d.operacionHabilitada, empresaExcel, gerenciaRolId });
                 return { ok: true };
             }
             if (accion === "cargar") {
-                const salida = { nivel, config };
+                const salida = { nivel, config, puedeEditarPresupuesto: nivel === "desarrollador" || gerenciaAutorizada };
                 const empresa = (await tx.get(db.collection("TBL_EMPRESAS").doc(empresaId))).data() ?? {};
                 salida.nombresEmpresa = [empresaId, empresa.nombre, empresa.razonSocial, empresa.nombreCorto].filter(Boolean);
                 for (const [key, tabla] of Object.entries(pp_tesoreria_policy_1.TESORERIA_TABLAS)) {

@@ -23,6 +23,10 @@ test.before(async () => {
     await db.doc(`TBL_USUARIOS/${rol}`).set(ficha(rol));
     await db.doc(`TBL_ROLES/A_${rol}`).set({empresaId, type: 'module_role', moduleId: 'planillaspagodashboard', enabled: true, baseRole: rol});
   }
+  await db.doc('TBL_USUARIOS/gerencia').update({'empresasDetalle.A.rolGerenciaId': 'A_general',
+    'empresasDetalle.A.apps': ['planillaspagodashboard', 'gerenciadashboard']});
+  await db.doc('TBL_USUARIOS/solo_firma').set(ficha('gerencia'));
+  await db.doc('TBL_ROLES/A_general').set({empresaId, type: 'module_role', moduleId: 'gerenciadashboard', enabled: true});
   await db.doc('TBL_EMPRESAS/A').set({nombre: 'Empresa A'});
   await db.doc('TBL_APPS/A_planillaspagodashboard').set({empresaId, enabled: true});
   await db.doc('TBL_COMPRAS_PROVEEDORES/prov').set({empresaId, nit: '001234567', razonSocial: 'Proveedor local', activo: true});
@@ -33,9 +37,13 @@ test.after(async () => { await env?.cleanup(); await Promise.all(admin.apps.map(
 
 test('flujo de presupuesto, carga, reservas, anulación y aislamiento de empresa', async () => {
   await assert.rejects(operar('tesoreria', 'cargar'), /Acceso inicial/);
+  await assert.rejects(operar('solo_firma', 'guardarConcepto', {codigo: 'NO', nombre: 'No autorizado', tipo: 'salida'}), /presupuesto/);
+  await operar('dev', 'configurar', {operacionHabilitada: false, empresaExcel: 'Empresa A histórica', gerenciaRolId: 'A_general'});
   const c = await operar('gerencia', 'guardarConcepto', {codigo: 'PROV', nombre: 'Proveedores', tipo: 'salida'});
   await assert.rejects(operar('admin_doc', 'guardarPresupuesto', {conceptoId: c.id}), /presupuesto/);
   await operar('dev', 'configurar', {operacionHabilitada: true, empresaExcel: 'Empresa A histórica'});
+  assert.equal((await operar('solo_firma', 'cargar')).puedeEditarPresupuesto, false);
+  await assert.rejects(operar('solo_firma', 'guardarPresupuesto', {conceptoId: c.id}), /presupuesto/);
   await assert.rejects(operar('tesoreria', 'guardarPresupuesto', {conceptoId: c.id}), /presupuesto/);
   await operar('gerencia', 'guardarPresupuesto', {conceptoId: c.id, periodo: '2026-12', valorCentavos: 100000, motivo: 'Inicial', revision: 0});
   await assert.rejects(operar('gerencia', 'guardarPresupuesto', {conceptoId: c.id, periodo: '2026-12', valorCentavos: 0, motivo: 'Revisión antigua', revision: 0}), /presupuesto cambió/);
@@ -86,4 +94,7 @@ test('revocación y nueva concesión sin nivel no recuperan Gerencia ni una cuen
   await assert.rejects(operar('gerencia', 'cargar'), /presupuesto/);
   await db.doc('TBL_ROLES/A_gerencia').update({baseRole: 'gerencia'});
   assert.equal((await operar('gerencia', 'cargar')).nivel, 'gerencia');
+  await db.doc('TBL_ROLES/A_general').update({enabled: false});
+  assert.equal((await operar('gerencia', 'cargar')).puedeEditarPresupuesto, false);
+  await assert.rejects(operar('gerencia', 'guardarPresupuesto', {}), /presupuesto/);
 });

@@ -18,6 +18,7 @@ import 'pp_subir_pdf_screen.dart';
 import 'pp_planilla_detail_screen.dart';
 import 'pp_service.dart';
 import 'tesoreria/tesoreria_screen.dart';
+import '../../utils/user_company.dart';
 import '../../core/busqueda_con_retardo.dart';
 
 enum _AccionFechaFirma { desde, hasta, limpiar }
@@ -63,7 +64,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _usuarioStream;
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _tesoreriaConfigStream;
 
-  Widget _tesoreriaEntry(String rol) {
+  Widget _tesoreriaEntry(String rol, Map<String, dynamic>? user) {
     Widget entrada() => Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
       child: OutlinedButton.icon(
@@ -79,7 +80,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
         label: const Text('Presupuesto y tesorería · En ejecución'),
       ),
     );
-    if ([PpRoles.gerencia, PpRoles.desarrollador].contains(rol)) {
+    if (rol == PpRoles.desarrollador) {
       return entrada();
     }
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -88,7 +89,25 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
           .doc(widget.empresaId)
           .snapshots(),
       builder: (context, snap) =>
-          snap.data?.data()?['operacionHabilitada'] == true
+          (snap.data?.data()?['operacionHabilitada'] == true ||
+              (user != null &&
+                  userHasApp(
+                    user,
+                    'gerenciadashboard',
+                    empresaId: widget.empresaId,
+                  ) &&
+                  (getUserCompanyDetail(
+                            user,
+                            widget.empresaId,
+                          )?['rolGerenciaId'] ??
+                          '')
+                      .toString()
+                      .isNotEmpty &&
+                  getUserCompanyDetail(
+                        user,
+                        widget.empresaId,
+                      )?['rolGerenciaId'] ==
+                      snap.data?.data()?['gerenciaRolId']))
           ? entrada()
           : const SizedBox.shrink(),
     );
@@ -533,7 +552,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                   ? _buildSinRol()
                   : Column(
                       children: [
-                        _tesoreriaEntry(rolPlanillas),
+                        _tesoreriaEntry(rolPlanillas, userSnap.data?.data()),
                         if (inPlanillasTab || inFirmadasTab)
                           _buildControlesBandeja(inFirmadasTab),
                         if (_selectionMode &&

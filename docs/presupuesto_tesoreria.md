@@ -10,11 +10,16 @@ Entrada: **Planillas → Presupuesto y tesorería · En ejecución**.
 Administración: **Apps, roles y permisos → Planillas** y
 **Maestros por módulo → Planillas · Presupuesto y tesorería**.
 
-Sin configuración, el espacio nuevo está reservado a **Gerencia de Planillas
-y Desarrollo**. Desarrollo puede habilitar los demás niveles desde Admin.
+Sin configuración, el espacio nuevo queda reservado a **Desarrollo**.
+Desarrollo selecciona en Admin el **rol canónico de Gerencia** autorizado para
+presupuesto; debe estar activo, pertenecer a la empresa y seguir asignado a la
+persona con acceso vigente a Gerencia y Planillas. En producción se eligió
+**Gerencia general** de cada empresa. El nivel de firma «Gerencia» de Planillas
+por sí solo no concede presupuesto: también lo usa personal contable.
+Desarrollo puede habilitar los demás niveles operativos desde Admin.
 Eso no asigna la app, no cambia personas ni recupera niveles retirados.
 
-| Acción | Gerencia | Tesorería | Auditoría | Admin documental | Desarrollo |
+| Acción | Gerencia autorizada | Tesorería | Auditoría | Admin documental | Desarrollo |
 |---|---|---|---|---|---|
 | Consultar, una vez habilitado el espacio | Sí | Sí | Sí | Sí | Sí |
 | Conceptos y ajustes del presupuesto | Sí | No | No | No | Sí |
@@ -22,12 +27,12 @@ Eso no asigna la app, no cambia personas ni recupera niveles retirados.
 | Consultar/exportar número de cuenta | No | Sí | No | Sí | Sí |
 | Habilitar operación y vincular nombre de empresa del Excel | No | No | No | No | Sí |
 
-Gerencia significa el **nivel operativo de Planillas** ya administrado en los
-tres caminos de Admin (individual, masivo y editor de apps). No se deduce
+Gerencia significa aquí el **rol configurable de Gerencia seleccionado en
+Admin**, no el nivel de firma de Planillas. No se deduce
 de un nombre de persona, cargo o etiqueta de perfil general. Crear, editar,
 inactivar, asignar y sincronizar roles sigue usando el creador existente.
-El servidor comprueba también que el rol configurable esté activo y mantenga
-sus capacidades; una sincronización pendiente no conserva privilegios viejos.
+El servidor comprueba tanto el rol de Planillas como el vínculo con Gerencia
+vigentes; una sincronización pendiente no conserva privilegios viejos.
 
 ## Entrega actual por cada punto solicitado
 
@@ -110,8 +115,20 @@ Admin. Esta equivalencia es local y no se copia a otra empresa.
 - Vistas a 390/768/1024/1366 px y texto 100/200 %, composiciones compacta y
   amplia; perfiles Android/iOS de widgets por separado, formulario con teclado.
 
-No se ha publicado esta entrega ni se han cambiado asignaciones, presupuestos
-o documentos de producción. Falta comprobar navegador autenticado, descarga
+Publicada la Web **2.8.51 (105)** en https://to-do-gestion.web.app el 14 de
+diciembre de 2026, junto con el callable `ppTesoreriaOperar`, la actualización
+de `adminSincronizarMaestros` y las reglas de Firestore. Paquetes remotos y
+reglas comparados con los candidatos probados. El 14 de diciembre se vinculó
+Gerencia general al presupuesto en las cuatro empresas operativas; no se
+importaron facturas ni valores presupuestales de los Excel.
+
+Por solicitud expresa, **Óscar Cano y Richar Muñoz** quedaron como
+**Administradores de Planeación en Capital, Servir, FYC y Alfa**. Se verificaron
+las ocho asignaciones canónicas, los vínculos de rol, las apps por empresa y
+la habilitación del módulo, conservando el nivel previo de Óscar en Capital
+y los demás permisos de cada persona. Se registró auditoría por empresa.
+
+Falta comprobar navegador autenticado, descarga
 en plataformas reales, áreas seguras y permisos en Android/iPhone físicos.
 Windows no permite compilar/verificar el binario iOS. Esta es una primera
 entrega **en ejecución**, no el cierre del módulo financiero.

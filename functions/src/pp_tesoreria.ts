@@ -4,7 +4,8 @@ import {signedUserId, sha256} from "./security_policy";
 import {fecha} from "./planeacion_policy";
 import {TESORERIA_TABLAS as tablas, TesoreriaDato as Dato,
   validarTesoreria as exigir, nivelTesoreria, permisoTesoreria, centavosTesoreria,
-  periodoTesoreria, claveFactura, normalizarEmpresaExcel, seleccionarCuentas, appTesoreriaHabilitada, rolConfiguradoVigente} from "./pp_tesoreria_policy";
+  periodoTesoreria, claveFactura, normalizarEmpresaExcel, seleccionarCuentas,
+  appTesoreriaHabilitada, rolConfiguradoVigente, gerenciaPresupuestoVigente} from "./pp_tesoreria_policy";
 
 const texto = (v: unknown, max = 160): string => {
   exigir(typeof v === "string" && v.trim().length > 0 && v.length <= max && !v.includes("\u0000"), "Completa los campos de texto.");
@@ -37,7 +38,10 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
       exigir(accion === "configurar" || appTesoreriaHabilitada(apps.docs.map((s) => ({...s.data(), id: s.id})), empresaId), "Planillas está deshabilitado en esta empresa.");
       const configRef = db.collection(tablas.config).doc(empresaId);
       const config = (await tx.get(configRef)).data() ?? {};
-      if (!permisoTesoreria(nivel, accion, config.operacionHabilitada === true)) {
+      const gerenteId = user.empresasDetalle?.[empresaId]?.rolGerenciaId;
+      const gerente = gerenteId ? (await tx.get(db.collection("TBL_ROLES").doc(identificador(gerenteId)))).data() : undefined;
+      const gerenciaAutorizada = gerenciaPresupuestoVigente(user, empresaId, config, gerente);
+      if (!permisoTesoreria(nivel, accion, config.operacionHabilitada === true, gerenciaAutorizada)) {
         throw new functions.https.HttpsError("permission-denied", "Este espacio está en ejecución. Acceso inicial para Gerencia y Desarrollo; el presupuesto solo lo modifica Gerencia o Desarrollo.");
       }
       const listar = async (tabla: string): Promise<Dato[]> => {
@@ -53,13 +57,19 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
       if (accion === "configurar") {
         exigir(typeof d.operacionHabilitada === "boolean", "Indica si se habilita la operación.");
         const empresaExcel = String(d.empresaExcel ?? "").trim();
+        const gerenciaRolId = String(d.gerenciaRolId ?? config.gerenciaRolId ?? "").trim();
+        if (gerenciaRolId) {
+          const rol = (await tx.get(db.collection("TBL_ROLES").doc(identificador(gerenciaRolId)))).data();
+          exigir(rol?.empresaId === empresaId && rol?.moduleId === "gerenciadashboard" &&
+            rol?.type === "module_role" && rol?.enabled === true, "Selecciona un rol activo de Gerencia de esta empresa.");
+        }
         exigir(empresaExcel.length <= 160, "El nombre de empresa en Excel es demasiado largo.");
-        guardar(tablas.config, empresaId, {operacionHabilitada: d.operacionHabilitada, empresaExcel});
-        auditar({anterior: config, operacionHabilitada: d.operacionHabilitada, empresaExcel});
+        guardar(tablas.config, empresaId, {operacionHabilitada: d.operacionHabilitada, empresaExcel, gerenciaRolId});
+        auditar({anterior: config, operacionHabilitada: d.operacionHabilitada, empresaExcel, gerenciaRolId});
         return {ok: true};
       }
       if (accion === "cargar") {
-        const salida: Dato = {nivel, config};
+        const salida: Dato = {nivel, config, puedeEditarPresupuesto: nivel === "desarrollador" || gerenciaAutorizada};
         const empresa = (await tx.get(db.collection("TBL_EMPRESAS").doc(empresaId))).data() ?? {};
         salida.nombresEmpresa = [empresaId, empresa.nombre, empresa.razonSocial, empresa.nombreCorto].filter(Boolean);
         for (const [key, tabla] of Object.entries(tablas)) {

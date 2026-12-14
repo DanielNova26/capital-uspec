@@ -9,13 +9,27 @@ test('presupuesto: solo Gerencia y Desarrollo; el piloto no habilita otros nivel
   for (const nivel of ['tesoreria', 'auditoria', 'admin_doc', '', 'administrador']) {
     assert.equal(p.permisoTesoreria(nivel, 'guardarPresupuesto', true), false);
   }
-  assert.equal(p.permisoTesoreria('gerencia', 'guardarPresupuesto'), true);
+  assert.equal(p.permisoTesoreria('gerencia', 'guardarPresupuesto'), false);
+  assert.equal(p.permisoTesoreria('gerencia', 'guardarPresupuesto', false, true), true);
   assert.equal(p.permisoTesoreria('desarrollador', 'guardarPresupuesto'), true);
   assert.equal(p.permisoTesoreria('tesoreria', 'importarCuentas'), false);
   assert.equal(p.permisoTesoreria('tesoreria', 'importarCuentas', true), true);
   assert.equal(p.permisoTesoreria('gerencia', 'crearBorrador', true), false);
   assert.equal(p.permisoTesoreria('admin_doc', 'configurar', true), false);
   assert.equal(p.permisoTesoreria('desarrollador', 'registrarPago', true), false);
+});
+
+test('firma Gerencia no concede presupuesto: exige el rol canónico autorizado y app de Gerencia', () => {
+  const u = user('gerencia');
+  const config = {gerenciaRolId: 'A_general'};
+  const rol = {empresaId: 'A', type: 'module_role', moduleId: 'gerenciadashboard', enabled: true};
+  assert.equal(p.gerenciaPresupuestoVigente(u, 'A', config, rol), false);
+  u.empresasDetalle.A.rolGerenciaId = 'A_general';
+  u.empresasDetalle.A.apps.push('gerenciadashboard');
+  assert.equal(p.gerenciaPresupuestoVigente(u, 'A', config, rol), true);
+  assert.equal(p.gerenciaPresupuestoVigente(u, 'B', config, rol), false);
+  assert.equal(p.gerenciaPresupuestoVigente(u, 'A', config, {...rol, enabled: false}), false);
+  assert.equal(p.gerenciaPresupuestoVigente(u, 'A', {gerenciaRolId: 'otro'}, rol), false);
 });
 
 test('empresa secundaria, rol histórico, revocación, reactivación y cuenta inactiva', () => {

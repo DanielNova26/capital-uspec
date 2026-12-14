@@ -27,8 +27,10 @@ class TesoreriaService {
   }
 }
 
-bool tesoreriaEditaPresupuesto(String nivel) =>
-    PpRoles.puedeEjecutar('ajustar_presupuesto', nivel);
+bool tesoreriaEditaPresupuesto(
+  String nivel, {
+  bool gerenciaAutorizada = false,
+}) => nivel == PpRoles.desarrollador || gerenciaAutorizada;
 bool tesoreriaPreparaPagos(String nivel) =>
     PpRoles.puedeEjecutar('preparar_tesoreria', nivel);
 
