@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 /// Paneles de configuración que viven en Admin (no en el módulo).
 enum PanelAdminModulo {
+  tesoreria,
   compras,
   visitas,
   correo,
@@ -51,6 +52,16 @@ class ModuloMaestrosInfo {
 }
 
 const kModulosMaestros = <ModuloMaestrosInfo>[
+  ModuloMaestrosInfo(
+    id: 'planillas_pago',
+    nombre: 'Planillas · Presupuesto y tesorería',
+    icono: Icons.account_balance_wallet_outlined,
+    color: Color(0xFFB45309),
+    panel: PanelAdminModulo.tesoreria,
+    maestros: [
+      MaestroInfo('TBL_PP_CONCEPTOS', 'Conceptos de entrada y salida'),
+    ],
+  ),
   ModuloMaestrosInfo(
     id: 'planeacion',
     nombre: 'Planeación',

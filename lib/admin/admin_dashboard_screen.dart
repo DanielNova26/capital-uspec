@@ -55,6 +55,7 @@ import 'payment_module_roles_repository.dart';
 import 'library_module_roles_panel.dart';
 import 'correspondence_module_roles_panel.dart';
 import 'payment_module_roles_panel.dart';
+import 'tesoreria_admin_card.dart';
 import 'admin_logs_panel.dart';
 import 'estructura_por_empresa.dart';
 import 'module_cleanup_card.dart';
@@ -2803,6 +2804,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   Widget _panelAdminModulo(PanelAdminModulo panel, String empresaId) =>
       switch (panel) {
         PanelAdminModulo.compras => _tabReqCompras(),
+        PanelAdminModulo.tesoreria => SingleChildScrollView(
+          child: TesoreriaAdminCard(
+            key: ValueKey('tesoreria_maestros_$empresaId'),
+            userId: widget.userId,
+            empresaId: empresaId,
+          ),
+        ),
         PanelAdminModulo.visitas => VisitasEstablecimientosPanel(
           key: ValueKey('visitas-establecimientos-$empresaId'),
           userId: widget.userId,
@@ -8620,6 +8628,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           const SizedBox(height: 14),
         ],
         if (module.key == 'planillas_pago') ...[
+          TesoreriaAdminCard(
+            key: ValueKey('tesoreria_accesos_$empresaId'),
+            userId: widget.userId,
+            empresaId: empresaId,
+          ),
+          const SizedBox(height: 14),
           PaymentModuleRolesPanel(
             key: ValueKey('payment_roles_$empresaId'),
             roles: _paymentModuleRoles,

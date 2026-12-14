@@ -28,6 +28,10 @@ import 'pp_models.dart';
 // ─────────────────────────────────────────────────────────────────────────────
 
 class PpExcelParser {
+  /// Reutiliza la reparación de formatos del Excel histórico de Tesorería.
+  Excel decodeWorkbook(Uint8List bytes) =>
+      Excel.decodeBytes(_fixNumFmtIds(bytes));
+
   PpExcelParseResult parse(Uint8List bytes) {
     try {
       final excel = Excel.decodeBytes(_fixNumFmtIds(bytes));
@@ -447,17 +451,31 @@ class PpExcelParser {
 
       // Recolectar IDs custom (< 164) definidos en <numFmt numFmtId="N" ...>
       final defPattern = RegExp(r'<numFmt\b[^>]*\bnumFmtId="(\d+)"');
+      // Los numFmt dentro de dxf (formato condicional) no son definiciones
+      // globales. Remapearlos también dejaba referencias a IDs inexistentes
+      // en el libro semanal real (por ejemplo 503 para el porcentaje 9).
+      final definiciones =
+          RegExp(
+            r'<numFmts\b[^>]*>[\s\S]*?</numFmts>',
+          ).firstMatch(xml)?.group(0) ??
+          '';
       final idsToRemap = <int>{};
-      for (final m in defPattern.allMatches(xml)) {
+      for (final m in defPattern.allMatches(definiciones)) {
         final id = int.tryParse(m.group(1) ?? '') ?? 0;
         if (id < 164) idsToRemap.add(id);
       }
       if (idsToRemap.isEmpty) return bytes;
 
       // Asignar nuevos IDs desde 500 para evitar colisiones
+      final existentes = RegExp(
+        r'numFmtId="(\d+)"',
+      ).allMatches(xml).map((m) => int.parse(m.group(1)!)).toSet();
       var next = 500;
       final remap = <int, int>{};
       for (final id in idsToRemap) {
+        while (existentes.contains(next)) {
+          next++;
+        }
         remap[id] = next++;
       }
 

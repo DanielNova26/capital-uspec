@@ -1899,6 +1899,16 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Tesorería: mutaciones y lectura operativa solo por callable validado.
+    // Ni una app antigua ni el fallback general pueden ajustar presupuesto,
+    // cambiar saldos, fabricar pagos o borrar la auditoría.
+    match /TBL_PP_TESORERIA_CONFIG/{empresaId} {
+      allow get: if belongsToCompany(empresaId)
+        && (isDeveloper() || isDeveloperIn(empresaId)
+          || tieneAppsEn(empresaId, ['admindashboard', 'admin'], false)
+          || consultaPlanillas(empresaId));
+      allow list, write: if false;
+    }
     match /TBL_PP_PLANILLAS/{planillaId} {
       function camposEditados() {
         return request.resource.data.diff(resource.data).affectedKeys();
@@ -3377,6 +3387,7 @@ service cloud.firestore {
         && !esColeccionDeSuEmpresa(collection)
         && !esTablaDeRoles(collection)
         && !collection.matches('TBL_PLANEACION_.*')
+        && !collection.matches('TBL_PP_(CONCEPTOS|PRESUPUESTO|CXP|BORRADORES|TESORERIA_.*)')
         && !collection.matches('TBL_(TAREAS|TAREAS_CONTADORES|TAREAS_RECURRENTES'
           + '|COMPRAS_ROLES|COMPRAS_CONFIG|NOTIFICACIONES_CONFIG|NOTIFICACIONES_PREFERENCIAS|COBERTURA_LOTES'
           + '|WHATSAPP_CONFIG|WHATSAPP_AUDITORIA|WHATSAPP_META_ESTADOS|WHATSAPP_COLA|WHATSAPP_CONSUMO'

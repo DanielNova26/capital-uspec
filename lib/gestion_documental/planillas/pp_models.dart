@@ -41,6 +41,8 @@ class PpRoles {
   };
 
   static const Map<String, Set<String>> permisosAccion = {
+    'ajustar_presupuesto': {gerencia, desarrollador},
+    'preparar_tesoreria': {tesoreria, adminDoc, desarrollador},
     'confirmar_carga': {tesoreria, adminDoc, desarrollador},
     'enviar_auditoria': {tesoreria, adminDoc, desarrollador},
     'reenviar': {tesoreria, adminDoc, desarrollador},

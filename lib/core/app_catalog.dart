@@ -269,12 +269,14 @@ const List<AppCatalogEntry> kAppCatalog = [
   AppCatalogEntry(
     appId: 'planillaspagodashboard',
     nombre: 'Planillas de Pago',
-    paraQueSirve: 'Elaborar, revisar y firmar planillas de pago.',
+    paraQueSirve:
+        'Elaborar, revisar y firmar planillas de pago. Presupuesto y tesorería en ejecución: conceptos, cuentas por pagar y programación de pagos.',
     grupo: AppCatalogGroup.gestion,
     proceso: ProcesoMapa.apoyo,
     icono: Icons.request_quote_rounded,
     color: Color(0xFFB45309),
-    notaRolInterno: 'Admin define la etapa de firma que le corresponde.',
+    notaRolInterno:
+        'Admin define la etapa de firma. El presupuesto solo lo modifican Gerencia y Desarrollo.',
   ),
   AppCatalogEntry(
     appId: 'talentohumanodashboard',

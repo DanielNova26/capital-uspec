@@ -17,6 +17,7 @@ import 'pp_role_access.dart';
 import 'pp_subir_pdf_screen.dart';
 import 'pp_planilla_detail_screen.dart';
 import 'pp_service.dart';
+import 'tesoreria/tesoreria_screen.dart';
 import '../../core/busqueda_con_retardo.dart';
 
 enum _AccionFechaFirma { desde, hasta, limpiar }
@@ -60,6 +61,38 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
   Stream<List<PpPlanilla>>? _planillasStream;
   Stream<List<PpPlanilla>>? _firmadasStream;
   Stream<DocumentSnapshot<Map<String, dynamic>>>? _usuarioStream;
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? _tesoreriaConfigStream;
+
+  Widget _tesoreriaEntry(String rol) {
+    Widget entrada() => Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: OutlinedButton.icon(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => PpTesoreriaScreen(
+              userId: widget.userId,
+              empresaId: widget.empresaId,
+            ),
+          ),
+        ),
+        icon: const Icon(Icons.account_balance_wallet_outlined),
+        label: const Text('Presupuesto y tesorería · En ejecución'),
+      ),
+    );
+    if ([PpRoles.gerencia, PpRoles.desarrollador].contains(rol)) {
+      return entrada();
+    }
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _tesoreriaConfigStream ??= _db
+          .collection('TBL_PP_TESORERIA_CONFIG')
+          .doc(widget.empresaId)
+          .snapshots(),
+      builder: (context, snap) =>
+          snap.data?.data()?['operacionHabilitada'] == true
+          ? entrada()
+          : const SizedBox.shrink(),
+    );
+  }
 
   Stream<DocumentSnapshot<Map<String, dynamic>>> _streamUsuario() {
     return _usuarioStream ??= _db
@@ -500,6 +533,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                   ? _buildSinRol()
                   : Column(
                       children: [
+                        _tesoreriaEntry(rolPlanillas),
                         if (inPlanillasTab || inFirmadasTab)
                           _buildControlesBandeja(inFirmadasTab),
                         if (_selectionMode &&
@@ -676,7 +710,10 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
         borderSide: const BorderSide(color: GdPalette.accent, width: 1.5),
       ),
     ),
-    onChanged: debounceBusqueda(this, (v) => setState(() => _searchQuery = v.trim().toLowerCase())),
+    onChanged: debounceBusqueda(
+      this,
+      (v) => setState(() => _searchQuery = v.trim().toLowerCase()),
+    ),
   );
 
   Widget _buildFiltroFechaFirma() {
