@@ -1,5 +1,14 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-16 — Firmas: corrección de la lectura lenta de Excel en Web 2.8.55 (109) (Codex)
+
+- El importador de Planillas reconstruía la matriz de la hoja al consultar filas, celdas y referencias de fórmulas. Ese trabajo síncrono podía dejar sin respuesta toda la pestaña. El lector ahora toma una sola matriz por archivo y la reutiliza para detectar encabezados, extraer datos y evaluar referencias. La causa ya estaba presente antes de los ajustes de presentación de Web 2.8.54.
+- Firmas muestra «Leyendo Excel…» mientras el selector o la lectura están pendientes. Seleccionar y arrastrar comparten el mismo estado de carga y muestran un mensaje si falla la lectura. Una selección pendiente se descarta si la pantalla se cierra o el contexto deja de corresponder a la misma empresa y persona.
+- Un libro sintético con 1.000 filas, 16 columnas y fórmulas reprodujo el bloqueo. En Chrome con JavaScript compilado el tiempo pasó de 67,7 s a 2,0 s. En Dart local pasó de 20,2 s a 0,46 s. Los resultados serializados antes y después coinciden en cada entorno, incluidas las fórmulas, filas y columnas. Se verificó también la decodificación de un libro semanal disponible con el mismo resultado del lector anterior.
+- Validación de Planillas y del catálogo de maestros: 102 casos aprobados entre la suite de regresión y la revalidación del selector. Incluye la indicación de carga y cancelación, selección de dos PDF a 390/768/1024/1366 px, tamaños de texto ampliados y pruebas de roles y empresa activa. Análisis dirigido limpio y compilación Web release correcta.
+- Pendiente probar con el Excel de la llamada y la sesión real del equipo. La medición cubre la lectura previa a generar y enviar los PDF a Auditoría. Dispositivos Android/iPhone físicos, teclado y permisos nativos siguen sin verificar.
+- Publicada la Web **2.8.55 (109)** en Firebase Hosting. Los dos dominios sirvieron esa versión y los SHA-256 de `version.json`, HTML, bootstrap y JavaScript coincidieron con el build. Pasaron los controles previos de versión, CSP, archivos públicos y Maps. Evidencia en `outputs/support/release-2.8.55/`. El despliegue abarcó Hosting.
+
 ## 2026-12-16 — Web 2.8.54 (108) y corrección de RUT publicadas (Codex)
 
 - Publicación solicitada por el usuario: versión incrementada de `2.8.53+107` a **2.8.54+108**. Web release compilada y Hosting `to-do-gestion` actualizado con las correcciones de ancho, color, estilo e integración de Firmas del commit `bf99aaa`.

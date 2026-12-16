@@ -35,6 +35,10 @@ class _LogoService extends _Service {
 }
 
 class _FilePicker extends FilePicker {
+  _FilePicker({this.pendiente});
+
+  final Future<FilePickerResult?>? pendiente;
+
   @override
   Future<FilePickerResult?> pickFiles({
     String? dialogTitle,
@@ -50,6 +54,8 @@ class _FilePicker extends FilePicker {
     bool lockParentWindow = false,
     bool readSequential = false,
   }) async {
+    final resultadoPendiente = pendiente;
+    if (resultadoPendiente != null) return resultadoPendiente;
     final excel = Excel.createExcel();
     final sheet = excel['Sheet1'];
     sheet.appendRow([TextCellValue('Planilla'), TextCellValue('Valor')]);
@@ -64,6 +70,35 @@ class _FilePicker extends FilePicker {
 }
 
 void main() {
+  testWidgets('muestra la lectura y espera a que termine el selector', (
+    tester,
+  ) async {
+    final pendiente = Completer<FilePickerResult?>();
+    FilePicker.platform = _FilePicker(pendiente: pendiente.future);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PpGenerarDesdeExcelScreen(
+            userId: 'tesoreria',
+            empresaId: 'A',
+            rolPlanillas: 'tesoreria',
+            service: _Service(),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Seleccionar Excel'));
+    await tester.pump();
+    expect(find.text('Leyendo Excel…'), findsOneWidget);
+    expect(find.text('Seleccionar Excel'), findsNothing);
+
+    pendiente.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Seleccionar Excel'), findsOneWidget);
+    expect(find.text('Leyendo Excel…'), findsNothing);
+  });
+
   for (final plataforma in [
     TargetPlatform.windows,
     TargetPlatform.android,

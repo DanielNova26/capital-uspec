@@ -65,6 +65,7 @@ class _PpGenerarDesdeExcelScreenState extends State<PpGenerarDesdeExcelScreen> {
   Map<String, double> _totalesPorConsolidado = const <String, double>{};
 
   bool _isDragging = false;
+  bool _cargandoExcel = false;
   bool _generando = false;
   final _nombresSeleccionados = <String, String>{};
   int _limiteSelector = 16;
@@ -301,7 +302,40 @@ class _PpGenerarDesdeExcelScreenState extends State<PpGenerarDesdeExcelScreen> {
 
   bool get _tieneLogoSeleccionado => _logoPathSeleccionado.isNotEmpty;
 
-  void _cargarExcel(Uint8List bytes, String nombre) {
+  Future<void> _cargarExcel(
+    Future<({Uint8List bytes, String nombre})?> Function() leerArchivo,
+  ) async {
+    if (_cargandoExcel || _generando) return;
+    final empresa = widget.empresaId;
+    final usuario = widget.userId;
+    bool vigente() =>
+        mounted && widget.empresaId == empresa && widget.userId == usuario;
+
+    setState(() {
+      _cargandoExcel = true;
+      _isDragging = false;
+      _error = null;
+    });
+    try {
+      final archivo = await leerArchivo();
+      if (!vigente() || archivo == null) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!vigente()) return;
+      _prepararExcel(archivo.bytes, archivo.nombre);
+    } on PpException catch (e) {
+      if (vigente()) setState(() => _error = e.mensaje);
+    } catch (_) {
+      if (vigente()) {
+        setState(
+          () => _error = 'No se pudo leer el Excel. Selecciónalo de nuevo.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _cargandoExcel = false);
+    }
+  }
+
+  void _prepararExcel(Uint8List bytes, String nombre) {
     final parsed = _parser.parse(bytes);
     final indice = _buildExcelIndex(parsed.filas);
     final consolidados = indice.keys.toList()..sort(_compareConsolidados);
@@ -351,17 +385,18 @@ class _PpGenerarDesdeExcelScreenState extends State<PpGenerarDesdeExcelScreen> {
     return a.compareTo(b);
   }
 
-  Future<void> _pickExcel() async {
+  Future<void> _pickExcel() => _cargarExcel(() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['xlsx', 'xls'],
       withData: true,
     );
-    if (!mounted || result == null || result.files.isEmpty) return;
+    if (result == null || result.files.isEmpty) return null;
     final file = result.files.first;
-    if (file.bytes == null) return;
-    _cargarExcel(file.bytes!, file.name);
-  }
+    final bytes = file.bytes;
+    if (bytes == null) throw const PpException('No se pudo leer el archivo.');
+    return (bytes: bytes, nombre: file.name);
+  });
 
   Future<void> _onDrop(DropDoneDetails detail) async {
     final excel = detail.files
@@ -371,12 +406,14 @@ class _PpGenerarDesdeExcelScreenState extends State<PpGenerarDesdeExcelScreen> {
               f.name.toLowerCase().endsWith('.xls'),
         )
         .toList();
-    if (excel.isEmpty) return;
-    try {
-      final bytes = await excel.first.readAsBytes();
-      if (mounted) _cargarExcel(bytes, excel.first.name);
-    } catch (_) {}
-    if (mounted) setState(() => _isDragging = false);
+    if (excel.isEmpty) {
+      setState(() => _isDragging = false);
+      return;
+    }
+    final archivo = excel.first;
+    await _cargarExcel(
+      () async => (bytes: await archivo.readAsBytes(), nombre: archivo.name),
+    );
   }
 
   Future<void> _pickLogo() async {
@@ -707,7 +744,19 @@ class _PpGenerarDesdeExcelScreenState extends State<PpGenerarDesdeExcelScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            if (_excelBytes == null)
+            if (_cargandoExcel)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 8),
+                  Semantics(
+                    liveRegion: true,
+                    child: const Text('Leyendo Excel…'),
+                  ),
+                ],
+              )
+            else if (_excelBytes == null)
               DropTarget(
                 onDragDone: _onDrop,
                 onDragEntered: (_) => setState(() => _isDragging = true),

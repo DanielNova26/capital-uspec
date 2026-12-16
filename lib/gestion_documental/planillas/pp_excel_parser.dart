@@ -34,9 +34,11 @@ class PpExcelParser {
 
   PpExcelParseResult parse(Uint8List bytes) {
     try {
-      final excel = Excel.decodeBytes(_fixNumFmtIds(bytes));
-      Sheet? sheet = _findSheet(excel);
-      if (sheet == null || sheet.rows.isEmpty) {
+      final sheet = _findSheet(decodeWorkbook(bytes));
+      // El getter del paquete excel reconstruye toda la matriz en cada acceso.
+      // Compartirla también evita hacerlo al evaluar referencias de fórmulas.
+      final rows = sheet?.rows;
+      if (rows == null || rows.isEmpty) {
         return const PpExcelParseResult(
           filas: [],
           columnas: [],
@@ -44,27 +46,27 @@ class PpExcelParser {
         );
       }
 
-      final headerRowIndex = _findHeaderRowIndex(sheet);
-      final sheetTitle = _extractSheetTitle(sheet, headerRowIndex);
-      final rawHeaders = sheet.rows[headerRowIndex]
-          .map((c) => _cellText(sheet, headerRowIndex, c?.columnIndex ?? 0))
+      final headerRowIndex = _findHeaderRowIndex(rows);
+      final sheetTitle = _extractSheetTitle(rows, headerRowIndex);
+      final rawHeaders = rows[headerRowIndex]
+          .map((c) => _cellText(rows, headerRowIndex, c?.columnIndex ?? 0))
           .toList(growable: false);
       final headers = rawHeaders.map(_normalize).toList(growable: false);
 
       // Detectar formato Alimentar Capital: encabezados contienen 'cte' y 'aho'
       final isAcFormat = headers.contains('cte') || headers.contains('aho');
       final acConsecutivo = isAcFormat
-          ? _extractAcConsecutivo(sheet, headerRowIndex)
+          ? _extractAcConsecutivo(rows, headerRowIndex)
           : null;
 
       final filas = <PpExcelFila>[];
       var omitidas = 0;
       var internalRowIndex = 0;
 
-      for (var i = headerRowIndex + 1; i < sheet.rows.length; i++) {
-        final row = sheet.rows[i];
+      for (var i = headerRowIndex + 1; i < rows.length; i++) {
+        final row = rows[i];
         if (row.every(
-          (c) => _cellText(sheet, i, c?.columnIndex ?? 0).trim().isEmpty,
+          (c) => _cellText(rows, i, c?.columnIndex ?? 0).trim().isEmpty,
         )) {
           continue;
         }
@@ -73,7 +75,7 @@ class PpExcelParser {
         for (var j = 0; j < headers.length; j++) {
           final key = headers[j];
           if (key.isEmpty) continue;
-          map[key] = j < row.length ? _cellText(sheet, i, j).trim() : '';
+          map[key] = _cellText(rows, i, j).trim();
         }
 
         // Formato AC: el identificador viene de la columna "No" (columna A del Excel).
@@ -220,15 +222,15 @@ class PpExcelParser {
     return null;
   }
 
-  int _findHeaderRowIndex(Sheet sheet) {
+  int _findHeaderRowIndex(List<List<Data?>> rows) {
     var bestIndex = 0;
     var bestScore = -1;
-    final limit = sheet.rows.length < 30 ? sheet.rows.length : 30;
+    final limit = rows.length < 30 ? rows.length : 30;
 
     for (var rowIndex = 0; rowIndex < limit; rowIndex++) {
-      final normalized = sheet.rows[rowIndex]
+      final normalized = rows[rowIndex]
           .map(
-            (c) => _normalize(_cellText(sheet, rowIndex, c?.columnIndex ?? 0)),
+            (c) => _normalize(_cellText(rows, rowIndex, c?.columnIndex ?? 0)),
           )
           .where((v) => v.isNotEmpty)
           .toSet();
@@ -267,11 +269,11 @@ class PpExcelParser {
 
   /// Extrae el título del bloque de portada (filas antes del encabezado).
   /// Busca la primera celda con texto en mayúsculas de más de 5 caracteres.
-  String? _extractSheetTitle(Sheet sheet, int headerRowIndex) {
+  String? _extractSheetTitle(List<List<Data?>> rows, int headerRowIndex) {
     for (var i = 0; i < headerRowIndex; i++) {
-      final row = sheet.rows[i];
+      final row = rows[i];
       for (var j = 0; j < row.length; j++) {
-        final text = _cellText(sheet, i, j).trim();
+        final text = _cellText(rows, i, j).trim();
         if (text.length > 5 &&
             text == text.toUpperCase() &&
             RegExp(r'[A-Z]{2}').hasMatch(text) &&
@@ -285,15 +287,15 @@ class PpExcelParser {
 
   /// Extrae el N° CONSECUTIVO del bloque de portada buscando una celda que
   /// contenga "CONSECUTIVO" y retornando el valor numérico en celdas adyacentes.
-  String? _extractAcConsecutivo(Sheet sheet, int headerRowIndex) {
+  String? _extractAcConsecutivo(List<List<Data?>> rows, int headerRowIndex) {
     for (var i = 0; i < headerRowIndex; i++) {
-      final row = sheet.rows[i];
+      final row = rows[i];
       for (var j = 0; j < row.length; j++) {
-        final text = _cellText(sheet, i, j).trim().toUpperCase();
+        final text = _cellText(rows, i, j).trim().toUpperCase();
         if (text.contains('CONSECUTIVO')) {
           // Buscar el primer valor no vacío a la derecha en la misma fila
           for (var k = j + 1; k < row.length && k < j + 6; k++) {
-            final val = _cellText(sheet, i, k).trim();
+            final val = _cellText(rows, i, k).trim();
             if (val.isNotEmpty) return val;
           }
         }
@@ -326,15 +328,19 @@ class PpExcelParser {
       })
       .replaceAll(RegExp(r'[^a-z0-9_]'), '');
 
-  String _cellText(Sheet sheet, int rowIndex, int colIndex) {
-    final rows = sheet.rows;
+  String _cellText(List<List<Data?>> rows, int rowIndex, int colIndex) {
     if (rowIndex < 0 || rowIndex >= rows.length) return '';
     final row = rows[rowIndex];
     if (colIndex < 0 || colIndex >= row.length) return '';
-    return _cellStr(sheet, rowIndex, colIndex, row[colIndex]?.value);
+    return _cellStr(rows, rowIndex, colIndex, row[colIndex]?.value);
   }
 
-  String _cellStr(Sheet sheet, int rowIndex, int colIndex, dynamic value) {
+  String _cellStr(
+    List<List<Data?>> rows,
+    int rowIndex,
+    int colIndex,
+    CellValue? value,
+  ) {
     if (value == null) return '';
     if (value is TextCellValue) return value.value.toString();
     if (value is IntCellValue) return value.value.toString();
@@ -343,7 +349,7 @@ class PpExcelParser {
       return '${value.year}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
     }
     if (value is FormulaCellValue) {
-      final evaluated = _evaluateFormulaCell(sheet, rowIndex, colIndex, {});
+      final evaluated = _evaluateFormulaCell(rows, rowIndex, colIndex, {});
       if (evaluated != null) {
         return evaluated.toString();
       }
@@ -384,7 +390,7 @@ class PpExcelParser {
   }
 
   double? _evaluateFormulaCell(
-    Sheet sheet,
+    List<List<Data?>> rows,
     int rowIndex,
     int colIndex,
     Map<String, double?> cache,
@@ -393,7 +399,6 @@ class PpExcelParser {
     if (cache.containsKey(key)) return cache[key];
     cache[key] = null;
 
-    final rows = sheet.rows;
     if (rowIndex < 0 || rowIndex >= rows.length) return null;
     final row = rows[rowIndex];
     if (colIndex < 0 || colIndex >= row.length) return null;
@@ -415,7 +420,7 @@ class PpExcelParser {
           final colRef = _columnNameToIndex(match.group(1)!);
           final rowRef = int.tryParse(match.group(2) ?? '') ?? 0;
           final cellValue =
-              _evaluateFormulaCell(sheet, rowRef - 1, colRef, cache) ?? 0;
+              _evaluateFormulaCell(rows, rowRef - 1, colRef, cache) ?? 0;
           return cellValue.toString();
         },
       );
