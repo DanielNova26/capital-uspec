@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-16 — Web 2.8.52 (106) publicada: llamados pedagógicos (Codex)
+
+- Publicado el cliente Web con **Llamado pedagógico** en Talento Humano → Proceso disciplinario → carpeta de la persona. Incluye fecha, motivo y detalle, historial, filtro y contador; puede coexistir antes o después de los procesos disciplinarios.
+- Compilación release completada y Hosting `to-do-gestion` desplegado en `integra360-94704`. Los controles previos de versión, CSP, archivos públicos, restricciones de claves de Maps y cuotas reales pasaron. No se modificaron ni publicaron reglas, índices o funciones; no se distribuyeron binarios ni se cambiaron mínimos de actualización móvil.
+- Verificación pública: `to-do-gestion.com` y `to-do-gestion.web.app` responden HTTP 200 y versión **2.8.52 (106)**. `version.json`, `index.html`, `flutter_bootstrap.js` y `main.dart.js` coinciden por SHA-256 con la compilación local en ambos dominios; comprobados encabezados de seguridad y caché. JavaScript publicado: `8462fbd954724e6f56816ab1bac9b125f1cda076f592e928cbb2a7f6bc60e175`. Se conservan las 40 pruebas Flutter y 11 de reglas aprobadas del cambio funcional.
+- Pendientes: revisión con sesión autenticada/registro operativo real y dispositivos físicos Android/iPhone. Esta publicación resuelve la disponibilidad Web; las apps nativas requieren su propia distribución. Se conserva fuera del commit el cambio ajeno de firmware.
+
 ## 2026-12-16 — Talento Humano: llamado de atención pedagógico (Codex)
 
 - Agregado **Llamado pedagógico** en la carpeta de cada persona de Procesos disciplinarios. Pide fecha, motivo obligatorio (500 caracteres) y detalle del llamado/orientación y compromisos (5000 caracteres). Puede registrarse antes o después de un proceso, sin exigir apertura, citación, diligencia, gravedad ni documentos. Historial con detalle completo, filtro y contador propios; los pedagógicos no se suman a procesos en trámite, vencidos o cerrados ni generan sus alertas.
