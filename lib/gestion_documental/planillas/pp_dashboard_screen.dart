@@ -30,6 +30,9 @@ class PpDashboardScreen extends StatefulWidget {
   final FirebaseFirestore? firestore;
   final PpService? service;
 
+  /// Dentro de la pestaña Firmas de Tesorería: sin volver ni título propio.
+  final bool embedded;
+
   const PpDashboardScreen({
     super.key,
     required this.userId,
@@ -37,6 +40,7 @@ class PpDashboardScreen extends StatefulWidget {
     this.onOpenIdentity,
     this.firestore,
     this.service,
+    this.embedded = false,
   });
 
   @override
@@ -56,7 +60,10 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
   DateTime? _firmaHasta;
   bool _selectionMode = false;
   bool _deletingSelection = false;
+  bool _enviandoSeleccion = false;
   final Set<String> _selectedPlanillaIds = <String>{};
+  // Última lista de la bandeja, para enviar a Auditoría lo seleccionado.
+  Map<String, PpPlanilla> _ultimasPlanillas = const {};
 
   // Reutilizar las suscripciones al buscar o filtrar en cada bandeja.
   Stream<List<PpPlanilla>>? _planillasStream;
@@ -229,7 +236,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
   }
 
   Widget? _buildBackButton(BuildContext context) {
-    if (!Navigator.of(context).canPop()) return null;
+    if (widget.embedded || !Navigator.of(context).canPop()) return null;
     final esIos = Theme.of(context).platform == TargetPlatform.iOS;
     return Center(
       child: SizedBox.square(
@@ -270,7 +277,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
               automaticallyImplyLeading: false,
               leadingWidth: 64,
               leading: _buildBackButton(context),
-              title: const Text('Planillas de pago'),
+              title: const Text('Tesorería'),
             ),
             body: const Center(child: CircularProgressIndicator()),
           );
@@ -297,6 +304,13 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
               'gestionar_beneficiarios',
               rolPlanillas,
             );
+            final canEnviar = PpRoles.puedeEjecutar(
+              'enviar_auditoria',
+              rolPlanillas,
+            );
+            final canSelect =
+                (canDelete && (inPlanillasTab || inFirmadasTab)) ||
+                (canEnviar && inPlanillasTab);
 
             return Scaffold(
               backgroundColor: GdPalette.background,
@@ -307,11 +321,11 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                 backgroundColor: GdPalette.surface,
                 foregroundColor: GdPalette.primary,
                 elevation: 0,
-                title: const Text(
-                  'PLANILLAS DE PAGO',
+                title: Text(
+                  widget.embedded ? 'FIRMAS DE PLANILLAS' : 'TESORERÍA',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontFamily: kArial,
                     fontWeight: FontWeight.w900,
                     fontSize: 16,
@@ -393,7 +407,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                       tooltip: 'Beneficiarios',
                       icon: const Icon(Icons.account_balance_outlined),
                     ),
-                  if (canDelete && isWeb && inPlanillasTab)
+                  if (canSelect && isWeb && inPlanillasTab)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: OutlinedButton.icon(
@@ -429,7 +443,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                         ),
                       ),
                     )
-                  else if (canDelete && (inPlanillasTab || inFirmadasTab))
+                  else if (canSelect)
                     IconButton(
                       icon: Icon(
                         _selectionMode ? Icons.close : Icons.checklist_rounded,
@@ -552,13 +566,17 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                   ? _buildSinRol()
                   : Column(
                       children: [
-                        _tesoreriaEntry(rolPlanillas, userSnap.data?.data()),
+                        if (!widget.embedded)
+                          _tesoreriaEntry(rolPlanillas, userSnap.data?.data()),
                         if (inPlanillasTab || inFirmadasTab)
                           _buildControlesBandeja(inFirmadasTab),
-                        if (_selectionMode &&
-                            canDelete &&
-                            (inPlanillasTab || inFirmadasTab))
-                          _buildSelectionBanner(),
+                        if (_selectionMode && canSelect)
+                          _buildSelectionBanner(
+                            rolPlanillas: rolPlanillas,
+                            nombreActor: nombreActor,
+                            canDelete: canDelete,
+                            canEnviar: canEnviar && inPlanillasTab,
+                          ),
                         Expanded(
                           child: TabBarView(
                             controller: _tabCtrl,
@@ -572,9 +590,10 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                       ],
                     ),
               floatingActionButton: !isWeb
-                  ? (_selectionMode &&
-                            canDelete &&
-                            (inPlanillasTab || inFirmadasTab)
+                  ? (_selectionMode && canSelect && canEnviar && inPlanillasTab
+                        // Las acciones van en la franja de selección.
+                        ? null
+                        : _selectionMode && canSelect && canDelete
                         ? FloatingActionButton.extended(
                             onPressed:
                                 _selectedPlanillaIds.isEmpty ||
@@ -640,7 +659,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
             Icon(Icons.lock_outline, size: 40, color: GdPalette.muted),
             SizedBox(height: 16),
             Text(
-              'Sin acceso a Planillas de Pago',
+              'Sin acceso a Tesorería',
               style: TextStyle(
                 fontFamily: kArial,
                 fontWeight: FontWeight.w800,
@@ -786,35 +805,150 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
     );
   }
 
-  Widget _buildSelectionBanner() => Padding(
+  Widget _buildSelectionBanner({
+    required String rolPlanillas,
+    required String? nombreActor,
+    required bool canDelete,
+    required bool canEnviar,
+  }) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
     child: ModuleCard(
-      color: Colors.redAccent.withValues(alpha: 0.05),
+      color: GdPalette.accent.withValues(alpha: 0.05),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
         children: [
-          const Icon(
-            Icons.delete_sweep_outlined,
-            color: Colors.redAccent,
-            size: 20,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.checklist_rounded,
+                color: GdPalette.accent,
+                size: 20,
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  _selectedPlanillaIds.isEmpty
+                      ? (canEnviar
+                            ? 'Selecciona las planillas para enviarlas a Auditoría.'
+                            : 'Selecciona una o varias planillas para eliminarlas del módulo.')
+                      : '${_selectedPlanillaIds.length} planilla(s) seleccionada(s).',
+                  style: const TextStyle(
+                    fontFamily: kArial,
+                    fontSize: 13,
+                    color: GdPalette.primary,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              _selectedPlanillaIds.isEmpty
-                  ? 'Selecciona una o varias planillas para eliminarlas del módulo.'
-                  : '${_selectedPlanillaIds.length} planilla(s) seleccionada(s) para eliminación.',
-              style: const TextStyle(
-                fontFamily: kArial,
-                fontSize: 13,
-                color: GdPalette.primary,
+          if (canEnviar)
+            FilledButton.icon(
+              onPressed: _selectedPlanillaIds.isEmpty || _enviandoSeleccion
+                  ? null
+                  : () => _enviarSeleccionAuditoria(rolPlanillas, nombreActor),
+              icon: _enviandoSeleccion
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.send_outlined, size: 18),
+              label: Text(
+                'Enviar a Auditoría (${_selectedPlanillaIds.length})',
               ),
             ),
-          ),
+          if (canDelete && canEnviar)
+            OutlinedButton.icon(
+              onPressed: _selectedPlanillaIds.isEmpty || _deletingSelection
+                  ? null
+                  : () => _confirmDeleteSelected(rolPlanillas),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.redAccent,
+              ),
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: Text('Eliminar (${_selectedPlanillaIds.length})'),
+            ),
         ],
       ),
     ),
   );
+
+  /// Envía a Auditoría las seleccionadas que están por validar u observadas.
+  Future<void> _enviarSeleccionAuditoria(
+    String rolPlanillas,
+    String? nombreActor,
+  ) async {
+    final seleccion = _selectedPlanillaIds
+        .map((id) => _ultimasPlanillas[id])
+        .whereType<PpPlanilla>()
+        .toList();
+    final enviables = seleccion
+        .where(
+          (p) =>
+              p.estado == PpEstado.pendiente_validacion ||
+              p.estado == PpEstado.observada,
+        )
+        .toList();
+    final omitidas = _selectedPlanillaIds.length - enviables.length;
+    if (enviables.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Ninguna planilla seleccionada está por validar u observada.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _enviandoSeleccion = true);
+    var enviadas = 0;
+    String? error;
+    for (final p in enviables) {
+      try {
+        if (p.estado == PpEstado.observada) {
+          await _service.reenviar(
+            planillaId: p.planillaId,
+            empresaId: widget.empresaId,
+            loteId: p.loteId,
+            actorId: widget.userId,
+            rolPlanillas: rolPlanillas,
+            nombreActor: nombreActor,
+          );
+        } else {
+          await _service.enviarAuditoria(
+            planillaId: p.planillaId,
+            empresaId: widget.empresaId,
+            loteId: p.loteId,
+            actorId: widget.userId,
+            rolPlanillas: rolPlanillas,
+            nombreActor: nombreActor,
+          );
+        }
+        enviadas++;
+      } catch (e) {
+        error ??= '$e';
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _enviandoSeleccion = false;
+      _selectionMode = false;
+      _selectedPlanillaIds.clear();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '$enviadas planilla(s) enviada(s) a Auditoría'
+          '${omitidas > 0 ? ' · $omitidas omitida(s) por su estado' : ''}'
+          '${error != null ? ' · error: $error' : ''}.',
+        ),
+      ),
+    );
+  }
 
   Widget _buildDesdeExcelTab(String rolPlanillas, String? nombreActor) {
     if (!PpRoles.puedeEjecutar('confirmar_carga', rolPlanillas)) {
@@ -864,6 +998,9 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
         if (!snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
+        _ultimasPlanillas = {
+          for (final p in snap.data!) p.planillaId: p,
+        };
         final planillas = snap.data!
             .where((p) => p.estado != PpEstado.firmada)
             .where(

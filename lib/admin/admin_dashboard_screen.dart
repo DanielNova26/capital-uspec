@@ -16920,7 +16920,7 @@ const List<({String id, String label})> _kAllModules = [
   (id: 'gerenciadashboard', label: 'Gerencia'),
   (id: 'gestiondocumentaldashboard', label: 'Gestión de Correspondencia'),
   (id: 'bibliotecadocumentaldashboard', label: 'Biblioteca Documental'),
-  (id: kPlanillasPagoAppId, label: 'Planillas de Pago'),
+  (id: kPlanillasPagoAppId, label: 'Tesorería'),
   (id: 'nutriciondashboard', label: 'Nutrición'),
   (id: 'comprasdashboard', label: 'Compras'),
   (id: 'correodashboard', label: 'Correo'),

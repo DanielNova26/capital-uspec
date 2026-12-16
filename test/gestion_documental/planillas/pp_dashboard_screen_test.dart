@@ -134,7 +134,7 @@ void main() {
         lessThan(tester.getRect(firma).left),
       );
       expect(tester.getRect(volver).top, greaterThanOrEqualTo(28));
-      final titulo = find.text('PLANILLAS DE PAGO');
+      final titulo = find.text('TESORERÍA');
       expect(
         tester.getRect(volver).right,
         lessThan(tester.getRect(titulo).left),
@@ -154,7 +154,7 @@ void main() {
       await tester.drag(lienzo, const Offset(30, 15));
       await tester.tap(volverDeFirma);
       await tester.pumpAndSettle();
-      expect(find.text('PLANILLAS DE PAGO'), findsOneWidget);
+      expect(find.text('TESORERÍA'), findsOneWidget);
       await tester.tap(volver);
       await tester.pumpAndSettle();
       expect(find.text('Abrir planillas'), findsOneWidget);

@@ -140,7 +140,7 @@ const kModulosLimpieza = <ModuloLimpiezaInfo>[
   ),
   ModuloLimpiezaInfo(
     id: 'planillas_pago',
-    nombre: 'Planillas de pago',
+    nombre: 'Tesorería · planillas de pago',
     icono: Icons.request_quote_outlined,
     color: Color(0xFFB45309),
     descripcion:

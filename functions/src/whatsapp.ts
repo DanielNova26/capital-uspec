@@ -47,6 +47,7 @@ const SUPPORTED_ROUTES = new Map<string, string>([
   ["planillas_auditoria_gerencia", "planillas_pago"],
   ["planillas_gerencia_tesoreria", "planillas_pago"],
   ["interventoria_nueva_acta", "interventoria"],
+  ["tesoreria_presupuesto_diario", "planillas_pago"],
 ]);
 
 interface WhatsAppMessageTemplateDefinition {
@@ -164,6 +165,31 @@ const MESSAGE_TEMPLATE_DEFINITIONS: Record<
     },
     metaName: "planilla_pago_actualizacion",
     metaLanguage: "en",
+    metaCategory: "UTILITY",
+  },
+  tesoreria_presupuesto_diario: {
+    label: "Tesorería · presupuesto diario",
+    moduleId: "planillas_pago",
+    description: "Se envía a las 8:00 a. m. con la ejecución del presupuesto del mes al día anterior.",
+    defaultText: [
+      "🏢 *{empresa}*",
+      "💰 *Presupuesto {periodo}* · corte {corte}",
+      "📥 Entradas ejecutadas: {entradas}",
+      "📤 Erogaciones ejecutadas: {salidas}",
+      "📊 Resultado: {resultado}",
+      "Ingresa a Tesorería para ver el detalle por concepto.",
+    ].join("\n"),
+    placeholders: ["empresa", "periodo", "corte", "entradas", "salidas", "resultado"],
+    variableInfo: {
+      empresa: { label: "Nombre de la empresa", sample: "Unión Temporal Alfa" },
+      periodo: { label: "Mes del presupuesto", sample: "2026-12" },
+      corte: { label: "Fecha de corte", sample: "2026-12-15" },
+      entradas: { label: "Entradas ejecutadas", sample: "$ 19.039.000" },
+      salidas: { label: "Erogaciones ejecutadas", sample: "$ 10.735.000" },
+      resultado: { label: "Superávit o déficit", sample: "$ 8.304.000" },
+    },
+    metaName: "tesoreria_presupuesto_diario",
+    metaLanguage: "es",
     metaCategory: "UTILITY",
   },
   interventoria_actividad: {

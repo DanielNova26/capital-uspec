@@ -1326,4 +1326,4 @@ export const notifyTaskNews = functions
 
     return { ok: true, count: recipients.length };
   });
-export {ppTesoreriaOperar} from "./pp_tesoreria";
+export {ppTesoreriaOperar, ppTesoreriaResumenDiario} from "./pp_tesoreria";

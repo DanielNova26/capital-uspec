@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TESORERIA_TABLAS = exports.TESORERIA_APP = void 0;
+exports.BANCOS_EMISORES = exports.TIPOS_CUENTA = exports.TIPOS_DOCUMENTO = exports.ACCIONES_OPERACION = exports.TESORERIA_TABLAS = exports.TESORERIA_APP = void 0;
 exports.validarTesoreria = validarTesoreria;
 exports.nivelTesoreria = nivelTesoreria;
 exports.appTesoreriaHabilitada = appTesoreriaHabilitada;
@@ -13,6 +13,22 @@ exports.claveFactura = claveFactura;
 exports.sumarCentavos = sumarCentavos;
 exports.seleccionarCuentas = seleccionarCuentas;
 exports.normalizarEmpresaExcel = normalizarEmpresaExcel;
+exports.digitoVerificacionNit = digitoVerificacionNit;
+exports.digitoTercero = digitoTercero;
+exports.tipoIdBanco = tipoIdBanco;
+exports.tipoDocumentoDe = tipoDocumentoDe;
+exports.correoValido = correoValido;
+exports.codigoBanco = codigoBanco;
+exports.faltantesTercero = faltantesTercero;
+exports.nombreConcepto = nombreConcepto;
+exports.siguienteCodigoConcepto = siguienteCodigoConcepto;
+exports.siguienteNumeroPlanilla = siguienteNumeroPlanilla;
+exports.estadoPlanilla = estadoPlanilla;
+exports.planillaAnulable = planillaAnulable;
+exports.fechaIso = fechaIso;
+exports.edadCartera = edadCartera;
+exports.hoyBogota = hoyBogota;
+exports.resumenPresupuesto = resumenPresupuesto;
 const apps_por_empresa_1 = require("./apps_por_empresa");
 const acceso_1 = require("./acceso");
 exports.TESORERIA_APP = "planillaspagodashboard";
@@ -67,6 +83,10 @@ function gerenciaPresupuestoVigente(u, empresaId, config, rol) {
         rol.type === "module_role" && rol.moduleId === "gerenciadashboard" && rol.enabled === true &&
         (0, apps_por_empresa_1.appsDeEmpresa)(u, empresaId).includes("gerenciadashboard");
 }
+// Acciones operativas de Tesorería: terceros, cartera, planillas, pagos y avisos.
+exports.ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
+    "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
+    "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago"];
 function permisoTesoreria(nivel, accion, operacionHabilitada = false, gerenciaAutorizada = false) {
     if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada))
         return false;
@@ -76,7 +96,12 @@ function permisoTesoreria(nivel, accion, operacionHabilitada = false, gerenciaAu
         return nivel === "desarrollador";
     if (["guardarConcepto", "guardarPresupuesto"].includes(accion))
         return nivel === "desarrollador" || gerenciaAutorizada;
-    if (["importarCuentas", "crearBorrador", "anularBorrador"].includes(accion))
+    // El ejecutado manual (ingresos recibidos y pagos fuera de planilla) lo
+    // registra quien opera la caja; Gerencia autorizada también puede corregirlo.
+    if (accion === "guardarEjecutado") {
+        return ["tesoreria", "admin_doc", "desarrollador"].includes(nivel) || gerenciaAutorizada;
+    }
+    if (exports.ACCIONES_OPERACION.includes(accion))
         return ["tesoreria", "admin_doc", "desarrollador"].includes(nivel);
     return false;
 }
@@ -118,4 +143,169 @@ function seleccionarCuentas(ids, cuentas, periodo) {
 }
 function normalizarEmpresaExcel(v) {
     return String(v ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
+}
+// ─── Terceros ────────────────────────────────────────────────────────────────
+exports.TIPOS_DOCUMENTO = ["NIT", "CC", "CE", "PA"];
+exports.TIPOS_CUENTA = { "1": "Corriente", "2": "Ahorros", "3": "Depósito electrónico" };
+exports.BANCOS_EMISORES = ["Bancolombia", "Bogotá", "BBVA", "Davivienda"];
+// Dígito de verificación de la DIAN para un NIT (módulo 11 con los pesos
+// oficiales 3, 7, 13, … 71 desde la derecha). 800197268 → 4; 890903938 → 8.
+function digitoVerificacionNit(nit) {
+    const s = String(nit ?? "").trim();
+    validarTesoreria(/^\d{1,15}$/.test(s), "El NIT debe tener solo dígitos, sin puntos ni dígito de verificación.");
+    const pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
+    let suma = 0;
+    for (let i = 0; i < s.length; i++)
+        suma += Number(s[s.length - 1 - i]) * pesos[i];
+    const r = suma % 11;
+    return String(r > 1 ? 11 - r : r);
+}
+// NIT calcula el dígito; cédulas, extranjería y pasaporte llevan 0.
+function digitoTercero(tipoDocumento, documento) {
+    return tipoDocumento === "NIT" ? digitoVerificacionNit(documento) : "0";
+}
+// Código del banco para el tipo de documento: 2 = NIT, 1 = persona natural.
+function tipoIdBanco(tipoDocumento) {
+    return tipoDocumento === "NIT" ? "2" : "1";
+}
+// Tipo de documento semántico de un beneficiario histórico sin ese dato.
+function tipoDocumentoDe(b) {
+    const t = String(b.tipoDocumento ?? "").toUpperCase();
+    if (exports.TIPOS_DOCUMENTO.includes(t))
+        return t;
+    return String(b.tipoId ?? "") === "2" ? "NIT" : "CC";
+}
+function correoValido(v) {
+    const s = String(v ?? "").trim();
+    return s.length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+}
+function codigoBanco(v) {
+    const s = String(v ?? "").trim();
+    validarTesoreria(/^\d{1,4}$/.test(s) && Number(s) > 0, "Selecciona el banco del tercero.");
+    return s.padStart(4, "0");
+}
+// Faltantes para pagar a un tercero desde Tesorería. Vacío = completo.
+function faltantesTercero(t, opciones = {}) {
+    const f = [];
+    if (!String(t.documento ?? "").trim())
+        f.push("Documento");
+    if (!String(t.razonSocial ?? "").trim())
+        f.push("Nombre o razón social");
+    if (!correoValido(t.correoPagos))
+        f.push("Correo de pagos");
+    if (!String(t.bancoCodigo ?? "").replace(/0/g, ""))
+        f.push("Banco");
+    if (!exports.TIPOS_CUENTA[String(t.tipoCuenta ?? "").replace(/^0+/, "")])
+        f.push("Tipo de cuenta");
+    if (!String(t.numeroCuenta ?? "").trim())
+        f.push("Número de cuenta");
+    if (opciones.paraPago)
+        return f;
+    if (!String(t.direccion ?? "").trim())
+        f.push("Dirección");
+    if (!String(t.telefono ?? "").trim())
+        f.push("Teléfono");
+    return f;
+}
+// ─── Conceptos ───────────────────────────────────────────────────────────────
+// Mayúscula sostenida, sin espacios sobrantes.
+function nombreConcepto(v) {
+    const s = String(v ?? "").normalize("NFC").replace(/\s+/g, " ").trim().toLocaleUpperCase("es-CO");
+    validarTesoreria(s.length > 0 && s.length <= 80, "Escribe el nombre del concepto (máximo 80 caracteres).");
+    return s;
+}
+// E01, E02… para entradas y S01, S02… para salidas; ignora códigos históricos.
+function siguienteCodigoConcepto(tipo, codigos) {
+    const prefijo = tipo === "entrada" ? "E" : "S";
+    const patron = new RegExp(`^${prefijo}(\\d+)$`);
+    const maximo = codigos.reduce((m, c) => {
+        const x = patron.exec(String(c ?? "").trim().toUpperCase());
+        return x ? Math.max(m, Number(x[1])) : m;
+    }, 0);
+    return `${prefijo}${String(maximo + 1).padStart(2, "0")}`;
+}
+// ─── Planillas ───────────────────────────────────────────────────────────────
+function siguienteNumeroPlanilla(planillas) {
+    return planillas.reduce((m, p) => Math.max(m, Number.isSafeInteger(p.numero) ? p.numero : 0), 0) + 1;
+}
+// Estado visible de una planilla de Tesorería según su circuito de firmas.
+function estadoPlanilla(p, firmaEstado = "") {
+    if (["anulada", "pagada", "borrador"].includes(p.estado))
+        return p.estado;
+    if (firmaEstado === "firmada")
+        return "aprobada_pago";
+    if (["rechazada", "anulada"].includes(firmaEstado))
+        return "rechazada";
+    return "en_firma";
+}
+// Solo una planilla aprobada para pago (firmada) o pagada no se puede anular.
+function planillaAnulable(estado) {
+    return ["borrador", "en_firma", "rechazada"].includes(estado);
+}
+function fechaIso(v, mensaje = "Fecha inválida (AAAA-MM-DD).") {
+    const s = String(v ?? "").trim();
+    validarTesoreria(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s) &&
+        !Number.isNaN(Date.parse(`${s}T00:00:00Z`)), mensaje);
+    return s;
+}
+// Edad de cartera: días vencidos desde el vencimiento (negativo = corriente).
+function edadCartera(vencimiento, hoy) {
+    const dias = Math.round((Date.parse(`${hoy}T00:00:00Z`) - Date.parse(`${vencimiento}T00:00:00Z`)) / 86400000);
+    if (Number.isNaN(dias) || dias <= 0)
+        return "CORRIENTE";
+    if (dias <= 10)
+        return "1-10 DÍAS";
+    if (dias <= 20)
+        return "11-20 DÍAS";
+    if (dias <= 30)
+        return "21-30 DÍAS";
+    if (dias <= 60)
+        return "31-60 DÍAS";
+    return "MÁS DE 60 DÍAS";
+}
+// Fecha AAAA-MM-DD en Bogotá (UTC-5, sin horario de verano).
+function hoyBogota(ahora = new Date()) {
+    return new Date(ahora.getTime() - 5 * 3600000).toISOString().slice(0, 10);
+}
+// Resumen del presupuesto de un mes con corte a una fecha.
+// Ejecutado = manual + líneas de planillas pagadas hasta el corte; reservado =
+// planillas en trámite (borrador, firma o aprobadas aún sin pago).
+function resumenPresupuesto(input) {
+    const filas = new Map();
+    for (const c of input.conceptos) {
+        filas.set(c.id, { conceptoId: c.id, codigo: c.codigo, nombre: c.nombre, tipo: c.tipo,
+            presupuesto: 0, ejecutado: 0, reservado: 0 });
+    }
+    for (const p of input.presupuesto.filter((x) => x.periodo === input.periodo)) {
+        const f = filas.get(p.conceptoId);
+        if (!f)
+            continue;
+        f.presupuesto += Number(p.valorCentavos ?? 0);
+        f.ejecutado += Number(p.ejecutadoCentavos ?? 0);
+    }
+    for (const pl of input.planillas) {
+        if (pl.estado === "anulada")
+            continue;
+        const pagada = pl.estado === "pagada";
+        const fecha = String(pagada ? pl.fechaPago ?? pl.fecha : pl.fecha ?? "");
+        if (fecha.slice(0, 7) !== input.periodo || (pagada && fecha > input.corte))
+            continue;
+        for (const l of Array.isArray(pl.lineas) ? pl.lineas : []) {
+            const f = filas.get(l.conceptoId);
+            if (!f)
+                continue;
+            if (pagada)
+                f.ejecutado += Number(l.valorCentavos ?? 0);
+            else
+                f.reservado += Number(l.valorCentavos ?? 0);
+        }
+    }
+    const total = (tipo, k) => [...filas.values()]
+        .filter((f) => f.tipo === tipo).reduce((s, f) => s + f[k], 0);
+    return {
+        filas: [...filas.values()],
+        entradas: { presupuesto: total("entrada", "presupuesto"), ejecutado: total("entrada", "ejecutado") },
+        salidas: { presupuesto: total("salida", "presupuesto"), ejecutado: total("salida", "ejecutado"),
+            reservado: total("salida", "reservado") },
+    };
 }

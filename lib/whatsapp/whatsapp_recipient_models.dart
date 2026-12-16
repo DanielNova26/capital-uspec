@@ -31,7 +31,7 @@ String whatsappModuleLabel(String moduleId) =>
     switch (moduleId.trim().toLowerCase()) {
       'correo' => 'Correo',
       'compras' => 'Compras',
-      'planillas_pago' => 'Planillas de Pago',
+      'planillas_pago' => 'Tesorería',
       'interventoria' => 'Interventoría',
       'facturacion' => 'Facturación',
       'mantenimientodashboard' => 'Mantenimiento',

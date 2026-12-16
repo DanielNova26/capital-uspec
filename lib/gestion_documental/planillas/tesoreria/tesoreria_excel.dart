@@ -2,129 +2,93 @@ import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import '../../../compras/compras_excel_export.dart';
 import '../pp_excel_parser.dart';
+import 'tesoreria_logic.dart';
 import 'tesoreria_service.dart';
 
-const columnasProveedorTesoreria = [
-  'Tipo documento',
-  'Nit/cedula/otro',
-  'Dígito de verificación',
-  'Nombres',
-  'Razón social',
-  'Dirección',
-  'Teléfono',
-  'Correo rut',
-  'Correo pagos',
-  'Contacto',
-  'Tipo',
-  'Banco',
-  'Tipo cuenta',
-  'No cuenta',
+// ─── Terceros ───────────────────────────────────────────────────────────────
+
+const columnasInformeTerceros = [
+  'NIT',
+  'RAZÓN SOCIAL',
+  'CORREO PAGOS',
+  'BANCO',
+  'TIPO CUENTA',
+  'No CUENTA',
+  'DATOS POR COMPLETAR',
 ];
 
-Uint8List plantillaProveedorTesoreria(
-  List<TesoreriaDato> proveedores,
-) => construirExcelHojas([
-  HojaExcelConsulta(
-    nombre: 'PROVEEDORES',
-    columnas: columnasProveedorTesoreria,
-    filas: [
-      for (final p in proveedores)
-        [
-          '${p['tipoDocumento'] ?? ''}',
-          '${p['nit'] ?? ''}',
-          '${p['digitoVerificacion'] ?? ''}',
-          '${p['nombres'] ?? ''}',
-          '${p['razonSocial'] ?? ''}',
-          '${p['direccion'] ?? ''}',
-          '${p['telefono'] ?? ''}',
-          '${p['correoRut'] ?? ''}',
-          '${p['correoPagos'] ?? ''}',
-          '${p['contacto'] ?? ''}',
-          '${p['tipoProveedor'] ?? ''}',
-          '${p['banco'] ?? ''}',
-          '${p['tipoCuenta'] ?? ''}',
-          '${p['numeroCuenta'] ?? ''}',
+/// Informe de terceros. El número de cuenta solo sale completo para quien
+/// tiene permiso bancario; el servidor ya lo entrega enmascarado a los demás.
+Uint8List informeTercerosTesoreria(List<TesoreriaDato> terceros) =>
+    construirExcelHojas([
+      HojaExcelConsulta(
+        nombre: 'TERCEROS',
+        columnas: columnasInformeTerceros,
+        filas: [
+          for (final t in terceros)
+            [
+              '${t['documento'] ?? ''}',
+              '${t['razonSocial'] ?? ''}',
+              '${t['correoPagos'] ?? ''}',
+              bancoTercero(t['bancoCodigo']),
+              kTiposCuentaTercero['${t['tipoCuenta'] ?? ''}'] ?? '',
+              '${t['numeroCuenta'] ?? ''}',
+              ((t['faltantes'] as List?) ?? const []).join(', '),
+            ],
         ],
-    ],
-  ),
-  const HojaExcelConsulta(
-    nombre: 'LEEME',
-    columnas: ['Dato', 'Origen o uso'],
-    filas: [
-      [
-        'Identidad y contacto',
-        'Maestro de Compras de la empresa activa. Se corrige dentro de Compras.',
-      ],
-      [
-        'Cuenta y correo pagos',
-        'Beneficiarios de Planillas. El número solo se exporta con permiso bancario.',
-      ],
-      [
-        'Campos vacíos',
-        'Datos aún no registrados. Esta descarga no crea ni actualiza proveedores.',
-      ],
-      [
-        'Documentos y cuentas',
-        'Mantener como texto para conservar ceros iniciales.',
-      ],
-    ],
-  ),
-]);
+      ),
+    ]);
 
-Uint8List plantillaCuentasTesoreria(
-  String empresaId,
-  List<TesoreriaDato> conceptos,
-) => construirExcelHojas([
-  const HojaExcelConsulta(
-    nombre: 'CUENTAS_POR_PAGAR',
-    columnas: [
-      'EMPRESA_ID',
-      'NIT',
-      'FACTURA',
-      'VENCIMIENTO',
-      'SALDO_COP',
-      'CONCEPTO_CODIGO',
-      'CENTRO_COSTO',
-    ],
-    filas: [],
-  ),
-  HojaExcelConsulta(
-    nombre: 'LEEME',
-    columnas: ['Campo', 'Cómo diligenciar'],
-    filas: [
-      ['EMPRESA_ID', empresaId],
-      [
-        'NIT',
-        'Documento del proveedor existente y activo en Compras. Texto sin puntos ni DV.',
-      ],
-      ['FACTURA', 'Número completo. No se sobrescriben facturas existentes.'],
-      ['VENCIMIENTO', 'AAAA-MM-DD o fecha de Excel.'],
-      [
-        'SALDO_COP',
-        'Saldo positivo en pesos COP, con hasta dos decimales. No usar millones ni miles de pesos.',
-      ],
-      ['CONCEPTO_CODIGO', 'Código de salida del catálogo de esta empresa.'],
-      [
-        'DATOS del archivo de Tesorería',
-        'También se admite la hoja DATOS. Se usa Deuda por pagar; anticipos y otras empresas se reportan y se omiten. Asigne concepto por defecto antes de importar.',
-      ],
-      [
-        'Empresa histórica',
-        'Desarrollo vincula el nombre exacto del Excel en Admin → Planillas. Nunca se infiere la empresa.',
-      ],
-    ],
-  ),
-  HojaExcelConsulta(
-    nombre: 'CONCEPTOS',
-    columnas: ['CODIGO', 'NOMBRE'],
-    filas: [
-      for (final c in conceptos.where(
-        (c) => c['tipo'] == 'salida' && c['activo'] != false,
-      ))
-        ['${c['codigo']}', '${c['nombre']}'],
-    ],
-  ),
-]);
+// ─── Cuentas por pagar ──────────────────────────────────────────────────────
+
+const columnasPlantillaCuentas = [
+  'EMPRESA (DEUDOR)',
+  'NIT',
+  'TERCERO',
+  'FACTURA',
+  'FECHA FACTURA',
+  'FECHA VENCIMIENTO',
+  'VALOR FACTURA',
+  'SALDO',
+  'CENTRO DE COSTO',
+];
+
+Uint8List plantillaCuentasTesoreria(String empresaNombre) =>
+    construirExcelHojas([
+      const HojaExcelConsulta(
+        nombre: 'CUENTAS_POR_PAGAR',
+        columnas: columnasPlantillaCuentas,
+        filas: [],
+      ),
+      HojaExcelConsulta(
+        nombre: 'LEEME',
+        columnas: const ['Columna', 'Cómo diligenciar'],
+        filas: [
+          ['EMPRESA (DEUDOR)', empresaNombre],
+          ['NIT', 'Documento del tercero, sin puntos ni dígito de verificación.'],
+          [
+            'TERCERO',
+            'Razón social. Si el tercero no existe en Tesorería se carga igual '
+                'y queda marcado para completar sus datos de pago.',
+          ],
+          ['FACTURA', 'Número completo. Una factura ya cargada no se repite.'],
+          ['FECHA FACTURA', 'DD/MM/AAAA o fecha de Excel.'],
+          ['FECHA VENCIMIENTO', 'DD/MM/AAAA o fecha de Excel.'],
+          ['VALOR FACTURA', 'Valor total en pesos.'],
+          ['SALDO', 'Lo que falta por pagar, en pesos. Si está vacío se usa el valor de la factura.'],
+          [
+            'Concepto',
+            'No va en el Excel: se elige al preparar la planilla de pago.',
+          ],
+          [
+            'Hoja DATOS',
+            'También se admite la hoja DATOS del archivo de planeación de '
+                'Tesorería (Empresa, Identificación, No documento, Fecha '
+                'vencimiento, Deuda por pagar).',
+          ],
+        ],
+      ),
+    ]);
 
 String normalizarTesoreria(Object? v) {
   var s = (v ?? '').toString().trim().toLowerCase();
@@ -166,15 +130,38 @@ String _texto(CellValue? v) => switch (v) {
   ),
 };
 
-String _fecha(CellValue? v) {
+String _fecha(CellValue? v, String campo, {bool opcional = false}) {
   var s = _texto(v).trim();
-  final m = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(s);
-  if (m != null) s = '${m[3]}-${m[2]}-${m[1]}';
+  if (s.isEmpty && opcional) return '';
+  final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(s);
+  if (m != null) {
+    s = '${m[3]}-${m[2]!.padLeft(2, '0')}-${m[1]!.padLeft(2, '0')}';
+  }
   final d = DateTime.tryParse(s);
   if (d == null || d.toIso8601String().substring(0, 10) != s) {
-    throw const FormatException('Fecha de vencimiento inválida.');
+    throw FormatException('$campo inválida.');
   }
   return s;
+}
+
+int? _centavos(CellValue? v) {
+  if (v == null) return null;
+  if (v is TextCellValue && v.value.toString().trim().isEmpty) return null;
+  final num? n = switch (v) {
+    DoubleCellValue() => v.value,
+    IntCellValue() => v.value,
+    _ => null,
+  };
+  if (n != null) {
+    final c = (n * 100).round();
+    if (((n * 100) - c).abs() > 0.01) {
+      throw const FormatException('El valor tiene más de dos decimales.');
+    }
+    return c;
+  }
+  final c = centavosDesdeTexto(_texto(v));
+  if (c == null) throw const FormatException('Valor en pesos inválido.');
+  return c;
 }
 
 class ImportacionTesoreria {
@@ -183,17 +170,17 @@ class ImportacionTesoreria {
   final List<String> incidencias;
 }
 
+/// Lee la plantilla CUENTAS_POR_PAGAR o la hoja DATOS de Tesorería.
+/// Solo admite filas de la empresa activa y con saldo positivo.
 ImportacionTesoreria leerCuentasTesoreria(
   Uint8List bytes, {
   required Set<String> nombresEmpresa,
-  required List<TesoreriaDato> conceptos,
-  String? conceptoDefecto,
 }) {
   final excel = PpExcelParser().decodeWorkbook(bytes);
   final sheet = excel.tables['CUENTAS_POR_PAGAR'] ?? excel.tables['DATOS'];
   if (sheet == null) {
     throw const FormatException(
-      'Use CUENTAS_POR_PAGAR o la hoja DATOS de Tesorería.',
+      'Use la hoja CUENTAS_POR_PAGAR de la plantilla o la hoja DATOS de Tesorería.',
     );
   }
   var cabecera = -1;
@@ -229,37 +216,26 @@ ImportacionTesoreria leerCuentasTesoreria(
     }
 
     try {
-      final empresa = _texto(cell(['empresaid', 'empresa'])).trim();
+      final empresa = _texto(
+        cell(['empresadeudor', 'deudor', 'empresa', 'empresaid']),
+      ).trim();
       if (empresa.isEmpty || !empresas.contains(normalizarTesoreria(empresa))) {
         incidencias.add(
           'Fila ${i + 1}: otra empresa o nombre sin vincular; omitida.',
         );
         continue;
       }
-      final valor = cell(['saldocop', 'deudaporpagar']);
-      if (valor == null ||
-          (valor is TextCellValue && valor.value.toString().trim().isEmpty)) {
+      final valorFactura = _centavos(
+        cell(['valorfactura', 'valordocumento', 'valortotal']),
+      );
+      final saldo =
+          _centavos(cell(['saldo', 'saldocop', 'deudaporpagar'])) ??
+          valorFactura;
+      if (saldo == null || saldo <= 0) {
         incidencias.add(
-          'Fila ${i + 1}: sin deuda positiva; anticipo/saldo vacío omitido.',
+          'Fila ${i + 1}: sin saldo por pagar (anticipo o saldo cero); omitida.',
         );
         continue;
-      }
-      final num? n = switch (valor) {
-        DoubleCellValue() => valor.value,
-        IntCellValue() => valor.value,
-        _ => null,
-      };
-      final saldo = n != null
-          ? (n * 100).round()
-          : leerCentavosTesoreria(_texto(valor));
-      if (saldo <= 0) {
-        incidencias.add(
-          'Fila ${i + 1}: sin deuda positiva; anticipo/saldo cero omitido.',
-        );
-        continue;
-      }
-      if (n != null && ((n * 100) - saldo).abs() > 0.01) {
-        throw const FormatException('El saldo tiene más de dos decimales.');
       }
       final nit = _texto(cell(['nit', 'identificacion'])).trim();
       if (!RegExp(r'^\d{5,15}$').hasMatch(nit)) {
@@ -271,37 +247,139 @@ ImportacionTesoreria leerCuentasTesoreria(
       if (factura.isEmpty) {
         throw const FormatException('Falta número de factura.');
       }
-      final codigo = _texto(cell(['conceptocodigo'])).trim().toUpperCase();
-      final matches = conceptos
-          .where(
-            (c) =>
-                c['tipo'] == 'salida' &&
-                c['activo'] != false &&
-                (codigo.isNotEmpty
-                    ? c['codigo'] == codigo
-                    : c['id'] == conceptoDefecto),
-          )
-          .toList();
-      if (matches.length != 1) {
-        throw const FormatException(
-          'Concepto inexistente, inactivo o sin asignar.',
-        );
-      }
       if (!repetidas.add('$nit|$factura')) {
         throw const FormatException('Factura duplicada en el archivo.');
       }
       filas.add({
         'empresaOrigen': empresa,
         'nit': nit,
+        'tercero': _texto(
+          cell(['tercero', 'nombreproveedor', 'proveedor', 'razonsocial']),
+        ).trim().replaceAll(RegExp(r'\s+'), ' '),
         'factura': factura,
-        'vencimiento': _fecha(cell(['vencimiento', 'fechavencimiento'])),
+        'fechaFactura': _fecha(
+          cell(['fechafactura', 'fechadocumento', 'fechaemision']),
+          'Fecha de factura',
+          opcional: true,
+        ),
+        'vencimiento': _fecha(
+          cell(['fechavencimiento', 'vencimiento']),
+          'Fecha de vencimiento',
+        ),
+        'valorFacturaCentavos': valorFactura ?? saldo,
         'saldoCentavos': saldo,
-        'conceptoId': matches.single['id'],
-        'centroCosto': _texto(cell(['centrocosto', 'centrodecosto'])),
+        'centroCosto': _texto(cell(['centrodecosto', 'centrocosto'])).trim(),
       });
     } catch (e) {
-      incidencias.add('Fila ${i + 1}: $e');
+      incidencias.add(
+        'Fila ${i + 1}: ${e is FormatException ? e.message : e}',
+      );
     }
   }
   return ImportacionTesoreria(filas, incidencias);
+}
+
+// ─── Cartera por edades ─────────────────────────────────────────────────────
+
+List<String> _filaEdades(FilaCartera f) => [
+  for (final e in kEdadesCartera) copTesoreria(f.porEdad[e]),
+  copTesoreria(f.total),
+];
+
+/// Informe de cuentas por pagar por edades: por edad, categoría y tercero,
+/// siempre de mayor a menor, más el detalle de facturas.
+Uint8List informeCarteraTesoreria(
+  List<TesoreriaDato> cuentas, {
+  required DateTime hoy,
+  required Map<String, String> categoriaPorNit,
+}) {
+  final porEdad = agruparCartera(
+    cuentas,
+    hoy: hoy,
+    por: AgrupacionCartera.edad,
+    categoriaPorNit: categoriaPorNit,
+  );
+  final porCategoria = agruparCartera(
+    cuentas,
+    hoy: hoy,
+    por: AgrupacionCartera.categoria,
+    categoriaPorNit: categoriaPorNit,
+  );
+  final porTercero = agruparCartera(
+    cuentas,
+    hoy: hoy,
+    por: AgrupacionCartera.tercero,
+    categoriaPorNit: categoriaPorNit,
+  );
+  final abiertas =
+      cuentas
+          .where((c) => ['pendiente', 'reservada'].contains(c['estado']))
+          .toList()
+        ..sort(
+          (a, b) => ((b['saldoCentavos'] as num?) ?? 0).compareTo(
+            (a['saldoCentavos'] as num?) ?? 0,
+          ),
+        );
+  final total = porEdad.fold<int>(0, (s, f) => s + f.total);
+  return construirExcelHojas([
+    HojaExcelConsulta(
+      nombre: 'POR EDAD',
+      columnas: const ['EDAD', 'SALDO', '% DEL TOTAL'],
+      filas: [
+        for (final f in porEdad)
+          [
+            f.clave,
+            copTesoreria(f.total),
+            porcentajeTesoreria(f.total, total, espacio: false),
+          ],
+        ['TOTAL', copTesoreria(total), '100%'],
+      ],
+    ),
+    HojaExcelConsulta(
+      nombre: 'POR CATEGORIA',
+      columnas: const ['CATEGORÍA', ...kEdadesCartera, 'TOTAL'],
+      filas: [
+        for (final f in porCategoria) [f.clave, ..._filaEdades(f)],
+      ],
+    ),
+    HojaExcelConsulta(
+      nombre: 'POR TERCERO',
+      columnas: const ['TERCERO', 'CATEGORÍA', ...kEdadesCartera, 'TOTAL'],
+      filas: [
+        for (final f in porTercero) [f.clave, f.detalle, ..._filaEdades(f)],
+      ],
+    ),
+    HojaExcelConsulta(
+      nombre: 'DETALLE',
+      columnas: const [
+        'DEUDOR',
+        'NIT',
+        'TERCERO',
+        'FACTURA',
+        'FECHA FACTURA',
+        'FECHA VENCIMIENTO',
+        'DÍAS',
+        'EDAD',
+        'VALOR FACTURA',
+        'SALDO',
+        'ESTADO',
+      ],
+      filas: [
+        for (final c in abiertas)
+          [
+            '${c['deudor'] ?? ''}',
+            '${c['nit'] ?? ''}',
+            '${c['proveedorNombre'] ?? ''}',
+            '${c['factura'] ?? ''}',
+            fechaCorta(c['fechaFactura']),
+            fechaCorta(c['vencimiento']),
+            '${diasVencidos(c['vencimiento'], hoy)}',
+            edadCartera(c['vencimiento'], hoy),
+            copTesoreria(c['valorFacturaCentavos'] ?? c['saldoCentavos']),
+            copTesoreria(c['saldoCentavos']),
+            estadoEtiqueta(c['estado']),
+          ],
+      ],
+    ),
+  ]);
 }

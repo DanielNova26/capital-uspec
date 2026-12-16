@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../correo/correo_models.dart';
+import '../correo/correo_service.dart';
 import '../gestion_documental/planillas/pp_role_access.dart';
 import '../gestion_documental/planillas/tesoreria/tesoreria_screen.dart';
 import '../gestion_documental/planillas/tesoreria/tesoreria_service.dart';
@@ -29,7 +31,11 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
       .collection('TBL_ROLES')
       .where('empresaId', isEqualTo: widget.empresaId)
       .get();
+  late final Future<List<CorreoCuenta>> _buzones = CorreoService()
+      .listarCuentas(widget.empresaId);
   String _gerenciaRolId = '';
+  String _correoCuentaId = '';
+  bool _resumenDiario = false;
   bool _busy = false;
   bool _inicializada = false;
   bool _operacion = false;
@@ -46,6 +52,8 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
         'operacionHabilitada': _operacion,
         'empresaExcel': _empresaExcel.text.trim(),
         'gerenciaRolId': _gerenciaRolId,
+        'correoCuentaId': _correoCuentaId,
+        'resumenDiarioWhatsApp': _resumenDiario,
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -81,18 +89,18 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Presupuesto y tesorería · En ejecución',
+                'Tesorería',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 10),
               const Text(
-                'Usa la app Planillas. El acceso inicial es para Desarrollo y el rol de Gerencia autorizado aquí; el nivel de firma de Planillas no concede edición del presupuesto.',
+                'Se abre desde la app Tesorería (antes Planillas de Pago). Mientras la operación esté apagada, entran Desarrollo y el rol de Gerencia autorizado aquí; el nivel de firma de Planillas no concede edición del presupuesto.',
               ),
               const SizedBox(height: 8),
               const Text(
-                'Gerencia autorizada y Desarrollo: conceptos y ajustes del presupuesto con motivo e historial. '
-                'Tesorería y Administrador documental: cuentas por pagar y borradores. Auditoría: consulta. '
-                'La firma conserva sus etapas actuales. Administrador documental no puede modificar el presupuesto.',
+                'Gerencia autorizada y Desarrollo: conceptos y presupuesto. '
+                'Tesorería y Administrador documental: terceros, cuentas por pagar, planillas, pagos y avisos. Auditoría: consulta y firma. '
+                'Administrador documental no modifica el presupuesto.',
               ),
               const SizedBox(height: 12),
               StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -109,6 +117,8 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                     _empresaExcel.text = '${config['empresaExcel'] ?? ''}';
                     _operacion = config['operacionHabilitada'] == true;
                     _gerenciaRolId = '${config['gerenciaRolId'] ?? ''}';
+                    _correoCuentaId = '${config['correoCuentaId'] ?? ''}';
+                    _resumenDiario = config['resumenDiarioWhatsApp'] == true;
                     _inicializada = true;
                   }
                   return Column(
@@ -175,6 +185,65 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                             helperMaxLines: 2,
                           ),
                         ),
+                        const SizedBox(height: 12),
+                        FutureBuilder<List<CorreoCuenta>>(
+                          future: _buzones,
+                          builder: (context, buzones) {
+                            if (buzones.hasError) {
+                              return const Text(
+                                'No se pudieron consultar los buzones de Correo.',
+                              );
+                            }
+                            if (!buzones.hasData) {
+                              return const LinearProgressIndicator();
+                            }
+                            final lista = buzones.data!;
+                            return DropdownButtonFormField<String>(
+                              initialValue:
+                                  lista.any((c) => c.id == _correoCuentaId)
+                                  ? _correoCuentaId
+                                  : '',
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText:
+                                    'Buzón que envía los avisos de pago a terceros',
+                                helperText:
+                                    'Buzones conectados en el módulo Correo de esta empresa.',
+                                helperMaxLines: 2,
+                              ),
+                              items: [
+                                const DropdownMenuItem(
+                                  value: '',
+                                  child: Text('Sin buzón · no se envían avisos'),
+                                ),
+                                for (final c in lista)
+                                  DropdownMenuItem(
+                                    value: c.id,
+                                    child: Text(
+                                      '${c.nombre} · ${c.email}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                              ],
+                              onChanged: _busy
+                                  ? null
+                                  : (v) => _correoCuentaId = v ?? '',
+                            );
+                          },
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Resumen diario del presupuesto por WhatsApp',
+                          ),
+                          subtitle: const Text(
+                            'A las 8:00 a. m., con corte al día anterior. Asigna la lista en Admin › WhatsApp › Tesorería · presupuesto diario.',
+                          ),
+                          value: _resumenDiario,
+                          onChanged: _busy
+                              ? null
+                              : (v) => setState(() => _resumenDiario = v),
+                        ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text(
@@ -225,7 +294,7 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                           icon: const Icon(
                             Icons.account_balance_wallet_outlined,
                           ),
-                          label: const Text('Abrir presupuesto y tesorería'),
+                          label: const Text('Abrir Tesorería'),
                         ),
                       ],
                     ],

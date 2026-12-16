@@ -120,7 +120,7 @@ class _GdCorrespondenciaScreenState extends State<GdCorrespondenciaScreen> {
                     value: 'planillas',
                     child: ListTile(
                       leading: Icon(Icons.receipt_long_outlined),
-                      title: Text('Planillas de pago'),
+                      title: Text('Tesorería'),
                     ),
                   ),
                 if (widget.onOpenIdentity != null)

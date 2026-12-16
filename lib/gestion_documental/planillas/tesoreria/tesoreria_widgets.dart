@@ -1,0 +1,579 @@
+// Piezas comunes de las pestañas de Tesorería.
+//
+// `TesoreriaCtx` es lo único que reciben las pestañas: datos de la empresa
+// activa, permisos ya resueltos por el servidor y la forma de operar. Así cada
+// pestaña se compone distinto en Web y móvil sin repetir reglas.
+
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/material.dart';
+
+import 'tesoreria_logic.dart';
+import 'tesoreria_service.dart';
+
+typedef OperarTesoreria =
+    Future<TesoreriaDato> Function(String accion, [TesoreriaDato datos]);
+
+class TesoreriaCtx {
+  TesoreriaCtx({
+    required this.empresaId,
+    required this.data,
+    required this.operar,
+    required this.recargar,
+    this.generarPdfFirma,
+  });
+
+  final String empresaId;
+  final TesoreriaDato data;
+  final OperarTesoreria operar;
+  final Future<void> Function() recargar;
+
+  /// Genera el PDF de firma de una planilla y devuelve el id del documento
+  /// de firma. Nulo en pruebas o si la persona no puede cargar planillas.
+  final Future<String> Function(TesoreriaDato planilla)? generarPdfFirma;
+
+  String get nivel => '${data['nivel'] ?? ''}';
+  String get empresaNombre {
+    final n = '${data['empresaNombre'] ?? ''}'.trim();
+    return n.isEmpty ? empresaId : n;
+  }
+
+  bool get puedeOperar => data['puedeOperar'] == true;
+  bool get editaPresupuesto => data['puedeEditarPresupuesto'] == true;
+  bool get registraEjecutado => data['puedeRegistrarEjecutado'] == true;
+  bool get verNumeroCuenta => data['verNumeroCuenta'] == true;
+  TesoreriaDato get config =>
+      Map<String, dynamic>.from(data['config'] as Map? ?? const {});
+
+  List<TesoreriaDato> filas(String clave) => filasTesoreria(data[clave]);
+  List<TesoreriaDato> get terceros => filas('terceros');
+  List<TesoreriaDato> get conceptos => filas('conceptos');
+  List<TesoreriaDato> get planillas => filas('borradores');
+
+  DateTime get hoy =>
+      DateTime.tryParse('${data['hoy'] ?? ''}') ?? DateTime.now();
+  String get hoyIso => fechaIsoDe(hoy);
+
+  List<String> get bancosEmisores {
+    final b = (data['bancosEmisores'] as List?)?.map((e) => '$e').toList();
+    return b == null || b.isEmpty
+        ? const ['Bancolombia', 'Bogotá', 'BBVA', 'Davivienda']
+        : b;
+  }
+
+  TesoreriaDato? tercero(Object? documento) =>
+      terceros.where((t) => t['documento'] == '$documento').firstOrNull;
+
+  TesoreriaDato? concepto(Object? id) =>
+      conceptos.where((c) => c['id'] == id).firstOrNull;
+
+  String nombreConcepto(Object? id) {
+    final c = concepto(id);
+    return c == null ? 'Sin concepto' : '${c['codigo']} · ${c['nombre']}';
+  }
+
+  List<TesoreriaDato> conceptosActivos(String tipo) =>
+      conceptos
+          .where((c) => c['tipo'] == tipo && c['activo'] != false)
+          .toList()
+        ..sort((a, b) => '${a['codigo']}'.compareTo('${b['codigo']}'));
+
+  /// Categoría de Compras por documento, para el informe por categoría.
+  Map<String, String> get categoriaPorNit => {
+    for (final t in terceros) '${t['documento']}': '${t['categoria'] ?? ''}',
+  };
+}
+
+/// Mensaje legible de un error del servidor o de validación local.
+String mensajeErrorTesoreria(Object e) => switch (e) {
+  FirebaseFunctionsException(:final message) =>
+    message ?? 'No se pudo completar la operación.',
+  StateError(:final message) => message,
+  FormatException(:final message) => message,
+  _ => '$e',
+};
+
+void avisoTesoreria(BuildContext context, String mensaje, {bool error = false}) {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(
+    SnackBar(
+      content: Text(mensaje),
+      backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+      behavior: SnackBarBehavior.floating,
+    ),
+  );
+}
+
+/// Ancho lógico disponible, corregido por la escala de texto.
+bool anchoAmplio(BoxConstraints c, BuildContext context, [double min = 900]) {
+  final escala = MediaQuery.textScalerOf(context).scale(14) / 14;
+  return c.maxWidth >= min * escala;
+}
+
+/// Ayuda corta detrás de un "?" en vez de párrafos en la pantalla.
+class AyudaTesoreria extends StatelessWidget {
+  const AyudaTesoreria(this.texto, {super.key, this.titulo = 'Ayuda'});
+  final String texto;
+  final String titulo;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: titulo,
+    visualDensity: VisualDensity.compact,
+    iconSize: 18,
+    icon: const Icon(Icons.help_outline),
+    onPressed: () => showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(titulo),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Text(texto),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Título de sección con su ayuda y sus acciones a la derecha.
+class EncabezadoTesoreria extends StatelessWidget {
+  const EncabezadoTesoreria({
+    super.key,
+    required this.titulo,
+    this.ayuda,
+    this.acciones = const [],
+  });
+  final String titulo;
+  final String? ayuda;
+  final List<Widget> acciones;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    alignment: WrapAlignment.spaceBetween,
+    children: [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              titulo,
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+            ),
+          ),
+          if (ayuda != null) AyudaTesoreria(ayuda!, titulo: titulo),
+        ],
+      ),
+      if (acciones.isNotEmpty)
+        Wrap(spacing: 8, runSpacing: 8, children: acciones),
+    ],
+  );
+}
+
+/// Indicador de cabecera: título pequeño y valor grande.
+class KpiTesoreria extends StatelessWidget {
+  const KpiTesoreria({
+    super.key,
+    required this.titulo,
+    required this.valor,
+    this.detalle,
+    this.color,
+    this.icono,
+    this.ancho = 220,
+  });
+  final String titulo;
+  final String valor;
+  final String? detalle;
+  final Color? color;
+  final IconData? icono;
+  final double ancho;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final c = color ?? scheme.primary;
+    return SizedBox(
+      width: ancho,
+      child: Card(
+        elevation: 0,
+        color: c.withValues(alpha: 0.07),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: c.withValues(alpha: 0.25)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (icono != null) ...[
+                    Icon(icono, size: 18, color: c),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: Text(
+                      titulo,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  valor,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: c,
+                  ),
+                ),
+              ),
+              if (detalle != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  detalle!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fila de indicadores que reparte el ancho disponible.
+class FilaKpi extends StatelessWidget {
+  const FilaKpi(this.hijos, {super.key, this.minimo = 200});
+  final List<KpiTesoreria> hijos;
+  final double minimo;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final porFila = (c.maxWidth / minimo).floor().clamp(1, hijos.length);
+      final ancho = (c.maxWidth - 10 * (porFila - 1)) / porFila;
+      return Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (final k in hijos)
+            KpiTesoreria(
+              titulo: k.titulo,
+              valor: k.valor,
+              detalle: k.detalle,
+              color: k.color,
+              icono: k.icono,
+              ancho: ancho,
+            ),
+        ],
+      );
+    },
+  );
+}
+
+Color colorEstadoTesoreria(BuildContext context, String estado) =>
+    switch (estado) {
+      'pendiente' || 'borrador' => Colors.blue.shade700,
+      'reservada' || 'en_firma' || 'enviando' => Colors.orange.shade800,
+      'aprobada_pago' || 'enviado' => Colors.green.shade700,
+      'pagada' => Colors.grey.shade600,
+      'rechazada' || 'fallido' => Theme.of(context).colorScheme.error,
+      'anulada' || 'sin_correo' => Colors.grey.shade500,
+      _ => Theme.of(context).colorScheme.outline,
+    };
+
+class EstadoTesoreriaChip extends StatelessWidget {
+  const EstadoTesoreriaChip(this.estado, {super.key});
+  final String estado;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = colorEstadoTesoreria(context, estado);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: c.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        estadoEtiqueta(estado),
+        style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+/// Selector de mes con calendario de 12 meses; nunca se escribe el período.
+Future<String?> elegirMesTesoreria(
+  BuildContext context,
+  String actual, {
+  String titulo = 'Selecciona el mes',
+}) {
+  var anio = int.tryParse(actual.split('-').first) ?? DateTime.now().year;
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        title: Text(titulo),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Año anterior',
+                    onPressed: () => setLocal(() => anio--),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Expanded(
+                    child: Text(
+                      '$anio',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(ctx).textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Año siguiente',
+                    onPressed: () => setLocal(() => anio++),
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              GridView.count(
+                crossAxisCount: 3,
+                shrinkWrap: true,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 2.4,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (var m = 1; m <= 12; m++)
+                    Builder(
+                      builder: (_) {
+                        final p = '$anio-${m.toString().padLeft(2, '0')}';
+                        final sel = p == actual;
+                        final child = Text(
+                          kMesesTesoreria[m - 1].substring(0, 3).toUpperCase(),
+                        );
+                        return sel
+                            ? FilledButton(
+                                onPressed: () => Navigator.pop(ctx, p),
+                                child: child,
+                              )
+                            : OutlinedButton(
+                                onPressed: () => Navigator.pop(ctx, p),
+                                child: child,
+                              );
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Botón que muestra el mes y abre el calendario de meses.
+class BotonMesTesoreria extends StatelessWidget {
+  const BotonMesTesoreria({
+    super.key,
+    required this.periodo,
+    required this.onChanged,
+  });
+  final String periodo;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      IconButton(
+        tooltip: 'Mes anterior',
+        onPressed: () => onChanged(periodoAnterior(periodo)),
+        icon: const Icon(Icons.chevron_left),
+      ),
+      Flexible(
+        child: OutlinedButton.icon(
+          onPressed: () async {
+            final p = await elegirMesTesoreria(context, periodo);
+            if (p != null) onChanged(p);
+          },
+          icon: const Icon(Icons.calendar_month_outlined),
+          label: Text(
+            mesLargo(periodo),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: 'Mes siguiente',
+        onPressed: () => onChanged(periodoAnterior(periodo, -1)),
+        icon: const Icon(Icons.chevron_right),
+      ),
+    ],
+  );
+}
+
+/// Calendario para una fecha; devuelve `AAAA-MM-DD`.
+Future<String?> elegirFechaTesoreria(
+  BuildContext context,
+  String? actual, {
+  DateTime? primera,
+  DateTime? ultima,
+}) async {
+  final inicial = DateTime.tryParse(actual ?? '') ?? DateTime.now();
+  final d = await showDatePicker(
+    context: context,
+    initialDate: inicial,
+    firstDate: primera ?? DateTime(2020),
+    lastDate: ultima ?? DateTime(DateTime.now().year + 2, 12, 31),
+  );
+  return d == null ? null : fechaIsoDe(d);
+}
+
+/// Diálogo que ocupa toda la pantalla en un teléfono y es una ventana en Web.
+Future<T?> mostrarFormularioTesoreria<T>(
+  BuildContext context, {
+  required String titulo,
+  required Widget Function(BuildContext ctx, StateSetter setLocal) cuerpo,
+  required List<Widget> Function(BuildContext ctx, StateSetter setLocal)
+  acciones,
+  double ancho = 560,
+}) {
+  final compacto = MediaQuery.sizeOf(context).width < 600;
+  return showDialog<T>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => compacto
+          ? Dialog.fullscreen(
+              child: Scaffold(
+                appBar: AppBar(
+                  title: Text(titulo),
+                  leading: IconButton(
+                    tooltip: 'Cerrar',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ),
+                body: SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: cuerpo(ctx, setLocal),
+                  ),
+                ),
+                bottomNavigationBar: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: acciones(ctx, setLocal),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : AlertDialog(
+              title: Text(titulo),
+              content: SizedBox(
+                width: ancho,
+                child: SingleChildScrollView(child: cuerpo(ctx, setLocal)),
+              ),
+              actions: acciones(ctx, setLocal),
+            ),
+    ),
+  );
+}
+
+Future<bool> confirmarTesoreria(
+  BuildContext context, {
+  required String titulo,
+  required String mensaje,
+  String aceptar = 'Confirmar',
+  bool peligro = false,
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(titulo),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Text(mensaje),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Volver'),
+          ),
+          FilledButton(
+            style: peligro
+                ? FilledButton.styleFrom(
+                    backgroundColor: Theme.of(ctx).colorScheme.error,
+                  )
+                : null,
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(aceptar),
+          ),
+        ],
+      ),
+    ) ==
+    true;
+
+/// Estado vacío corto.
+class VacioTesoreria extends StatelessWidget {
+  const VacioTesoreria(this.texto, {super.key, this.icono = Icons.inbox_outlined});
+  final String texto;
+  final IconData icono;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 32),
+    child: Column(
+      children: [
+        Icon(icono, size: 40, color: Theme.of(context).colorScheme.outline),
+        const SizedBox(height: 8),
+        Text(texto, textAlign: TextAlign.center),
+      ],
+    ),
+  );
+}
+
+/// Tabla con scroll horizontal (la barra la pone `AppScrollBehavior`).
+Widget tablaHorizontal(Widget tabla) =>
+    SingleChildScrollView(scrollDirection: Axis.horizontal, child: tabla);

@@ -3688,6 +3688,8 @@ class PpService {
     bool sinLogo = false,
     String? descripcion,
     String? sheetTitle,
+    // Planilla de Tesorería que origina este PDF; el servidor la vincula.
+    String? tesoreriaPlanillaId,
   }) async {
     if (planillas.isEmpty || planillas.any((p) => p.filas.isEmpty)) {
       throw const PpException('Selecciona planillas con filas para generar.');
@@ -3772,7 +3774,10 @@ class PpService {
       'planillasFirmadas': 0,
       'planillasRechazadas': 0,
       'descripcion': descripcion,
-      'origen': 'excel_consolidado',
+      'origen': tesoreriaPlanillaId == null ? 'excel_consolidado' : 'tesoreria',
+      ...?tesoreriaPlanillaId == null
+          ? null
+          : {'tesoreriaPlanillaId': tesoreriaPlanillaId},
       'empresaNombre': empresaNombrePlanilla,
       'logoPath': resolvedLogo.path,
       'logoUrl': resolvedLogo.url,
@@ -3879,6 +3884,9 @@ class PpService {
             'filas_rows': filas.map((f) => f.toMap()).toList(),
           },
           'matchEstado': PpMatchEstado.coincidencia_exacta.valor,
+          ...?tesoreriaPlanillaId == null
+              ? null
+              : {'tesoreriaPlanillaId': tesoreriaPlanillaId},
           'excelRowIndex': filas.first.rowIndex,
           'metadatosExtraccion': {
             'metodo': 'generado_desde_excel_consolidado',

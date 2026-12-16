@@ -145,6 +145,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
   String _planillasTesoreriaAuditoriaListId = '';
   String _planillasAuditoriaGerenciaListId = '';
   String _planillasGerenciaTesoreriaListId = '';
+  String _tesoreriaPresupuestoDiarioListId = '';
   String _interventoriaNuevaActaListId = '';
   String _selectedTemplateKey = 'correo_alerta';
   Map<String, Map<String, dynamic>> _messageTemplates = {};
@@ -254,6 +255,8 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
             (routes['planillas_auditoria_gerencia'] ?? '').toString();
         _planillasGerenciaTesoreriaListId =
             (routes['planillas_gerencia_tesoreria'] ?? '').toString();
+        _tesoreriaPresupuestoDiarioListId =
+            (routes['tesoreria_presupuesto_diario'] ?? '').toString();
         _interventoriaNuevaActaListId =
             (routes['interventoria_nueva_acta'] ?? '').toString();
       });
@@ -682,7 +685,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
           onChanged: _enabled
               ? (value) => setState(() => _planillasEnabled = value)
               : null,
-          title: const Text('Planillas de Pago'),
+          title: const Text('Tesorería · planillas de pago'),
           subtitle: const Text(
             'Avisos de firma de Tesorería a Auditoría y de Auditoría a Gerencia.',
           ),
@@ -1359,6 +1362,19 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
                   selectedId: _planillasGerenciaTesoreriaListId,
                   onChanged: (value) =>
                       setState(() => _planillasGerenciaTesoreriaListId = value),
+                ),
+                const Divider(height: 30),
+                _routeListSelector(
+                  title: 'Tesorería · presupuesto diario (8:00 a. m.)',
+                  description:
+                      'Cada día a las 8:00 a. m. envía el estado del presupuesto del mes con corte al día anterior. Además de asignar la lista, actívalo en Admin › Tesorería.',
+                  moduleId: 'planillas_pago',
+                  routeId: 'tesoreria_presupuesto_diario',
+                  icon: Icons.account_balance_wallet_outlined,
+                  lists: activeLists,
+                  selectedId: _tesoreriaPresupuestoDiarioListId,
+                  onChanged: (value) =>
+                      setState(() => _tesoreriaPresupuestoDiarioListId = value),
                 ),
                 const Divider(height: 30),
                 _routeListSelector(

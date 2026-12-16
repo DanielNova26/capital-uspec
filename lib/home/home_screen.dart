@@ -2059,7 +2059,7 @@ class _HomeScreenState extends State<HomeScreen> {
           'planillaspagodashboard',
           ModuleCard(
             width: cardWidth,
-            title: 'Planillas de Pago',
+            title: 'Tesorería',
             icon: Icons.request_quote_rounded,
             color: const Color(0xFFB45309),
             compact: !isWeb,
@@ -2068,7 +2068,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 userData: userData,
                 empresaId: empresaId,
                 appId: kPlanillasPagoAppId,
-                deniedMessage: 'Sin acceso a Planillas de Pago',
+                deniedMessage: 'Sin acceso a Tesorería',
               );
               if (!permitido || !mounted) return;
               Navigator.push(

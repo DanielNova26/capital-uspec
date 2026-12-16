@@ -72,3 +72,143 @@ test('selección múltiple usa saldos del servidor y rechaza duplicados/reservas
   assert.throws(() => p.periodoTesoreria('2026-13'));
   assert.equal(p.centavosTesoreria(0, true), 0);
 });
+
+test('dígito de verificación DIAN para NIT; cédula y pasaporte llevan 0', () => {
+  assert.equal(p.digitoVerificacionNit('800197268'), '4');
+  assert.equal(p.digitoVerificacionNit('890903938'), '8');
+  assert.equal(p.digitoVerificacionNit('860034313'), '7');
+  assert.equal(p.digitoTercero('NIT', '890903938'), '8');
+  assert.equal(p.digitoTercero('CC', '1026593398'), '0');
+  assert.equal(p.digitoTercero('PA', 'AB12345'), '0');
+  assert.throws(() => p.digitoVerificacionNit('900.123.456'));
+  assert.equal(p.tipoIdBanco('NIT'), '2');
+  assert.equal(p.tipoIdBanco('CC'), '1');
+  assert.equal(p.tipoDocumentoDe({tipoId: '2'}), 'NIT');
+  assert.equal(p.tipoDocumentoDe({tipoDocumento: 'ce', tipoId: '2'}), 'CE');
+});
+
+test('terceros: faltantes para Tesorería y para pagar', () => {
+  const completo = {documento: '900123456', razonSocial: 'X SAS', correoPagos: 'pagos@x.co',
+    bancoCodigo: '0007', tipoCuenta: '3', numeroCuenta: '123456', direccion: 'Cra 1', telefono: '3001234567'};
+  assert.deepEqual(p.faltantesTercero(completo), []);
+  assert.deepEqual(p.faltantesTercero({...completo, direccion: ''}, {paraPago: true}), []);
+  assert.deepEqual(p.faltantesTercero({...completo, correoPagos: 'malo', bancoCodigo: '0000', tipoCuenta: '9'}),
+    ['Correo de pagos', 'Banco', 'Tipo de cuenta']);
+  assert.equal(p.codigoBanco('7'), '0007');
+  assert.throws(() => p.codigoBanco('0'));
+});
+
+test('conceptos: consecutivo por tipo, mayúscula sostenida y sin espacios sobrantes', () => {
+  assert.equal(p.siguienteCodigoConcepto('salida', []), 'S01');
+  assert.equal(p.siguienteCodigoConcepto('salida', ['S01', 'S09', 'E05', 'PROV', 's10x']), 'S10');
+  assert.equal(p.siguienteCodigoConcepto('entrada', ['S01', 'E05']), 'E06');
+  assert.equal(p.nombreConcepto('  gastos   de personal '), 'GASTOS DE PERSONAL');
+  assert.throws(() => p.nombreConcepto('   '));
+});
+
+test('permisos: terceros y planillas para Tesorería; ejecutado también para Gerencia autorizada', () => {
+  for (const accion of ['guardarTercero', 'crearPlanilla', 'editarPlanilla', 'anularPlanilla',
+    'vincularFirma', 'confirmarPago', 'enviarAvisosPago', 'leerRut']) {
+    assert.equal(p.permisoTesoreria('tesoreria', accion, true), true, accion);
+    assert.equal(p.permisoTesoreria('auditoria', accion, true), false, accion);
+    assert.equal(p.permisoTesoreria('gerencia', accion, true, true), false, accion);
+    assert.equal(p.permisoTesoreria('tesoreria', accion, false), false, accion);
+  }
+  assert.equal(p.permisoTesoreria('tesoreria', 'guardarEjecutado', true), true);
+  assert.equal(p.permisoTesoreria('gerencia', 'guardarEjecutado', true, true), true);
+  assert.equal(p.permisoTesoreria('auditoria', 'guardarEjecutado', true), false);
+  assert.equal(p.permisoTesoreria('tesoreria', 'guardarConcepto', true), false);
+});
+
+test('planillas: número sugerido, estados y anulación bloqueada al aprobarse para pago', () => {
+  assert.equal(p.siguienteNumeroPlanilla([]), 1);
+  assert.equal(p.siguienteNumeroPlanilla([{numero: 4}, {numero: 12}, {numero: 'x'}]), 13);
+  assert.equal(p.estadoPlanilla({estado: 'borrador'}), 'borrador');
+  assert.equal(p.estadoPlanilla({estado: 'en_firma'}, 'en_revision_auditoria'), 'en_firma');
+  assert.equal(p.estadoPlanilla({estado: 'en_firma'}, 'firmada'), 'aprobada_pago');
+  assert.equal(p.estadoPlanilla({estado: 'en_firma'}, 'rechazada'), 'rechazada');
+  assert.equal(p.estadoPlanilla({estado: 'pagada'}, 'firmada'), 'pagada');
+  assert.equal(p.planillaAnulable('borrador'), true);
+  assert.equal(p.planillaAnulable('en_firma'), true);
+  assert.equal(p.planillaAnulable('aprobada_pago'), false);
+  assert.equal(p.planillaAnulable('pagada'), false);
+});
+
+test('cartera por edades: negativo o cero es corriente', () => {
+  assert.equal(p.edadCartera('2026-12-20', '2026-12-16'), 'CORRIENTE');
+  assert.equal(p.edadCartera('2026-12-16', '2026-12-16'), 'CORRIENTE');
+  assert.equal(p.edadCartera('2026-12-15', '2026-12-16'), '1-10 DÍAS');
+  assert.equal(p.edadCartera('2026-12-05', '2026-12-16'), '11-20 DÍAS');
+  assert.equal(p.edadCartera('2026-11-20', '2026-12-16'), '21-30 DÍAS');
+  assert.equal(p.edadCartera('2026-11-01', '2026-12-16'), '31-60 DÍAS');
+  assert.equal(p.edadCartera('2026-09-10', '2026-12-16'), 'MÁS DE 60 DÍAS');
+  assert.equal(p.hoyBogota(new Date('2026-12-17T03:00:00Z')), '2026-12-16');
+});
+
+test('presupuesto: ejecutado = manual + planillas pagadas al corte; reservado = en trámite', () => {
+  const conceptos = [{id: 'e', tipo: 'entrada', codigo: 'E01', nombre: 'PAGO CLIENTES'},
+    {id: 's', tipo: 'salida', codigo: 'S01', nombre: 'PROVEEDORES'}];
+  const presupuesto = [{conceptoId: 'e', periodo: '2026-12', valorCentavos: 1000, ejecutadoCentavos: 400},
+    {conceptoId: 's', periodo: '2026-12', valorCentavos: 800, ejecutadoCentavos: 50},
+    {conceptoId: 's', periodo: '2026-11', valorCentavos: 9999}];
+  const planillas = [
+    {estado: 'pagada', fecha: '2026-12-01', fechaPago: '2026-12-10', lineas: [{conceptoId: 's', valorCentavos: 100}]},
+    {estado: 'pagada', fecha: '2026-12-01', fechaPago: '2026-12-16', lineas: [{conceptoId: 's', valorCentavos: 70}]},
+    {estado: 'en_firma', fecha: '2026-12-12', lineas: [{conceptoId: 's', valorCentavos: 30}]},
+    {estado: 'anulada', fecha: '2026-12-12', lineas: [{conceptoId: 's', valorCentavos: 5000}]},
+  ];
+  const r = p.resumenPresupuesto({periodo: '2026-12', corte: '2026-12-15', conceptos, presupuesto, planillas});
+  assert.deepEqual(r.entradas, {presupuesto: 1000, ejecutado: 400});
+  assert.deepEqual(r.salidas, {presupuesto: 800, ejecutado: 150, reservado: 30});
+});
+
+test('aviso de pago y resumen diario: empresa como título y signo pesos', () => {
+  const t = require('../lib/pp_tesoreria');
+  const m = t.correoAvisoPago({deudor: 'Unión Temporal Alfa', nit: '901579629', tercero: 'GRUPO <X>',
+    lineas: [{factura: 'FE780', valorCentavos: 286597900}, {factura: 'FE781', valorCentavos: 247389700}]});
+  assert.match(m.asunto, /Unión Temporal Alfa · \$ 5\.339\.876/);
+  assert.match(m.html, /GRUPO &lt;X&gt;/);
+  assert.match(m.texto, /pago total de las facturas/);
+  const r = {entradas: {presupuesto: 100000, ejecutado: 50000},
+    salidas: {presupuesto: 80000, ejecutado: 90000, reservado: 0}};
+  const w = t.mensajePresupuestoDiario('Unión Temporal Alfa', '2026-12-15', r, 120000);
+  assert.ok(w.startsWith('🏢 *UNIÓN TEMPORAL ALFA*'));
+  assert.match(w, /diciembre 2026\* · corte 15\/12\/2026/);
+  assert.match(w, /Déficit\*: \$ 400/);
+  assert.match(w, /vencidas: \$ 1\.200/);
+});
+
+test('RUT: interpreta el texto y lee un PDF comprimido sin librerías externas', async () => {
+  const rut = require('../lib/pp_rut');
+  const datos = rut.interpretarRut([
+    '5. Número de Identificación Tributaria (NIT) 6. DV',
+    '9 0 0 1 2 3 4 5 6 - 8',
+    '35. Razón social',
+    'ALIMENTOS DEL SUR S.A.S.',
+    '41. Dirección principal',
+    'CR 7 # 12 - 34',
+    '42. Correo electrónico PAGOS@ALIMENTOSDELSUR.COM',
+    '44. Teléfono 1 3001234567',
+  ].join('\n'));
+  assert.equal(datos.documento, '900123456');
+  assert.equal(datos.dv, '8');
+  assert.equal(datos.tipoDocumento, 'NIT');
+  assert.equal(datos.razonSocial, 'ALIMENTOS DEL SUR S.A.S.');
+  assert.equal(datos.direccion, 'CR 7 # 12 - 34');
+  assert.equal(datos.correo, 'pagos@alimentosdelsur.com');
+  assert.equal(datos.telefono, '3001234567');
+  assert.equal(rut.interpretarRut('NIT 900123456 - 1').documento, '');
+
+  const {PDFDocument, StandardFonts} = require('pdf-lib');
+  const doc = await PDFDocument.create();
+  const page = doc.addPage();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  page.drawText('35. Razon social', {x: 40, y: 700, size: 10, font});
+  page.drawText('COMERCIALIZADORA PUNTO 41 SAS', {x: 40, y: 680, size: 10, font});
+  page.drawText('901368212 - 3', {x: 40, y: 660, size: 10, font});
+  const leido = rut.leerRutPdf(Buffer.from(await doc.save()));
+  assert.equal(leido.textoLeido, true);
+  assert.equal(leido.razonSocial, 'COMERCIALIZADORA PUNTO 41 SAS');
+  assert.equal(leido.documento, '901368212');
+  assert.equal(leido.dv, '3');
+});

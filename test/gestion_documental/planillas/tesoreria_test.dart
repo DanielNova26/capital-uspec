@@ -6,6 +6,8 @@ import 'package:excel/excel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_excel.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_logic.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_presupuesto.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_service.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_screen.dart';
 import 'package:todo/gestion_documental/planillas/pp_excel_parser.dart';
@@ -13,86 +15,212 @@ import 'package:todo/gestion_documental/planillas/pp_excel_parser.dart';
 final conceptos = <TesoreriaDato>[
   {
     'id': 'salida',
-    'codigo': 'PROV',
-    'nombre': 'Proveedores y materias primas',
+    'codigo': 'S01',
+    'nombre': 'PROVEEDORES',
     'tipo': 'salida',
     'activo': true,
   },
   {
     'id': 'entrada',
-    'codigo': 'CLIENTES',
-    'nombre': 'Pago de clientes',
+    'codigo': 'E01',
+    'nombre': 'PAGO CLIENTES',
     'tipo': 'entrada',
     'activo': true,
   },
 ];
-TesoreriaDato datos(String nivel) => {
-  'nivel': nivel,
-  'puedeEditarPresupuesto': nivel == 'gerencia',
-  'config': {},
-  'conceptos': conceptos,
-  'presupuesto': [
-    {
-      'conceptoId': 'salida',
-      'periodo': '2026-12',
-      'valorCentavos': 20000,
-      'revision': 1,
-    },
-    {
-      'conceptoId': 'entrada',
-      'periodo': '2026-12',
-      'valorCentavos': 30000,
-      'revision': 1,
-    },
-  ],
-  'cuentas': [
-    {
-      'id': 'f1',
-      'nit': '001234567',
-      'factura': 'FAC-001',
-      'vencimiento': '2026-12-01',
-      'saldoCentavos': 12500,
-      'proveedorNombre':
-          'Proveedor con una razón social extensa para revisión de tamaños reales',
-      'conceptoId': 'salida',
-      'estado': 'reservada',
-    },
-    {
-      'id': 'f2',
-      'nit': '001234567',
-      'factura': 'FAC-002',
-      'vencimiento': '2026-12-20',
-      'saldoCentavos': 2500,
-      'proveedorNombre': 'Proveedor local',
-      'conceptoId': 'salida',
-      'estado': 'pendiente',
-    },
-  ],
-  'borradores': [
-    {
-      'id': 'b1',
-      'periodo': '2026-12',
-      'estado': 'borrador',
-      'nombre': 'Semana 50',
-      'totalCentavos': 12500,
-      'banco': 'BBVA',
-      'lineas': [
-        {'factura': 'FAC-001', 'proveedorNombre': 'Proveedor local'},
-      ],
-    },
-  ],
-  'proveedores': [
-    {
-      'id': 'p1',
-      'nit': '001234567',
-      'razonSocial':
-          'Proveedor con una razón social extensa para revisión de tamaños reales',
-      'correoRut': 'contacto@example.com',
-      'correoPagos': 'pagos@example.com',
-      'activo': true,
-    },
-  ],
+
+TesoreriaDato tercero(String doc, String nombre, {bool completo = true}) => {
+  'id': doc,
+  'documento': doc,
+  'tipoDocumento': 'NIT',
+  'dv': digitoVerificacionNit(doc),
+  'razonSocial': nombre,
+  'correoPagos': 'pagos@example.com',
+  'bancoCodigo': '0007',
+  'tipoCuenta': '2',
+  'numeroCuenta': '12345678',
+  'tieneNumero': true,
+  'direccion': 'CALLE 1',
+  'telefono': '6011234567',
+  'categoria': 'Abarrotes',
+  'pendienteCategoria': false,
+  'tieneRut': true,
+  'conDatosPago': true,
+  'faltantes': completo ? <String>[] : ['Dirección'],
+  'faltantesPago': <String>[],
 };
+
+TesoreriaDato datos(String nivel) {
+  final opera = ['tesoreria', 'admin_doc', 'desarrollador'].contains(nivel);
+  return {
+    'nivel': nivel,
+    'empresaNombre': 'Unión Temporal de Prueba',
+    'puedeEditarPresupuesto': nivel == 'gerencia' || nivel == 'desarrollador',
+    'puedeRegistrarEjecutado': opera || nivel == 'gerencia',
+    'puedeOperar': opera,
+    'verNumeroCuenta': opera,
+    'config': {'correoConfigurado': true},
+    'hoy': '2026-12-16',
+    'siguienteNumeroPlanilla': 3,
+    'siguientesCodigos': {'entrada': 'E02', 'salida': 'S02'},
+    'bancosEmisores': ['Bancolombia', 'Bogotá', 'BBVA', 'Davivienda'],
+    'conceptos': conceptos,
+    'presupuesto': [
+      {
+        'conceptoId': 'salida',
+        'periodo': '2026-12',
+        'valorCentavos': 2000000,
+        'ejecutadoCentavos': 100000,
+        'revision': 1,
+      },
+      {
+        'conceptoId': 'entrada',
+        'periodo': '2026-12',
+        'valorCentavos': 3000000,
+        'revision': 1,
+      },
+      {
+        'conceptoId': 'salida',
+        'periodo': '2026-11',
+        'valorCentavos': 1500000,
+        'revision': 2,
+      },
+    ],
+    'cuentas': [
+      {
+        'id': 'f1',
+        'nit': '900123456',
+        'factura': 'FAC-001',
+        'fechaFactura': '2026-10-01',
+        'vencimiento': '2026-10-20',
+        'saldoCentavos': 12500,
+        'valorFacturaCentavos': 12500,
+        'proveedorNombre':
+            'Proveedor con una razón social extensa para revisión de tamaños reales',
+        'deudor': 'Unión Temporal de Prueba',
+        'estado': 'reservada',
+      },
+      {
+        'id': 'f2',
+        'nit': '901368212',
+        'factura': 'FAC-002',
+        'vencimiento': '2026-12-20',
+        'saldoCentavos': 2500,
+        'proveedorNombre': 'Proveedor local',
+        'estado': 'pendiente',
+      },
+      {
+        'id': 'f3',
+        'nit': '901368212',
+        'factura': 'FAC-003',
+        'vencimiento': '2026-12-01',
+        'saldoCentavos': 9900,
+        'proveedorNombre': 'Proveedor local',
+        'estado': 'pagada',
+      },
+    ],
+    'borradores': [
+      {
+        'id': 'b1',
+        'numero': 2,
+        'periodo': '2026-12',
+        'fecha': '2026-12-15',
+        'estado': 'borrador',
+        'estadoVisible': 'borrador',
+        'nombre': 'SEMANA 50',
+        'totalCentavos': 12500,
+        'banco': 'BBVA',
+        'lineas': [
+          {
+            'id': 'f1',
+            'cuentaId': 'f1',
+            'nit': '900123456',
+            'terceroNombre': 'PROVEEDOR EXTENSO',
+            'factura': 'FAC-001',
+            'conceptoId': 'salida',
+            'valorCentavos': 12500,
+          },
+        ],
+        'avisos': {},
+      },
+      {
+        'id': 'b2',
+        'numero': 1,
+        'periodo': '2026-12',
+        'fecha': '2026-12-10',
+        'fechaPago': '2026-12-11',
+        'estado': 'pagada',
+        'estadoVisible': 'pagada',
+        'nombre': 'SEMANA 49',
+        'totalCentavos': 9900,
+        'banco': 'Bancolombia',
+        'lineas': [
+          {
+            'id': 'f3',
+            'cuentaId': 'f3',
+            'nit': '901368212',
+            'terceroNombre': 'PROVEEDOR LOCAL',
+            'factura': 'FAC-003',
+            'conceptoId': 'salida',
+            'valorCentavos': 9900,
+          },
+        ],
+        'avisos': {
+          '901368212': {'estado': 'enviado', 'correo': 'pagos@example.com'},
+        },
+      },
+    ],
+    'terceros': [
+      tercero('900123456', 'PROVEEDOR EXTENSO DE PRUEBA S.A.S.'),
+      tercero('901368212', 'PROVEEDOR LOCAL', completo: false),
+    ],
+  };
+}
+
+Uint8List libroCuentas(List<List<String>> filas, {String hoja = 'CUENTAS_POR_PAGAR'}) {
+  final excel = Excel.createExcel();
+  excel.rename('Sheet1', hoja);
+  final s = excel[hoja];
+  s.appendRow(columnasPlantillaCuentas.map(TextCellValue.new).toList());
+  for (final row in filas) {
+    s.appendRow(row.map(TextCellValue.new).toList());
+  }
+  return Uint8List.fromList(excel.encode()!);
+}
+
+Future<void> montar(
+  WidgetTester tester,
+  TesoreriaDato data, {
+  double ancho = 1366,
+  double alto = 900,
+  double escala = 1,
+  TargetPlatform platform = TargetPlatform.android,
+  OperarTesoreriaPrueba? operar,
+}) async {
+  tester.view.physicalSize = Size(ancho, alto);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData(platform: platform),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(escala)),
+        child: child!,
+      ),
+      home: TesoreriaWorkspace(
+        empresaId: 'A',
+        data: data,
+        onOperate: operar ?? (_, [d = const {}]) async => {},
+        onReload: () async {},
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+typedef OperarTesoreriaPrueba =
+    Future<TesoreriaDato> Function(String accion, [TesoreriaDato datos]);
 
 void main() {
   test(
@@ -135,135 +263,225 @@ void main() {
     },
   );
 
-  test(
-    'reservar no ejecuta ni duplica cartera; Gerencia es la autoridad presupuestal',
-    () {
+  group('reglas de Tesorería', () {
+    test('pesos con el signo adelante y lectura de valores escritos', () {
+      expect(copTesoreria(9648591000), r'$ 96.485.910');
+      expect(copTesoreria(1250007), r'$ 12.500,07');
+      expect(copTesoreria(-50000), r'-$ 500');
+      expect(copTesoreria(0), r'$ 0');
+      expect(centavosDesdeTexto('1.250.000'), 125000000);
+      expect(centavosDesdeTexto(r'$ 1.250.000,5'), 125000050);
+      expect(centavosDesdeTexto('2500'), 250000);
+      expect(centavosDesdeTexto('abc'), isNull);
+    });
+
+    test('dígito de verificación: NIT calculado y cédula en 0', () {
+      expect(digitoVerificacionNit('900123456'), '8');
+      expect(digitoVerificacionNit('901368212'), '3');
+      expect(digitoVerificacionNit('8909039388'), '6');
+      expect(digitoTercero('CC', '1020304050'), '0');
+      expect(digitoTercero('NIT', '900123456'), '8');
+      expect(digitoVerificacionNit('90A'), '');
+    });
+
+    test('conceptos: E/S consecutivo, nombre en mayúscula sin espacios sobrantes', () {
+      expect(siguienteCodigoConcepto('salida', ['S01', 'S07', 'E03', 'PROV']), 'S08');
+      expect(siguienteCodigoConcepto('entrada', ['S01', 'E03']), 'E04');
+      expect(siguienteCodigoConcepto('entrada', []), 'E01');
+      expect(nombreConceptoNormalizado('  pago   de nómina '), 'PAGO DE NÓMINA');
+    });
+
+    test('estados siempre con mayúscula inicial', () {
+      expect(estadoEtiqueta('aprobada_pago'), 'Aprobada para pago');
+      expect(estadoEtiqueta('reservada'), 'En planilla');
+      expect(estadoEtiqueta('pendiente'), 'Pendiente');
+      expect(estadoEtiqueta('en_firma'), 'En firma');
+      expect(mesLargo('2026-12'), 'Diciembre 2026');
+      expect(fechaCorta('2026-12-05'), '05/12/2026');
+      expect(periodoAnterior('2026-01'), '2025-12');
+      expect(porcentajeTesoreria(1, 6), '16,7 %');
+      expect(porcentajeTesoreria(5, 0, espacio: false), '0,0%');
+    });
+
+    test('edades de cartera como en la hoja de Tesorería', () {
+      final hoy = DateTime(2026, 12, 16);
+      expect(edadCartera('2026-12-20', hoy), 'CORRIENTE');
+      expect(edadCartera('2026-12-16', hoy), 'CORRIENTE');
+      expect(edadCartera('2026-12-15', hoy), '1-10 DÍAS');
+      expect(edadCartera('2026-12-06', hoy), '1-10 DÍAS');
+      expect(edadCartera('2026-12-05', hoy), '11-20 DÍAS');
+      expect(edadCartera('2026-11-16', hoy), '21-30 DÍAS');
+      expect(edadCartera('2026-10-17', hoy), '31-60 DÍAS');
+      expect(edadCartera('2026-10-16', hoy), 'MÁS DE 60 DÍAS');
+    });
+
+    test('cartera agrupada de mayor a menor y sin facturas pagadas', () {
+      final d = datos('tesoreria');
+      final hoy = DateTime(2026, 12, 16);
+      final cuentas = [
+        ...filasTesoreria(d['cuentas']),
+        {
+          'id': 'f4',
+          'nit': '800000001',
+          'proveedorNombre': 'GRANDE',
+          'vencimiento': '2026-12-01',
+          'saldoCentavos': 900000,
+          'estado': 'pendiente',
+        },
+      ];
+      final porTercero = agruparCartera(
+        cuentas,
+        hoy: hoy,
+        por: AgrupacionCartera.tercero,
+        categoriaPorNit: {'900123456': 'Abarrotes'},
+      );
+      expect(porTercero.map((f) => f.clave).first, 'GRANDE');
+      expect(porTercero.map((f) => f.total), [900000, 12500, 2500]);
+      final porCategoria = agruparCartera(
+        cuentas,
+        hoy: hoy,
+        por: AgrupacionCartera.categoria,
+        categoriaPorNit: {'900123456': 'Abarrotes'},
+      );
+      expect(porCategoria.first.clave, 'SIN CATEGORÍA');
+      final porEdad = agruparCartera(cuentas, hoy: hoy, por: AgrupacionCartera.edad);
+      final totales = totalesPorEdad(porEdad);
+      expect(totales['CORRIENTE'], 2500);
+      expect(totales['11-20 DÍAS'], 900000);
+      expect(totales['31-60 DÍAS'], 12500);
+      expect(totales.values.fold<int>(0, (a, b) => a + b), 915000);
+    });
+
+    test('presupuesto: ejecutado manual + planillas pagadas; en trámite reserva', () {
       final d = datos('gerencia');
-      final r = resumenTesoreria(
+      final r = resumenPresupuestoMes(
         periodo: '2026-12',
         conceptos: conceptos,
         presupuesto: filasTesoreria(d['presupuesto']),
-        cuentas: filasTesoreria(d['cuentas']),
-        borradores: filasTesoreria(d['borradores']),
+        planillas: filasTesoreria(d['borradores']),
+        corte: '2026-12-16',
       );
-      expect(r, {
-        'entradas': 30000,
-        'salidas': 20000,
-        'flujo': 10000,
-        'reservado': 12500,
-        'pendiente': 15000,
-      });
-      expect(tesoreriaEditaPresupuesto('gerencia'), isFalse);
-      expect(
-        tesoreriaEditaPresupuesto('gerencia', gerenciaAutorizada: true),
-        isTrue,
-      );
-      expect(tesoreriaEditaPresupuesto('admin_doc'), isFalse);
-      expect(tesoreriaEditaPresupuesto('tesoreria'), isFalse);
-      expect(tesoreriaPreparaPagos('gerencia'), isFalse);
-      expect(leerCentavosTesoreria('12500,07'), 1250007);
-      expect(() => leerCentavosTesoreria('1.234'), throwsFormatException);
-      expect(() => leerCentavosTesoreria('-10'), throwsFormatException);
-    },
-  );
-
-  test(
-    'plantilla completa de proveedor y carga por empresa con identificadores de texto',
-    () {
-      final bytes = plantillaProveedorTesoreria([
-        {'nit': '001234567', 'numeroCuenta': '0001234'},
-      ]);
-      final hoja = Excel.decodeBytes(bytes).tables['PROVEEDORES']!;
-      expect(
-        hoja.rows.first.map((c) => c!.value.toString()),
-        columnasProveedorTesoreria,
-      );
-      expect(hoja.rows[1][1]!.value, isA<TextCellValue>());
-      expect(hoja.rows[1][1]!.value.toString(), '001234567');
-      final excel = Excel.createExcel();
-      excel.rename('Sheet1', 'CUENTAS_POR_PAGAR');
-      final s = excel['CUENTAS_POR_PAGAR'];
-      s.appendRow(
-        [
-          'EMPRESA_ID',
-          'NIT',
-          'FACTURA',
-          'VENCIMIENTO',
-          'SALDO_COP',
-          'CONCEPTO_CODIGO',
-        ].map(TextCellValue.new).toList(),
-      );
-      for (final row in [
-        ['A', '001234567', 'F1', '2026-12-14', '123.45', 'PROV'],
-        ['B', '001234567', 'F2', '2026-12-14', '50', 'PROV'],
-        ['A', '001234567', 'F1', '2026-12-14', '50', 'PROV'],
-        ['A', '001234567', 'F3', '2026-02-30', '50', 'PROV'],
-      ]) {
-        s.appendRow(row.map(TextCellValue.new).toList());
-      }
-      final r = leerCuentasTesoreria(
-        Uint8List.fromList(excel.encode()!),
-        nombresEmpresa: {'A'},
+      expect(r.salidasPresupuesto, 2000000);
+      expect(r.salidasEjecutado, 100000 + 9900);
+      expect(r.salidasReservado, 12500);
+      expect(r.entradasPresupuesto, 3000000);
+      expect(r.resultadoPresupuestado, 1000000);
+      expect(r.resultadoEjecutado, -109900);
+      final salida = r.salidas.single;
+      expect(salida.falta, 2000000 - 109900 - 12500);
+      // Con corte anterior al pago, la planilla pagada aún no cuenta.
+      final antes = resumenPresupuestoMes(
+        periodo: '2026-12',
         conceptos: conceptos,
+        presupuesto: filasTesoreria(d['presupuesto']),
+        planillas: filasTesoreria(d['borradores']),
+        corte: '2026-12-10',
+      );
+      expect(antes.salidasEjecutado, 100000);
+      expect(
+        periodosConDatos(filasTesoreria(d['presupuesto']), filasTesoreria(d['borradores'])),
+        ['2026-12', '2026-11'],
+      );
+      expect(tesoreriaEditaPresupuesto('gerencia'), isFalse);
+      expect(tesoreriaEditaPresupuesto('gerencia', gerenciaAutorizada: true), isTrue);
+      expect(tesoreriaPreparaPagos('gerencia'), isFalse);
+      expect(tesoreriaPreparaPagos('tesoreria'), isTrue);
+    });
+  });
+
+  group('Excel de Tesorería', () {
+    test('plantilla con DEUDOR y fechas, sin código de concepto', () {
+      final hoja = Excel.decodeBytes(plantillaCuentasTesoreria('UT PRUEBA')).tables['CUENTAS_POR_PAGAR']!;
+      final columnas = hoja.rows.first.map((c) => c!.value.toString()).toList();
+      expect(columnas, columnasPlantillaCuentas);
+      expect(columnas.any((c) => c.contains('CONCEPTO')), isFalse);
+      expect(columnas, containsAll(['EMPRESA (DEUDOR)', 'FECHA FACTURA', 'FECHA VENCIMIENTO', 'VALOR FACTURA']));
+    });
+
+    test('carga solo la empresa activa, saldo por defecto y fechas DD/MM/AAAA', () {
+      final r = leerCuentasTesoreria(
+        libroCuentas([
+          ['UT PRUEBA', '001234567', 'Tercero Uno', 'F1', '01/12/2026', '15/12/2026', '1.500.000', '', 'CC1'],
+          ['OTRA', '001234567', 'Tercero Uno', 'F2', '01/12/2026', '15/12/2026', '50', '50', ''],
+          ['UT PRUEBA', '001234567', 'Tercero Uno', 'F1', '01/12/2026', '15/12/2026', '50', '50', ''],
+          ['UT PRUEBA', '001234567', 'Tercero Uno', 'F3', '01/12/2026', '30/02/2026', '50', '50', ''],
+          ['UT PRUEBA', '001234567', 'Tercero Uno', 'F4', '', '2026-12-20', '200', '0', ''],
+        ]),
+        nombresEmpresa: {'UT Prueba'},
       );
       expect(r.filas.length, 1);
-      expect(r.filas.single['saldoCentavos'], 12345);
-      expect(r.filas.single['nit'], '001234567');
-      expect(r.incidencias.length, 3);
-    },
-  );
+      final f = r.filas.single;
+      expect(f['saldoCentavos'], 150000000);
+      expect(f['valorFacturaCentavos'], 150000000);
+      expect(f['fechaFactura'], '2026-12-01');
+      expect(f['vencimiento'], '2026-12-15');
+      expect(f['tercero'], 'Tercero Uno');
+      expect(f['nit'], '001234567');
+      expect(f.containsKey('conceptoId'), isFalse);
+      expect(r.incidencias.length, 4);
+    });
+
+    test('informe de terceros con las columnas pedidas', () {
+      final libro = Excel.decodeBytes(
+        informeTercerosTesoreria([tercero('900123456', 'UNO')]),
+      );
+      final hoja = libro.tables['TERCEROS']!;
+      expect(
+        hoja.rows.first.take(6).map((c) => c!.value.toString()),
+        ['NIT', 'RAZÓN SOCIAL', 'CORREO PAGOS', 'BANCO', 'TIPO CUENTA', 'No CUENTA'],
+      );
+      expect(hoja.rows[1][0]!.value.toString(), '900123456');
+      expect(hoja.rows[1][3]!.value.toString(), '0007 · BANCOLOMBIA');
+      expect(hoja.rows[1][4]!.value.toString(), 'Ahorros');
+    });
+
+    test('informe por edades con hojas por edad, categoría, tercero y detalle', () {
+      final d = datos('tesoreria');
+      final libro = Excel.decodeBytes(
+        informeCarteraTesoreria(
+          filasTesoreria(d['cuentas']),
+          hoy: DateTime(2026, 12, 16),
+          categoriaPorNit: const {},
+        ),
+      );
+      expect(libro.tables.keys, containsAll(['POR EDAD', 'POR CATEGORIA', 'POR TERCERO', 'DETALLE']));
+      // La factura pagada no aparece en el detalle.
+      expect(libro.tables['DETALLE']!.rows.length, 3);
+    });
+  });
 
   for (final ancho in [390.0, 768.0, 1024.0, 1366.0]) {
     for (final escala in [1.0, 2.0]) {
       testWidgets(
-        'seis tareas sin desbordes a $ancho y texto $escala en Android/iOS',
+        'todas las pestañas sin desbordes a $ancho y texto $escala en Android/iOS',
         (tester) async {
-          tester.view.physicalSize = Size(ancho, 900);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.resetPhysicalSize);
-          addTearDown(tester.view.resetDevicePixelRatio);
           for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-            await tester.pumpWidget(
-              MaterialApp(
-                theme: ThemeData(platform: platform),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(escala)),
-                  child: child!,
-                ),
-                home: TesoreriaWorkspace(
-                  empresaId: 'A',
-                  data: datos('desarrollador'),
-                  onOperate: (_, [datos = const {}]) async => {},
-                  onReload: () async {},
-                ),
-              ),
+            await montar(
+              tester,
+              datos('desarrollador'),
+              ancho: ancho,
+              escala: escala,
+              platform: platform,
             );
-            await tester.pumpAndSettle();
-            for (final seccion in [
+            expect(find.text('UNIÓN TEMPORAL DE PRUEBA'), findsOneWidget);
+            for (final pestana in [
+              'Terceros',
+              'Conceptos',
               'Presupuesto',
               'Cuentas por pagar',
               'Planillas',
-              'Proveedores',
-              'Conceptos',
+              'Resumen',
             ]) {
-              final compacta = ancho < 1000 * escala;
-              if (compacta) {
-                await tester.ensureVisible(
-                  find.byType(DropdownButtonFormField<int>),
-                );
-                await tester.tap(find.byType(DropdownButtonFormField<int>));
-                await tester.pumpAndSettle();
-                await tester.tap(find.text(seccion).last);
-              } else {
-                await tester.tap(find.widgetWithText(ListTile, seccion));
-              }
+              final tab = find.descendant(of: find.byType(TabBar), matching: find.text(pestana));
+              await tester.ensureVisible(tab);
               await tester.pumpAndSettle();
+              await tester.tap(tab);
+              await tester.pumpAndSettle();
+              final error = tester.takeException();
               expect(
-                tester.takeException(),
+                error,
                 isNull,
-                reason: '$platform $seccion',
+                reason: '$platform $pestana ${error is FlutterError ? error.toStringDeep() : ''}',
               );
             }
             await tester.pumpWidget(const SizedBox.shrink());
@@ -273,53 +491,103 @@ void main() {
     }
   }
 
-  testWidgets(
-    'ajuste real con motivo, revisión y teclado en pantalla compacta',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final llamadas = <String>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TesoreriaWorkspace(
-            empresaId: 'A',
-            data: datos('gerencia'),
-            onOperate: (a, [d = const {}]) async {
-              llamadas.add(a);
-              expect(d['valorCentavos'], 25000);
-              expect(d['revision'], anyOf(0, 1));
-              expect(d['motivo'], 'Ajuste aprobado');
-              return {};
-            },
-            onReload: () async {},
-          ),
-        ),
-      );
-      await tester.tap(find.byType(DropdownButtonFormField<int>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Presupuesto').last);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Ajustar presupuesto').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Ajustar presupuesto').first);
-      await tester.pumpAndSettle();
-      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-      addTearDown(tester.view.resetViewInsets);
-      await tester.enterText(find.byType(TextFormField).first, '250.00');
-      await tester.enterText(
-        find.byType(TextFormField).last,
-        'Ajuste aprobado',
-      );
-      await tester.ensureVisible(find.text('Guardar'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Guardar'));
-      await tester.pumpAndSettle();
-      expect(llamadas, ['guardarPresupuesto']);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('la primera pestaña es Terceros y solo lista los que tienen datos de pago', (tester) async {
+    final d = datos('tesoreria');
+    (d['terceros'] as List).add({
+      ...tercero('800111222', 'SIN BANCO'),
+      'conDatosPago': false,
+      'bancoCodigo': '',
+    });
+    await montar(tester, d);
+    expect(find.text('PROVEEDOR LOCAL'), findsOneWidget);
+    expect(find.text('SIN BANCO'), findsNothing);
+    await tester.tap(find.textContaining('Por completar'));
+    await tester.pumpAndSettle();
+    expect(find.text('PROVEEDOR LOCAL'), findsOneWidget);
+    expect(find.text('PROVEEDOR EXTENSO DE PRUEBA S.A.S.'), findsNothing);
+    await tester.tap(find.textContaining('Todos'));
+    await tester.pumpAndSettle();
+    expect(find.text('SIN BANCO'), findsOneWidget);
+  });
+
+  testWidgets('presupuesto se edita en la celda con revisión', (tester) async {
+    final llamadas = <(String, TesoreriaDato)>[];
+    await montar(
+      tester,
+      datos('gerencia'),
+      operar: (a, [d = const {}]) async {
+        llamadas.add((a, d));
+        return {'revision': 2};
+      },
+    );
+    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Presupuesto')));
+    await tester.pumpAndSettle();
+    // Presupuesto de la salida S01: $ 20.000.
+    final celda = find
+        .descendant(
+          of: find.byType(CeldaMonedaTesoreria),
+          matching: find.text(r'$ 20.000'),
+        )
+        .first;
+    await tester.ensureVisible(celda);
+    await tester.pumpAndSettle();
+    await tester.tap(celda);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '250.000');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(llamadas.single.$1, 'guardarPresupuesto');
+    expect(llamadas.single.$2['valorCentavos'], 25000000);
+    expect(llamadas.single.$2['revision'], 1);
+    expect(llamadas.single.$2['periodo'], '2026-12');
+    expect(find.text(r'$ 250.000'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('concepto nuevo: tipo primero, código sugerido y nombre en mayúscula', (tester) async {
+    final llamadas = <(String, TesoreriaDato)>[];
+    await montar(
+      tester,
+      datos('desarrollador'),
+      ancho: 390,
+      alto: 844,
+      operar: (a, [d = const {}]) async {
+        llamadas.add((a, d));
+        return {'id': 'x', 'codigo': 'S02'};
+      },
+    );
+    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Conceptos')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Salida'));
+    await tester.pumpAndSettle();
+    expect(find.text('S02'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).last, 'pago  de nómina');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guardar'));
+    await tester.pumpAndSettle();
+    expect(llamadas.first.$1, 'guardarConcepto');
+    expect(llamadas.first.$2['tipo'], 'salida');
+    expect(llamadas.first.$2['nombre'], 'PAGO DE NÓMINA');
+    expect(llamadas.first.$2.containsKey('codigo'), isFalse);
+  });
+
+  testWidgets('planilla desplegable muestra terceros y avisos solo cuando aplica', (tester) async {
+    await montar(tester, datos('tesoreria'));
+    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Planillas')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('N.º 2 · SEMANA 50'), findsOneWidget);
+    await tester.tap(find.textContaining('N.º 2 · SEMANA 50'));
+    await tester.pumpAndSettle();
+    expect(find.text('PROVEEDOR EXTENSO'), findsOneWidget);
+    expect(find.text('Agregar líneas'), findsOneWidget);
+    expect(find.text('Enviar avisos de pago'), findsNothing);
+    await tester.tap(find.textContaining('Pagadas'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('N.º 1 · SEMANA 49'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enviar avisos de pago'), findsOneWidget);
+    expect(find.text('Anular'), findsNothing);
+  });
 
   final source = Platform.environment['TESORERIA_XLSX'];
   if (source != null) {
@@ -329,8 +597,6 @@ void main() {
         final r = leerCuentasTesoreria(
           File(source).readAsBytesSync(),
           nombresEmpresa: {'Capital Uspec 2025'},
-          conceptos: conceptos,
-          conceptoDefecto: 'salida',
         );
         expect(r.filas, isNotEmpty);
         expect(

@@ -268,9 +268,9 @@ const List<AppCatalogEntry> kAppCatalog = [
   ),
   AppCatalogEntry(
     appId: 'planillaspagodashboard',
-    nombre: 'Planillas de Pago',
+    nombre: 'Tesorería',
     paraQueSirve:
-        'Elaborar, revisar y firmar planillas de pago. Presupuesto y tesorería en ejecución: conceptos, cuentas por pagar y programación de pagos.',
+        'Terceros y datos de pago, conceptos, presupuesto mensual, cuentas por pagar por edades, planillas de pago con firma de Auditoría y Gerencia, y avisos de pago por correo.',
     grupo: AppCatalogGroup.gestion,
     proceso: ProcesoMapa.apoyo,
     icono: Icons.request_quote_rounded,

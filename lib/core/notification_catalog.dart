@@ -28,7 +28,7 @@ class TipoNotificacion {
 
 const Map<String, String> kModulosNotificacion = {
   'tareas': 'Tareas',
-  'planillas': 'Planillas de pago',
+  'planillas': 'Tesorería',
   'compras': 'Compras',
   'facturacion': 'Facturación',
   'visitas': 'Visitas',
@@ -67,6 +67,17 @@ const List<TipoNotificacion> kCatalogoNotificaciones = [
     clave: 'planillas_resumen',
     modulo: 'planillas',
     etiqueta: 'Resumen diario de planillas',
+  ),
+  TipoNotificacion(
+    clave: 'tesoreria_presupuesto',
+    modulo: 'planillas',
+    etiqueta: 'Resumen diario del presupuesto de Tesorería',
+    conWhatsapp: true,
+  ),
+  TipoNotificacion(
+    clave: 'compras_tercero_tesoreria',
+    modulo: 'compras',
+    etiqueta: 'Terceros de Tesorería sin categoría',
   ),
   TipoNotificacion(
     clave: 'compras_calidad',

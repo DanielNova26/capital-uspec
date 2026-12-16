@@ -35,6 +35,7 @@ exports.nivelCorreoDeFicha = nivelCorreoDeFicha;
 exports.userDocIdDelToken = userDocIdDelToken;
 exports.roleAllows = roleAllows;
 exports.ruleMatches = ruleMatches;
+exports.enviarCorreoDesdeCuenta = enviarCorreoDesdeCuenta;
 exports.signaturePattern = signaturePattern;
 exports.ownReplyText = ownReplyText;
 exports.classifyCorreoAccountError = classifyCorreoAccountError;
@@ -921,6 +922,62 @@ function buildReplyMime(input) {
     });
     parts.push(`--${boundary}--`, "");
     return parts.join("\r\n");
+}
+/**
+ * Envía un correo nuevo (no una respuesta) desde un buzón conectado de la
+ * empresa. Lo usan los avisos de pago de Tesorería: el buzón lo elige
+ * Desarrollo en Admin y debe pertenecer a la misma empresa.
+ *
+ * @param {object} input Empresa, buzón, destino, asunto y cuerpos HTML/texto.
+ * @return {Promise<object>} Id del mensaje y buzón remitente.
+ */
+async function enviarCorreoDesdeCuenta(input) {
+    const to = extractEmailAddress(input.to);
+    if (!to)
+        throw new Error("Correo de destino inválido.");
+    const account = await db().collection("TBL_CORREO_CUENTAS").doc(input.cuentaId).get();
+    if (!account.exists || text(account.get("empresaId")) !== input.empresaId) {
+        throw new Error("El buzón de envío ya no está disponible en esta empresa.");
+    }
+    const desde = text(account.get("email"));
+    if (normalizeText(account.get("proveedor")) === "microsoft") {
+        const token = await getMicrosoftAccessToken(input.cuentaId);
+        await graphWrite(token, "/me/sendMail", {
+            message: {
+                subject: input.subject,
+                body: { contentType: "HTML", content: input.html },
+                toRecipients: [{ emailAddress: { address: to } }],
+            },
+            saveToSentItems: true,
+        });
+        return { messageId: "", desde };
+    }
+    const token = await getGmailAccessToken(input.cuentaId);
+    const boundary = `capital_uspec_${(0, crypto_1.randomBytes)(18).toString("hex")}`;
+    const mime = [
+        `From: ${desde}`,
+        `To: ${to}`,
+        `Subject: ${mimeHeader(input.subject)}`,
+        "MIME-Version: 1.0",
+        `Content-Type: multipart/alternative; boundary="${boundary}"`,
+        "",
+        `--${boundary}`,
+        "Content-Type: text/plain; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        wrapBase64(Buffer.from(input.texto, "utf8")),
+        `--${boundary}`,
+        "Content-Type: text/html; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        wrapBase64(Buffer.from(input.html, "utf8")),
+        `--${boundary}--`,
+        "",
+    ].join("\r\n");
+    const raw = Buffer.from(mime, "utf8").toString("base64")
+        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const sent = await gmailPost(token, "/messages/send", { raw });
+    return { messageId: text(sent.id), desde };
 }
 async function getGmailMessage(accessToken, gmailMessageId) {
     // El acuerdo operativo exige clasificar únicamente con metadatos. Usar
