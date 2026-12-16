@@ -312,6 +312,11 @@ class DisciplinaryPerson {
 }
 
 class DisciplinaryRecord {
+  static const pedagogicalType = 'pedagogico';
+
+  final String recordType;
+  final String reason;
+  final String attention;
   final String id;
   final String empresaId;
   final String cedula;
@@ -351,6 +356,9 @@ class DisciplinaryRecord {
     required this.personName,
     required this.stage,
     required this.receivedAt,
+    this.recordType = 'disciplinario',
+    this.reason = '',
+    this.attention = '',
     this.area = '',
     this.role = '',
     this.createdBy = '',
@@ -369,8 +377,10 @@ class DisciplinaryRecord {
     this.createdAt,
   });
 
-  bool get isOpen => DisciplinaryStage.abiertas.contains(stage);
-  bool get isClosed => stage == DisciplinaryStage.cerrado;
+  bool get isPedagogical => recordType == pedagogicalType;
+  bool get isOpen =>
+      !isPedagogical && DisciplinaryStage.abiertas.contains(stage);
+  bool get isClosed => !isPedagogical && stage == DisciplinaryStage.cerrado;
 
   /// Cerrado en la evaluación de la solicitud, sin citar ni oír a nadie. La
   /// carpeta no puede pintarlo como si hubiera recorrido las cuatro etapas.
@@ -379,12 +389,15 @@ class DisciplinaryRecord {
 
   /// Estado en lenguaje de la operación, que no siempre es el de la etapa: un
   /// descarte temprano también es "cerrado", pero no por sanción.
-  String get statusLabel => closedWithoutProcess
+  String get statusLabel => isPedagogical
+      ? 'Pedagógico registrado'
+      : closedWithoutProcess
       ? 'Cerrado: no corresponde'
       : DisciplinaryStage.label(stage);
 
   /// Fecha límite de la etapa en curso, o null si no hay nada que vigilar.
   DateTime? get currentDeadline {
+    if (isPedagogical) return null;
     switch (stage) {
       case DisciplinaryStage.citacion:
         return hearingDate;
@@ -414,9 +427,9 @@ class DisciplinaryRecord {
 
   factory DisciplinaryRecord.fromDoc(
     QueryDocumentSnapshot<Map<String, dynamic>> document,
-  ) {
-    final data = document.data();
+  ) => DisciplinaryRecord.fromMap(document.id, document.data());
 
+  factory DisciplinaryRecord.fromMap(String id, Map<String, dynamic> data) {
     DateTime? optionalDate(dynamic value) {
       if (value is Timestamp) return value.toDate();
       if (value is DateTime) return value;
@@ -438,7 +451,10 @@ class DisciplinaryRecord {
         optionalDate(data['fechaHecho']) ?? optionalDate(data['creadoAt']);
 
     return DisciplinaryRecord(
-      id: document.id,
+      id: id,
+      recordType: (data['tipoRegistro'] ?? 'disciplinario').toString(),
+      reason: (data['motivo'] ?? '').toString(),
+      attention: (data['llamadoPedagogico'] ?? '').toString(),
       empresaId: (data['empresaId'] ?? '').toString(),
       cedula: (data['cedula'] ?? '').toString(),
       personName: (data['nombre'] ?? '').toString(),
@@ -509,12 +525,14 @@ class DisciplinaryMetrics {
   final int inProgress;
   final int overdue;
   final int closed;
+  final int pedagogical;
 
   const DisciplinaryMetrics({
     required this.total,
     required this.inProgress,
     required this.overdue,
     required this.closed,
+    this.pedagogical = 0,
   });
 
   factory DisciplinaryMetrics.fromRecords(
@@ -526,6 +544,7 @@ class DisciplinaryMetrics {
       inProgress: items.where((item) => item.isOpen).length,
       overdue: items.where((item) => item.isOverdue).length,
       closed: items.where((item) => item.isClosed).length,
+      pedagogical: items.where((item) => item.isPedagogical).length,
     );
   }
 }
@@ -696,6 +715,92 @@ class DisciplinaryService {
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return people;
+  }
+
+  /// Registro independiente: no abre ni avanza un proceso disciplinario.
+  /// Comparte empresa, permisos y bitácora con la carpeta de la persona.
+  Future<String> registrarLlamadoPedagogico({
+    required String empresaId,
+    required DisciplinaryPerson person,
+    required DateTime date,
+    required String reason,
+    required String attention,
+    required String createdBy,
+  }) async {
+    final data = pedagogicalRecordData(
+      empresaId: empresaId,
+      person: person,
+      date: date,
+      reason: reason,
+      attention: attention,
+      createdBy: createdBy,
+    );
+    final ref = _db.collection(recordsCollection).doc();
+    final batch = _db.batch();
+    batch.set(ref, data);
+    batch.set(
+      _db.collection(historyCollection).doc(),
+      _historyData(
+        recordId: ref.id,
+        empresaId: empresaId,
+        cedula: person.cedula,
+        event: 'pedagogico',
+        detail:
+            'Se registró un llamado de atención pedagógico '
+            '(${_formatDate(date)}). Motivo: ${reason.trim()}',
+        performedBy: createdBy,
+      ),
+    );
+    await batch.commit();
+    return ref.id;
+  }
+
+  static Map<String, dynamic> pedagogicalRecordData({
+    required String empresaId,
+    required DisciplinaryPerson person,
+    required DateTime date,
+    required String reason,
+    required String attention,
+    required String createdBy,
+  }) {
+    if (empresaId.trim().isEmpty ||
+        person.cedula.trim().isEmpty ||
+        createdBy.trim().isEmpty) {
+      throw ArgumentError('Faltan empresa, persona o responsable.');
+    }
+    if (reason.trim().isEmpty || reason.trim().length > 500) {
+      throw ArgumentError('Escribe el motivo (máximo 500 caracteres).');
+    }
+    if (attention.trim().isEmpty || attention.trim().length > 5000) {
+      throw ArgumentError(
+        'Escribe el llamado pedagógico (máximo 5000 caracteres).',
+      );
+    }
+    if (atMidnight(date).isAfter(atMidnight(DateTime.now()))) {
+      throw ArgumentError('La fecha no puede ser futura.');
+    }
+    final now = FieldValue.serverTimestamp();
+    return {
+      'personaKey': '${empresaId}_${person.cedula}',
+      'empresaId': empresaId,
+      'cedula': person.cedula,
+      'nombre': person.name,
+      'area': person.area,
+      'cargo': person.role,
+      'centroCostos': person.costCenter,
+      'estadoLaboralAlRegistrar': person.status,
+      'tipoRegistro': DisciplinaryRecord.pedagogicalType,
+      // Cerrado a efectos de las consultas históricas del tablero/servidor:
+      // nunca genera descargos, plazos ni alertas de un proceso abierto.
+      'etapa': DisciplinaryStage.cerrado,
+      'fechaRecibido': Timestamp.fromDate(atMidnight(date)),
+      'motivo': reason.trim(),
+      'llamadoPedagogico': attention.trim(),
+      'creadoPor': createdBy,
+      'creadoAt': now,
+      'actualizadoPor': createdBy,
+      'actualizadoAt': now,
+    };
   }
 
   /// Paso 1. Se recibe la solicitud de apertura: fecha de recibido y el

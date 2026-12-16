@@ -26,6 +26,7 @@ const {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } = require("firebase/firestore");
 
 const projectId = "capital-uspec-roles-tabla";
@@ -267,6 +268,40 @@ test("Talento Humano: roles por empresa limitan requerimientos y disciplina", as
     doc(auth("jefaTalento"), "TBL_TALENTO_HUMANO_ROLES/EMP_A_jefaTalento"),
     {rol: "consulta"}
   ));
+});
+
+test("Talento: el llamado pedagógico y su bitácora respetan rol y empresa", async () => {
+  const record = {
+    empresaId: "EMP_A", cedula: "123", nombre: "Ana Pérez",
+    personaKey: "EMP_A_123", tipoRegistro: "pedagogico", etapa: "cerrado",
+    motivo: "Puntualidad", llamadoPedagogico: "Acordar horario.",
+    creadoPor: "jefaTalento", fechaRecibido: new Date(),
+  };
+  const history = {
+    empresaId: "EMP_A", cedula: "123", llamadoId: "pedagogico1",
+    evento: "pedagogico", realizadoPor: "jefaTalento",
+  };
+  for (const user of ["consultaTalento", "ajeno"]) {
+    const db = auth(user);
+    const batch = writeBatch(db);
+    batch.set(doc(db, "TBL_LLAMADOS_ATENCION/pedagogico1"), record);
+    batch.set(doc(db, "TBL_HISTORIAL_LLAMADOS_ATENCION/pedagogico1"), history);
+    await assertFails(batch.commit());
+  }
+  const db = auth("jefaTalento");
+  const batch = writeBatch(db);
+  batch.set(doc(db, "TBL_LLAMADOS_ATENCION/pedagogico1"), record);
+  batch.set(doc(db, "TBL_HISTORIAL_LLAMADOS_ATENCION/pedagogico1"), history);
+  await assertSucceeds(batch.commit());
+  assert.equal((await getDoc(doc(db, "TBL_LLAMADOS_ATENCION/pedagogico1")))
+    .data().motivo, "Puntualidad");
+  await assertFails(setDoc(doc(db, "TBL_LLAMADOS_ATENCION/pedagogicoAjeno"),
+    {...record, empresaId: "EMP_B"}));
+  await assertFails(updateDoc(doc(db, "TBL_LLAMADOS_ATENCION/pedagogico1"),
+    {empresaId: "EMP_B"}));
+  await assertFails(deleteDoc(doc(db, "TBL_LLAMADOS_ATENCION/pedagogico1")));
+  await assertFails(updateDoc(doc(db, "TBL_HISTORIAL_LLAMADOS_ATENCION/pedagogico1"),
+    {evento: "otro"}));
 });
 
 test("Nutrición: roles configurables separan clínica y menús", async () => {

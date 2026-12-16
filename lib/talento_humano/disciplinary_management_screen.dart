@@ -7,6 +7,7 @@ import '../widgets/internal_module_layout.dart';
 import '../widgets/paged_list.dart';
 import '../widgets/user_avatar.dart';
 import 'disciplinary_service.dart';
+import 'pedagogical_attention_dialog.dart';
 import '../widgets/alto_escalado.dart';
 
 const _primary = Color(0xFF9A5B32);
@@ -95,7 +96,7 @@ class _DisciplinaryManagementScreenState
       userId: widget.userId,
       empresaId: widget.empresaId,
       title: 'Proceso disciplinario',
-      subtitle: 'Solicitud, citación a descargos, diligencia y resultado',
+      subtitle: 'Llamados pedagógicos y procesos disciplinarios por persona',
       accentColor: _primary,
       child: StreamBuilder<List<DisciplinaryRecord>>(
         stream: _service.watchCompany(widget.empresaId),
@@ -340,6 +341,7 @@ class _DisciplinaryManagementScreenState
         .toList();
     final metrics = DisciplinaryMetrics.fromRecords(allRecords);
     final records = allRecords.where((record) {
+      if (_recordFilter == 'pedagogicos') return record.isPedagogical;
       if (_recordFilter == 'tramite') return record.isOpen;
       if (_recordFilter == 'vencidos') return record.isOverdue;
       if (_recordFilter == 'cerrados') return record.isClosed;
@@ -374,6 +376,7 @@ class _DisciplinaryManagementScreenState
                 person: person,
                 metrics: metrics,
                 onCreate: () => _showOpenDialog(person),
+                onPedagogical: () => _showPedagogicalDialog(person),
               ),
               const SizedBox(height: 16),
               _metricsGrid(metrics, mobile),
@@ -382,7 +385,7 @@ class _DisciplinaryManagementScreenState
                 children: [
                   const Expanded(
                     child: Text(
-                      'Historial disciplinario',
+                      'Historial de la persona',
                       style: TextStyle(
                         fontFamily: _font,
                         fontSize: 17,
@@ -398,6 +401,10 @@ class _DisciplinaryManagementScreenState
                         setState(() => _recordFilter = value),
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'todos', child: Text('Todos')),
+                      PopupMenuItem(
+                        value: 'pedagogicos',
+                        child: Text('Pedagógicos'),
+                      ),
                       PopupMenuItem(
                         value: 'tramite',
                         child: Text('En trámite'),
@@ -419,15 +426,17 @@ class _DisciplinaryManagementScreenState
                   // empiece por la página 1.
                   key: ValueKey('${person.cedula}|$_recordFilter'),
                   items: records,
-                  etiqueta: 'procesos',
+                  etiqueta: 'registros',
                   separator: const SizedBox(height: 10),
                   itemBuilder: (context, record, _) => _RecordCard(
                     record: record,
                     onDetails: () => _showDetails(record),
-                    onAdvance: record.isClosed
+                    onAdvance: record.isClosed || record.isPedagogical
                         ? null
                         : () => _advanceStage(record),
-                    onDiscard: record.stage == DisciplinaryStage.solicitud
+                    onDiscard:
+                        !record.isPedagogical &&
+                            record.stage == DisciplinaryStage.solicitud
                         ? () => _showDiscardDialog(record)
                         : null,
                   ),
@@ -441,6 +450,8 @@ class _DisciplinaryManagementScreenState
 
   String get _recordFilterLabel {
     switch (_recordFilter) {
+      case 'pedagogicos':
+        return 'Pedagógicos';
       case 'tramite':
         return 'En trámite';
       case 'vencidos':
@@ -468,6 +479,12 @@ class _DisciplinaryManagementScreenState
         _danger,
       ),
       _MetricData('Cerrados', metrics.closed, Icons.task_alt_rounded, _success),
+      _MetricData(
+        'Pedagógicos',
+        metrics.pedagogical,
+        Icons.school_outlined,
+        _navy,
+      ),
     ];
     return GridView.builder(
       shrinkWrap: true,
@@ -481,6 +498,30 @@ class _DisciplinaryManagementScreenState
       ),
       itemBuilder: (_, index) => _MetricCard(data: cards[index]),
     );
+  }
+
+  Future<void> _showPedagogicalDialog(DisciplinaryPerson person) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PedagogicalAttentionDialog(
+        person: person,
+        onSave: (date, reason, attention) async {
+          await _service.registrarLlamadoPedagogico(
+            empresaId: widget.empresaId,
+            person: person,
+            date: date,
+            reason: reason,
+            attention: attention,
+            createdBy: widget.userId,
+          );
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      setState(() => _recordFilter = 'todos');
+      _message('Llamado pedagógico guardado en la carpeta de ${person.name}.');
+    }
   }
 
   /// Paso 1. Solo se radica lo que llegó: nunca se pide describir la falta.
@@ -1172,7 +1213,9 @@ class _DisciplinaryManagementScreenState
         contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
         title: _DialogTitle(
           icon: Icons.folder_shared_outlined,
-          title: 'Proceso disciplinario',
+          title: record.isPedagogical
+              ? 'Llamado de atención pedagógico'
+              : 'Proceso disciplinario',
           subtitle: '${record.personName} · ${record.statusLabel}',
         ),
         content: SizedBox(
@@ -1181,94 +1224,116 @@ class _DisciplinaryManagementScreenState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _StageTrack(record: record),
-                const SizedBox(height: 18),
-                _StageBlock(
-                  step: 1,
-                  title: 'Solicitud de apertura',
-                  done: true,
-                  rows: [('Fecha de recibido', _formatDate(record.receivedAt))],
-                  document: record.requestDocument,
-                  onReplace: () =>
-                      _replaceDocument(record, DisciplinaryStage.solicitud),
-                ),
-                _StageBlock(
-                  step: 2,
-                  title: 'Citación a descargos',
-                  done: record.summonDocument != null,
-                  skipped: record.closedWithoutProcess,
-                  rows: [
-                    if (record.summonDeliveredAt != null)
-                      (
-                        'Entrega de la citación',
-                        _formatDate(record.summonDeliveredAt!),
-                      ),
-                    if (record.hearingDate != null)
-                      (
-                        'Fecha de la diligencia',
-                        _formatDate(record.hearingDate!),
-                      ),
-                  ],
-                  document: record.summonDocument,
-                  onReplace: record.summonDocument == null
-                      ? null
-                      : () => _replaceDocument(
-                          record,
-                          DisciplinaryStage.citacion,
+                if (record.isPedagogical) ...[
+                  _StageBlock(
+                    step: 1,
+                    title: 'Llamado de atención pedagógico',
+                    done: true,
+                    rows: [
+                      ('Fecha', _formatDate(record.receivedAt)),
+                      ('Motivo', record.reason),
+                      ('Llamado pedagógico', record.attention),
+                    ],
+                    document: null,
+                    onReplace: null,
+                  ),
+                ] else ...[
+                  _StageTrack(record: record),
+                  const SizedBox(height: 18),
+                  _StageBlock(
+                    step: 1,
+                    title: 'Solicitud de apertura',
+                    done: true,
+                    rows: [
+                      ('Fecha de recibido', _formatDate(record.receivedAt)),
+                    ],
+                    document: record.requestDocument,
+                    onReplace: () =>
+                        _replaceDocument(record, DisciplinaryStage.solicitud),
+                  ),
+                  _StageBlock(
+                    step: 2,
+                    title: 'Citación a descargos',
+                    done: record.summonDocument != null,
+                    skipped: record.closedWithoutProcess,
+                    rows: [
+                      if (record.summonDeliveredAt != null)
+                        (
+                          'Entrega de la citación',
+                          _formatDate(record.summonDeliveredAt!),
                         ),
-                ),
-                _StageBlock(
-                  step: 3,
-                  title: 'Diligencia de descargos',
-                  done: record.hearingDocument != null,
-                  skipped: record.closedWithoutProcess,
-                  rows: [
-                    if (record.hearingHeldAt != null)
-                      (
-                        'Diligencia realizada',
-                        _formatDate(record.hearingHeldAt!),
-                      ),
-                    if (record.resultDeadline != null)
-                      (
-                        'Límite del resultado',
-                        _formatDate(record.resultDeadline!),
-                      ),
-                  ],
-                  document: record.hearingDocument,
-                  onReplace: record.hearingDocument == null
-                      ? null
-                      : () => _replaceDocument(
-                          record,
-                          DisciplinaryStage.diligencia,
+                      if (record.hearingDate != null)
+                        (
+                          'Fecha de la diligencia',
+                          _formatDate(record.hearingDate!),
                         ),
-                ),
-                _StageBlock(
-                  step: 4,
-                  title: record.closedWithoutProcess
-                      ? 'Cierre sin proceso'
-                      : 'Resultado y cierre',
-                  done: record.isClosed,
-                  rows: [
-                    if (record.sanction.isNotEmpty)
-                      (
-                        record.closedWithoutProcess ? 'Decisión' : 'Resultado',
-                        DisciplinarySanction.label(record.sanction),
-                      ),
-                    if (record.severity.isNotEmpty)
-                      ('Gravedad', DisciplinarySeverity.label(record.severity)),
-                    if (record.resultAt != null)
-                      (
-                        record.closedWithoutProcess
-                            ? 'Fecha del cierre'
-                            : 'Fecha del resultado',
-                        _formatDate(record.resultAt!),
-                      ),
-                  ],
-                  document: record.resultDocument,
-                  onReplace: record.resultDocument == null
-                      ? null
-                      : () => _replaceDocument(record, 'resultado'),
-                ),
+                    ],
+                    document: record.summonDocument,
+                    onReplace: record.summonDocument == null
+                        ? null
+                        : () => _replaceDocument(
+                            record,
+                            DisciplinaryStage.citacion,
+                          ),
+                  ),
+                  _StageBlock(
+                    step: 3,
+                    title: 'Diligencia de descargos',
+                    done: record.hearingDocument != null,
+                    skipped: record.closedWithoutProcess,
+                    rows: [
+                      if (record.hearingHeldAt != null)
+                        (
+                          'Diligencia realizada',
+                          _formatDate(record.hearingHeldAt!),
+                        ),
+                      if (record.resultDeadline != null)
+                        (
+                          'Límite del resultado',
+                          _formatDate(record.resultDeadline!),
+                        ),
+                    ],
+                    document: record.hearingDocument,
+                    onReplace: record.hearingDocument == null
+                        ? null
+                        : () => _replaceDocument(
+                            record,
+                            DisciplinaryStage.diligencia,
+                          ),
+                  ),
+                  _StageBlock(
+                    step: 4,
+                    title: record.closedWithoutProcess
+                        ? 'Cierre sin proceso'
+                        : 'Resultado y cierre',
+                    done: record.isClosed,
+                    rows: [
+                      if (record.sanction.isNotEmpty)
+                        (
+                          record.closedWithoutProcess
+                              ? 'Decisión'
+                              : 'Resultado',
+                          DisciplinarySanction.label(record.sanction),
+                        ),
+                      if (record.severity.isNotEmpty)
+                        (
+                          'Gravedad',
+                          DisciplinarySeverity.label(record.severity),
+                        ),
+                      if (record.resultAt != null)
+                        (
+                          record.closedWithoutProcess
+                              ? 'Fecha del cierre'
+                              : 'Fecha del resultado',
+                          _formatDate(record.resultAt!),
+                        ),
+                    ],
+                    document: record.resultDocument,
+                    onReplace: record.resultDocument == null
+                        ? null
+                        : () => _replaceDocument(record, 'resultado'),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 _RecordTimeline(service: _service, record: record),
               ],
@@ -1403,11 +1468,13 @@ class _PersonFolderHeader extends StatelessWidget {
   final DisciplinaryPerson person;
   final DisciplinaryMetrics metrics;
   final VoidCallback onCreate;
+  final VoidCallback onPedagogical;
 
   const _PersonFolderHeader({
     required this.person,
     required this.metrics,
     required this.onCreate,
+    required this.onPedagogical,
   });
 
   @override
@@ -1472,7 +1539,7 @@ class _PersonFolderHeader extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${metrics.total} proceso(s) conservado(s) en su carpeta',
+                      '${metrics.total} registro(s) conservado(s) en su carpeta',
                       style: const TextStyle(
                         color: Color(0xFFB9D4E5),
                         fontFamily: _font,
@@ -1484,15 +1551,32 @@ class _PersonFolderHeader extends StatelessWidget {
               ),
             ],
           );
-          final button = FilledButton.icon(
-            onPressed: onCreate,
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Nuevo proceso'),
-            style: FilledButton.styleFrom(
-              backgroundColor: _primary,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 14),
-            ),
+          final button = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: narrow
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.end,
+            children: [
+              FilledButton.icon(
+                onPressed: onPedagogical,
+                icon: const Icon(Icons.school_outlined),
+                label: const Text('Llamado pedagógico'),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                onPressed: onCreate,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Nuevo proceso'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 17,
+                    vertical: 14,
+                  ),
+                ),
+              ),
+            ],
           );
           return narrow
               ? Column(
@@ -1559,7 +1643,12 @@ class _RecordCard extends StatelessWidget {
                       color: color.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Icon(_stageIcon(record.stage), color: color),
+                    child: Icon(
+                      record.isPedagogical
+                          ? Icons.school_outlined
+                          : _stageIcon(record.stage),
+                      color: color,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1567,7 +1656,9 @@ class _RecordCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Proceso disciplinario',
+                          record.isPedagogical
+                              ? 'Llamado de atención pedagógico'
+                              : 'Proceso disciplinario',
                           style: const TextStyle(
                             fontFamily: _font,
                             fontWeight: FontWeight.w900,
@@ -1577,7 +1668,7 @@ class _RecordCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Solicitud recibida el '
+                          '${record.isPedagogical ? 'Registrado el ' : 'Solicitud recibida el '}'
                           '${_formatDate(record.receivedAt)}',
                           style: const TextStyle(
                             fontFamily: _font,
@@ -1593,14 +1684,23 @@ class _RecordCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              _StageTrack(record: record),
+              if (record.isPedagogical)
+                Text(
+                  record.reason,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                )
+              else
+                _StageTrack(record: record),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (record.isClosed) ...[
+                  if (record.isPedagogical)
+                    const _SmallTag(label: 'Orientación y mejora', color: _navy)
+                  else if (record.isClosed) ...[
                     _SmallTag(
                       label: DisciplinarySanction.label(record.sanction),
                       color: record.closedWithoutProcess ? _muted : _success,
@@ -2045,8 +2145,8 @@ class _EmptyFolderState extends StatelessWidget {
               ),
               SizedBox(height: 7),
               Text(
-                'Aquí verás la solicitud, la citación, la diligencia y el '
-                'resultado de cada proceso del colaborador.',
+                'Aquí verás los llamados pedagógicos y las etapas de cada '
+                'proceso disciplinario del colaborador.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontFamily: _font, color: _muted),
               ),
@@ -2076,7 +2176,7 @@ class _NoRecords extends StatelessWidget {
           const Icon(Icons.verified_user_outlined, size: 42, color: _primary),
           const SizedBox(height: 10),
           const Text(
-            'Sin procesos registrados',
+            'Sin registros para este filtro',
             style: TextStyle(
               fontFamily: _font,
               fontWeight: FontWeight.w900,
