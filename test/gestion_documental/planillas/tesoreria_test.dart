@@ -474,9 +474,9 @@ void main() {
   for (final ancho in [390.0, 768.0, 1024.0, 1366.0]) {
     for (final escala in [1.0, 2.0]) {
       testWidgets(
-        'todas las pestañas sin desbordes a $ancho y texto $escala en Android/iOS',
+        'todas las pestañas sin desbordes a $ancho y texto $escala en Web/Android/iOS',
         (tester) async {
-          for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+          for (final platform in [TargetPlatform.windows, TargetPlatform.android, TargetPlatform.iOS]) {
             await montar(
               tester,
               datos('desarrollador'),
@@ -514,6 +514,30 @@ void main() {
         },
       );
     }
+  }
+
+  for (final cantidad in [2, 25]) {
+    testWidgets('tablas ocupan el ancho también al paginar $cantidad registros', (tester) async {
+      final d = datos('tesoreria');
+      d['terceros'] = [for (var i = 0; i < cantidad; i++) tercero('90012345$i', 'PROVEEDOR $i')];
+      await montar(tester, d, ancho: 1920);
+      final tabla = find.byType(DataTable);
+      expect(tester.getSize(tabla).width, greaterThanOrEqualTo(1868));
+      if (cantidad > 20) {
+        await Scrollable.ensureVisible(tester.element(find.byTooltip('Página siguiente')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Página siguiente'));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(tabla).width, greaterThanOrEqualTo(1868));
+        expect(find.text('PROVEEDOR 24'), findsOneWidget);
+      }
+      final cuentas = find.descendant(of: find.byType(TabBar), matching: find.text('Cuentas por pagar'));
+      await tester.ensureVisible(cuentas);
+      await tester.tap(cuentas);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(DataTable).last).width, greaterThanOrEqualTo(1868));
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('la primera pestaña es Terceros y solo lista los que tienen datos de pago', (tester) async {

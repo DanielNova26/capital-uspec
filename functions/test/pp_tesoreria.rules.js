@@ -205,3 +205,49 @@ test('revocación y nueva concesión sin nivel no recuperan acceso', async () =>
   await db.doc('TBL_ROLES/A_general').update({enabled: false});
   assert.equal((await operar('gerencia', 'cargar')).puedeEditarPresupuesto, false);
 });
+
+
+test('RUT del expediente: bucket explícito, completar vacíos, errores por PDF y aislamiento por empresa', async () => {
+  const {PDFDocument, StandardFonts} = require('pdf-lib');
+  const docPdf = await PDFDocument.create(); const page = docPdf.addPage();
+  const font = await docPdf.embedFont(StandardFonts.Helvetica);
+  const lineas = ['Actualizacion 0 2', '141239919374', '9 0 0 1 2 3 4 5 6 8', 'Persona juridica 1',
+    'NOMBRE DEL RUT', 'COLOMBIA 1 6 9 Narino 5 2 Pasto 0 0 1', 'CL 1 2 3', 'rut@example.com', '3 0 0 1 2 3 4 5 6 7'];
+  lineas.forEach((text, i) => page.drawText(text, {x: 40, y: 740 - i * 20, size: 10, font}));
+  const pdf = Buffer.from(await docPdf.save());
+  const storage = admin.storage(); const original = storage.bucket;
+  const paths = [];
+  storage.bucket = (name) => {
+    assert.equal(name, 'integra360-94704.firebasestorage.app');
+    return {file: (ruta) => {
+      paths.push(ruta);
+      return {getMetadata: async () => [{size: pdf.length}], download: async () =>
+        [ruta.endsWith('imagen.pdf') ? Buffer.from('%PDF-1.7\n') : pdf]};
+    }};
+  };
+  try {
+    for (const [id, nit, ruta] of [['rut1', '900123456', 'ok.pdf'], ['rut2', '800197269', 'imagen.pdf'],
+      ['rut3', '890903938', 'ajeno.pdf'], ['rut4', '901368212', 'mismatch.pdf']]) {
+      await db.doc('TBL_COMPRAS_PROVEEDORES/' + id).set({empresaId, nit, razonSocial: 'NOMBRE CONSERVADO',
+        documentos: {rut: {path: 'compras/' + (id === 'rut3' ? 'B' : empresaId) + '/' + ruta}}});
+    }
+    await db.doc('TBL_PAGOS_BENEFICIARIOS/A_900123456').set({empresaId, nit: '900123456',
+      email: 'conservar@example.com', direccion: 'DIRECCION CONSERVADA'});
+    await db.doc('TBL_PAGOS_BENEFICIARIOS_CUENTA/A_900123456').set({empresaId, numeroCuenta: '123456'});
+    const r = await operar('tesoreria', 'completarDesdeRut', {documentos: ['900123456', '800197269', '890903938', '901368212']});
+    assert.equal(r.completados, 1);
+    assert.match(r.resultados[1].error, /no contiene texto/);
+    assert.match(r.resultados[2].error, /no pertenece a esta empresa/);
+    assert.match(r.resultados[3].error, /otro documento/);
+    const prov = await leer('TBL_COMPRAS_PROVEEDORES/rut1');
+    assert.equal(prov.razonSocial, 'NOMBRE CONSERVADO'); assert.equal(prov.ciudad, 'Pasto');
+    assert.equal(prov.direccion, 'CL 1 2 3'); assert.equal(prov.telefono, '3001234567');
+    const benef = await leer('TBL_PAGOS_BENEFICIARIOS/A_900123456');
+    assert.equal(benef.email, 'conservar@example.com'); assert.equal(benef.direccion, 'DIRECCION CONSERVADA');
+    assert.equal((await leer('TBL_PAGOS_BENEFICIARIOS_CUENTA/A_900123456')).numeroCuenta, '123456');
+    assert.equal((await leer('TBL_COMPRAS_PROVEEDORES/rut4')).direccion, undefined);
+    assert.equal(paths.some((p) => p.includes('/B/')), false);
+    await assert.rejects(operar('auditoria', 'completarDesdeRut', {documentos: ['900123456']}), /no permite/);
+    await assert.rejects(operar('tesoreria', 'leerRut', {documento: '900123456'}, 'B'), /no permite/);
+  } finally { storage.bucket = original; }
+});

@@ -8,6 +8,7 @@ import 'package:todo/gestion_documental/gd_service.dart';
 import 'package:todo/gestion_documental/planillas/pp_dashboard_screen.dart';
 import 'package:todo/gestion_documental/planillas/pp_models.dart';
 import 'package:todo/gestion_documental/planillas/pp_service.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_screen.dart';
 
 import '../../support/memory_firestore.dart';
 
@@ -56,6 +57,57 @@ PpPlanilla _planilla(String nombre, PpEstado estado, {DateTime? firma}) =>
     );
 
 void main() {
+  for (final (ancho, plataforma) in [
+    (390.0, TargetPlatform.android),
+    (390.0, TargetPlatform.iOS),
+    (768.0, TargetPlatform.windows),
+    (1024.0, TargetPlatform.windows),
+    (1366.0, TargetPlatform.windows),
+  ]) {
+    testWidgets('Firmas integrada conserva una identidad y usa Terceros a $ancho ($plataforma)', (tester) async {
+      final db = MemoryFirestore();
+      db.documents['TBL_USUARIOS/admin'] = {'empresaId': 'A', 'rolPlanillas': 'admin_doc'};
+      addTearDown(db.close);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(ancho, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      var abiertas = 0;
+      void identidad() => abiertas++;
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(platform: plataforma),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.6)),
+          child: child!,
+        ),
+        home: TesoreriaWorkspace(
+          empresaId: 'A',
+          data: const {'empresaNombre': 'Empresa de prueba', 'nivel': 'tesoreria'},
+          onOperate: (_, [d = const {}]) async => {},
+          onReload: () async {},
+          onOpenIdentity: identidad,
+          firmasBuilder: (_) => PpDashboardScreen(
+            userId: 'admin', empresaId: 'A', embedded: true,
+            firestore: db, service: _PlanillasService([]), onOpenIdentity: identidad,
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final firmas = find.descendant(of: find.byType(TabBar), matching: find.text('Firmas'));
+      await tester.ensureVisible(firmas);
+      await tester.tap(firmas);
+      await tester.pumpAndSettle();
+      expect(find.text('Firmas de planillas'), findsOneWidget);
+      expect(find.text('BENEFICIARIOS'), findsNothing);
+      expect(find.byTooltip('Beneficiarios'), findsNothing);
+      expect(find.text('MI IDENTIDAD DIGITAL'), findsNothing);
+      expect(find.byTooltip('Mi identidad digital'), findsOneWidget);
+      await tester.tap(find.byTooltip('Mi identidad digital'));
+      expect(abiertas, 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final (ancho, plataforma, escala) in [
     (390.0, TargetPlatform.android, 2.0),
     (390.0, TargetPlatform.iOS, 2.0),

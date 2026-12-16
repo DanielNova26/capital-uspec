@@ -66,7 +66,9 @@ const documentoTercero = (v, tipo = "NIT") => {
 const idDe = (...valores) => (0, security_policy_1.sha256)(JSON.stringify(valores));
 const ultimos4 = (s) => s.length <= 4 ? "••••" : `${"•".repeat(Math.min(8, s.length - 4))}${s.slice(-4)}`;
 const ts = () => admin.firestore.FieldValue.serverTimestamp();
-const bucket = () => admin.storage().bucket();
+// Algunos despliegues inicializan Admin sin storageBucket. Usar el mismo
+// bucket que los clientes; no deducir un .appspot.com que este proyecto no usa.
+const bucket = () => admin.storage().bucket(admin.app().options.storageBucket || "integra360-94704.firebasestorage.app");
 function pdfDesdeBase64(v) {
     (0, pp_tesoreria_policy_1.validarTesoreria)(typeof v === "string" && v.length > 100 && v.length <= 8000000, "Sube el RUT en PDF (máximo 6 MB).");
     const pdf = Buffer.from(v, "base64");
@@ -136,13 +138,18 @@ async function completarDesdeRut(db, userId, empresaId, d) {
     for (const documento of new Set(d.documentos.map((x) => String(x ?? "").trim()))) {
         try {
             const rut = await leerRutExpediente(db, empresaId, { documento });
-            (0, pp_tesoreria_policy_1.validarTesoreria)(!rut.documento || rut.documento === documento, `El RUT del expediente es de otro documento (${rut.documento}).`);
+            (0, pp_tesoreria_policy_1.validarTesoreria)(rut.textoLeido, "El PDF del RUT no contiene texto legible: completa los datos a mano o carga el PDF original de la DIAN.");
+            (0, pp_tesoreria_policy_1.validarTesoreria)(rut.documento, "No se pudo identificar el documento del RUT con un DV válido. Revísalo individualmente antes de guardar.");
+            (0, pp_tesoreria_policy_1.validarTesoreria)(rut.documento === documento, `El RUT del expediente es de otro documento (${rut.documento}).`);
             const campos = await db.runTransaction(async (tx) => {
+                await verificarAcceso(tx, db, userId, empresaId, "completarDesdeRut");
                 const pRef = db.collection(PROVEEDORES).doc(String(rut.proveedorId));
                 const bRef = db.collection(BENEFICIARIOS).doc(`${empresaId}_${documento}`);
                 const [ps, bs] = await Promise.all([tx.get(pRef), tx.get(bRef)]);
                 const prov = ps.data() ?? {};
                 const benef = bs.data();
+                (0, pp_tesoreria_policy_1.validarTesoreria)(prov.empresaId === empresaId && prov.nit === documento, "El proveedor cambió de empresa o documento. Recarga antes de continuar.");
+                (0, pp_tesoreria_policy_1.validarTesoreria)(!benef || benef.empresaId === empresaId, "El beneficiario no pertenece a esta empresa.");
                 const vacio = (v) => !String(v ?? "").trim();
                 const cp = {};
                 const cb = {};

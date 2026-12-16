@@ -112,7 +112,9 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
         .data();
     final rol = resolvePpPlanillasRole(user, widget.empresaId);
     if (rol == null || !PpRoles.puedeEjecutar('confirmar_carga', rol)) {
-      throw StateError('Tu rol de Planillas no permite generar el PDF para firma.');
+      throw StateError(
+        'Tu rol de Planillas no permite generar el PDF para firma.',
+      );
     }
     final nombreActor = '${user?['nombres'] ?? user?['nombre'] ?? ''}'.trim();
     final terceros = {
@@ -199,7 +201,6 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
         firmasBuilder: (_) => PpDashboardScreen(
           userId: widget.userId,
           empresaId: widget.empresaId,
-          onOpenIdentity: widget.onOpenIdentity,
           embedded: true,
         ),
       );
@@ -224,7 +225,10 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
-                    Text(mensajeErrorTesoreria(_error!), textAlign: TextAlign.center),
+                    Text(
+                      mensajeErrorTesoreria(_error!),
+                      textAlign: TextAlign.center,
+                    ),
                     const SizedBox(height: 12),
                     TextButton(
                       onPressed: () {
@@ -279,7 +283,11 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
   late final List<_Pestana> _pestanas = [
     const _Pestana('terceros', 'Terceros', Icons.people_alt_outlined),
     const _Pestana('conceptos', 'Conceptos', Icons.category_outlined),
-    const _Pestana('presupuesto', 'Presupuesto', Icons.account_balance_wallet_outlined),
+    const _Pestana(
+      'presupuesto',
+      'Presupuesto',
+      Icons.account_balance_wallet_outlined,
+    ),
     const _Pestana('cuentas', 'Cuentas por pagar', Icons.receipt_long_outlined),
     const _Pestana('planillas', 'Planillas', Icons.playlist_add_check),
     if (widget.firmasBuilder != null)
@@ -321,8 +329,10 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
     }
   }
 
-  Future<TesoreriaDato> _operar(String accion, [TesoreriaDato datos = const {}]) =>
-      widget.onOperate(accion, datos);
+  Future<TesoreriaDato> _operar(
+    String accion, [
+    TesoreriaDato datos = const {},
+  ]) => widget.onOperate(accion, datos);
 
   @override
   Widget build(BuildContext context) {
@@ -331,96 +341,118 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
       data: widget.data,
       operar: _operar,
       recargar: _recargar,
-      generarPdfFirma: widget.data['puedeOperar'] == true ? widget.generarPdfFirma : null,
+      generarPdfFirma: widget.data['puedeOperar'] == true
+          ? widget.generarPdfFirma
+          : null,
     );
     Widget pestana(_Pestana p) => _MantenerVivo(
       child: switch (p.clave) {
         'terceros' => TercerosTab(ctx: ctx),
         'conceptos' => ConceptosTab(ctx: ctx),
         'presupuesto' => PresupuestoTab(ctx: ctx),
-        'cuentas' => CuentasTab(ctx: ctx, onIrPlanillas: () => _irA('planillas')),
-        'planillas' => PlanillasTab(ctx: ctx, onVerFirmas: () => _irA('firmas')),
+        'cuentas' => CuentasTab(
+          ctx: ctx,
+          onIrPlanillas: () => _irA('planillas'),
+        ),
+        'planillas' => PlanillasTab(
+          ctx: ctx,
+          onVerFirmas: () => _irA('firmas'),
+        ),
         'firmas' => widget.firmasBuilder!(context),
         _ => ResumenTab(ctx: ctx, irA: _irA),
       },
     );
     final escala = MediaQuery.textScalerOf(context);
     final altoTitulo = escala.scale(17) * 1.25 + escala.scale(12) * 1.4 + 16;
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: altoTitulo > kToolbarHeight ? altoTitulo : kToolbarHeight,
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              ctx.empresaNombre.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
-            ),
-            Text(
-              'Tesorería',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-          ],
-        ),
-        actions: [
-          if (widget.onOpenIdentity != null)
-            IconButton(
-              tooltip: 'Mi identidad digital',
-              onPressed: widget.onOpenIdentity,
-              icon: const Icon(Icons.draw_outlined),
-            ),
-          IconButton(
-            tooltip: 'Actualizar',
-            onPressed: _recargando
-                ? null
-                : () => _recargar().catchError((Object e) {
-                    if (context.mounted) {
-                      avisoTesoreria(context, mensajeErrorTesoreria(e), error: true);
-                    }
-                  }),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(kTextTabBarHeight + 4),
-          child: Column(
+    return Theme(
+      data: temaTesoreria(Theme.of(context)),
+      child: Scaffold(
+        appBar: AppBar(
+          toolbarHeight: altoTitulo > kToolbarHeight
+              ? altoTitulo
+              : kToolbarHeight,
+          title: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TabBar(
-                controller: _tabs,
-                isScrollable: true,
-                tabAlignment: TabAlignment.start,
-                tabs: [
-                  for (final p in _pestanas)
-                    Tab(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(p.icono, size: 18),
-                          const SizedBox(width: 6),
-                          Text(p.titulo),
-                        ],
-                      ),
-                    ),
-                ],
+              Text(
+                ctx.empresaNombre.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 17,
+                ),
               ),
-              SizedBox(
-                height: 4,
-                child: _recargando ? const LinearProgressIndicator() : null,
+              Text(
+                'Tesorería',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: const Color(0xFF64748B),
+                ),
               ),
             ],
           ),
+          actions: [
+            if (widget.onOpenIdentity != null)
+              IconButton(
+                tooltip: 'Mi identidad digital',
+                onPressed: widget.onOpenIdentity,
+                icon: const Icon(Icons.draw_outlined),
+              ),
+            IconButton(
+              tooltip: 'Actualizar',
+              onPressed: _recargando
+                  ? null
+                  : () => _recargar().catchError((Object e) {
+                      if (context.mounted) {
+                        avisoTesoreria(
+                          context,
+                          mensajeErrorTesoreria(e),
+                          error: true,
+                        );
+                      }
+                    }),
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(kTextTabBarHeight + 4),
+            child: Column(
+              children: [
+                TabBar(
+                  controller: _tabs,
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  tabs: [
+                    for (final p in _pestanas)
+                      Tab(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(p.icono, size: 18),
+                            const SizedBox(width: 6),
+                            Text(p.titulo),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                SizedBox(
+                  height: 4,
+                  child: _recargando ? const LinearProgressIndicator() : null,
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
-      body: SafeArea(
-        top: false,
-        child: TabBarView(
-          controller: _tabs,
-          // Las tablas se desplazan de lado: deslizar no cambia de pestaña.
-          physics: const NeverScrollableScrollPhysics(),
-          children: [for (final p in _pestanas) pestana(p)],
+        body: SafeArea(
+          top: false,
+          child: TabBarView(
+            controller: _tabs,
+            // Las tablas se desplazan de lado: deslizar no cambia de pestaña.
+            physics: const NeverScrollableScrollPhysics(),
+            children: [for (final p in _pestanas) pestana(p)],
+          ),
         ),
       ),
     );

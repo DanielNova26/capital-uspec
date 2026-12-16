@@ -115,8 +115,9 @@ class _TercerosTabState extends State<TercerosTab> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Los RUT escaneados o en imagen no tienen texto: completa esos '
-                  'terceros a mano o sube el RUT en PDF de la DIAN.',
+                  'No se pudieron completar los terceros indicados. Revisa el '
+                  'motivo de cada uno y vuelve a intentar. Si el PDF no tiene '
+                  'texto, completa sus datos a mano o carga el PDF de la DIAN.',
                 ),
                 const SizedBox(height: 8),
                 for (final e in errores.take(30)) Text('· $e', style: Theme.of(dctx).textTheme.bodySmall),
@@ -200,6 +201,29 @@ class _TercerosTabState extends State<TercerosTab> {
               ],
             ),
             const SizedBox(height: 16),
+            if (amplia) ...[
+              FilaKpi([
+                KpiTesoreria(
+                  titulo: 'Listos para pago',
+                  valor:
+                      '${todos.where((t) => t['conDatosPago'] == true && ((t['faltantes'] as List?) ?? []).isEmpty).length}',
+                  color: const Color(0xFF047857),
+                  icono: Icons.verified_outlined,
+                ),
+                KpiTesoreria(
+                  titulo: 'Datos de pago por completar',
+                  valor: '${conteo[FiltroTerceros.porCompletar]}',
+                  color: const Color(0xFFB45309),
+                  icono: Icons.person_search_outlined,
+                ),
+                KpiTesoreria(
+                  titulo: 'Con RUT para completar datos',
+                  valor: '${_conRutPorCompletar.length}',
+                  icono: Icons.document_scanner_outlined,
+                ),
+              ]),
+              const SizedBox(height: 16),
+            ],
             Wrap(
               spacing: 8,
               runSpacing: 8,

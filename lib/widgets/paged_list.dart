@@ -125,12 +125,14 @@ class PagerBar extends StatelessWidget {
 /// propiedades tal como venían.
 class PagedDataTable extends StatefulWidget {
   final DataTable tabla;
+  final double minWidth;
   final int pageSize;
   final String etiqueta;
 
   const PagedDataTable({
     super.key,
     required this.tabla,
+    this.minWidth = 0,
     this.pageSize = kPageSize,
     this.etiqueta = 'filas',
   });
@@ -150,29 +152,32 @@ class _PagedDataTableState extends State<PagedDataTable> {
     final page = _page.clamp(0, maxPage < 0 ? 0 : maxPage);
     final visibles = pageOf(t.rows, page, pageSize: widget.pageSize);
 
-    final tabla = DataTable(
-      key: t.key,
-      columns: t.columns,
-      sortColumnIndex: t.sortColumnIndex,
-      sortAscending: t.sortAscending,
-      onSelectAll: t.onSelectAll,
-      decoration: t.decoration,
-      dataRowColor: t.dataRowColor,
-      dataRowMinHeight: t.dataRowMinHeight,
-      dataRowMaxHeight: t.dataRowMaxHeight,
-      dataTextStyle: t.dataTextStyle,
-      headingRowColor: t.headingRowColor,
-      headingRowHeight: t.headingRowHeight,
-      headingTextStyle: t.headingTextStyle,
-      horizontalMargin: t.horizontalMargin,
-      columnSpacing: t.columnSpacing,
-      showCheckboxColumn: t.showCheckboxColumn,
-      showBottomBorder: t.showBottomBorder,
-      dividerThickness: t.dividerThickness,
-      rows: visibles,
-      checkboxHorizontalMargin: t.checkboxHorizontalMargin,
-      border: t.border,
-      clipBehavior: t.clipBehavior,
+    final tabla = ConstrainedBox(
+      constraints: BoxConstraints(minWidth: widget.minWidth),
+      child: DataTable(
+        key: t.key,
+        columns: t.columns,
+        sortColumnIndex: t.sortColumnIndex,
+        sortAscending: t.sortAscending,
+        onSelectAll: t.onSelectAll,
+        decoration: t.decoration,
+        dataRowColor: t.dataRowColor,
+        dataRowMinHeight: t.dataRowMinHeight,
+        dataRowMaxHeight: t.dataRowMaxHeight,
+        dataTextStyle: t.dataTextStyle,
+        headingRowColor: t.headingRowColor,
+        headingRowHeight: t.headingRowHeight,
+        headingTextStyle: t.headingTextStyle,
+        horizontalMargin: t.horizontalMargin,
+        columnSpacing: t.columnSpacing,
+        showCheckboxColumn: t.showCheckboxColumn,
+        showBottomBorder: t.showBottomBorder,
+        dividerThickness: t.dividerThickness,
+        rows: visibles,
+        checkboxHorizontalMargin: t.checkboxHorizontalMargin,
+        border: t.border,
+        clipBehavior: t.clipBehavior,
+      ),
     );
 
     if (total <= widget.pageSize) return tabla;

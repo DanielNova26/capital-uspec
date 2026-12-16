@@ -272,3 +272,35 @@ test('aviso de pago con abono, retenciones y anticipo; variables de la plantilla
   assert.deepEqual(v, {empresa: 'UNIÓN TEMPORAL ALFA', periodo: 'diciembre 2026', corte: '15/12/2026',
     entradas: '$ 19.039.000', salidas: '$ 20.000.000', resultado: 'Déficit $ 961.000'});
 });
+
+
+test('RUT DIAN: NIT del encabezado, ubicación de residencia y primer teléfono; sin números de otras páginas', () => {
+  const {interpretarRut} = require('../lib/pp_rut');
+  const cabecera = ['Actualización 0 2', '141239919374', '9 0 0 1 2 3 4 5 6 8',
+    'Impuestos de Bogotá 3 2', 'Persona jurídica 1', 'PROVEEDOR DE PRUEBA S.A.S.',
+    'COLOMBIA 1 6 9 Bogotá D.C. 1 1 Bogotá, D.C. 0 0 1', 'CARRERA 41 A 38 A 09',
+    'proveedor@example.com', '1 1 1 0 0 1 3 5 0 3 7 3 9 7 4 2',
+    '4 7 2 9 2 0 2 4 0 7', 'Fecha generación documento PDF: hoy', '901368212 - 3'];
+  assert.deepEqual(interpretarRut(cabecera.join('\n')), {tipoDocumento: 'NIT', documento: '900123456', dv: '8',
+    razonSocial: 'PROVEEDOR DE PRUEBA S.A.S.', direccion: 'CARRERA 41 A 38 A 09', ciudad: 'Bogotá, D.C.',
+    telefono: '3503739742', correo: 'proveedor@example.com'});
+  const natural = ['Actualización 0 2', '141239919374', '9 0 0 1 2 3 4 5 6 8',
+    'Persona natural o sucesión ilíquida 2 Cédula de Ciudadanía 1 3 9 0 0 1 2 3 4 5 6',
+    'COLOMBIA 1 6 9 Santander 6 8 Bucaramanga 0 0 1', 'APELLIDO NOMBRE', 'MI COMERCIO',
+    'COLOMBIA 1 6 9 Boyacá 1 5 Duitama 2 3 8', 'CL 9 21 36', 'persona@example.com',
+    '3 2 0 2 1 1 6 2 4 2 3 1 1 2 8 2 4 3 3 4'].join('\n');
+  const d = interpretarRut(natural);
+  assert.equal(d.documento, '900123456'); assert.equal(d.tipoDocumento, 'CC'); assert.equal(d.dv, '0');
+  assert.equal(d.razonSocial, 'APELLIDO NOMBRE'); assert.equal(d.ciudad, 'Duitama'); assert.equal(d.telefono, '3202116242');
+  assert.equal(interpretarRut('Teléfono 901368212 - 3').documento, '');
+  assert.equal(interpretarRut('Formulario 901368212 - 3').documento, '');
+});
+
+test('RUT escaneado: ignora imágenes con DecodeParms anidado y metadatos de idioma', () => {
+  const {leerRutPdf} = require('../lib/pp_rut');
+  const contenido = 'BT (NIT 901368212 - 3 correo@example.com) Tj ET';
+  const pdf = Buffer.from('%PDF-1.7\n1 0 obj\n<< /Subtype /Image /DecodeParms << /Predictor 1 >> >>\nstream\n' +
+    contenido + '\nendstream\nendobj\n2 0 obj\n<< >>\nstream\n/Lang (es-CO) BT ET /Lang (es-CO)\nendstream\nendobj', 'latin1');
+  const d = leerRutPdf(pdf);
+  assert.equal(d.textoLeido, false); assert.equal(d.documento, ''); assert.equal(d.correo, '');
+});

@@ -45,7 +45,10 @@ const documentoTercero = (v: unknown, tipo = "NIT"): string => {
 const idDe = (...valores: string[]) => sha256(JSON.stringify(valores));
 const ultimos4 = (s: string) => s.length <= 4 ? "••••" : `${"•".repeat(Math.min(8, s.length - 4))}${s.slice(-4)}`;
 const ts = () => admin.firestore.FieldValue.serverTimestamp();
-const bucket = () => admin.storage().bucket();
+// Algunos despliegues inicializan Admin sin storageBucket. Usar el mismo
+// bucket que los clientes; no deducir un .appspot.com que este proyecto no usa.
+const bucket = () => admin.storage().bucket(
+  admin.app().options.storageBucket || "integra360-94704.firebasestorage.app");
 
 function pdfDesdeBase64(v: unknown): Buffer {
   exigir(typeof v === "string" && v.length > 100 && v.length <= 8_000_000, "Sube el RUT en PDF (máximo 6 MB).");
@@ -121,13 +124,19 @@ async function completarDesdeRut(db: FirebaseFirestore.Firestore, userId: string
   for (const documento of new Set<string>(d.documentos.map((x: unknown) => String(x ?? "").trim()))) {
     try {
       const rut = await leerRutExpediente(db, empresaId, {documento});
-      exigir(!rut.documento || rut.documento === documento, `El RUT del expediente es de otro documento (${rut.documento}).`);
+      exigir(rut.textoLeido, "El PDF del RUT no contiene texto legible: completa los datos a mano o carga el PDF original de la DIAN.");
+      exigir(rut.documento, "No se pudo identificar el documento del RUT con un DV válido. Revísalo individualmente antes de guardar.");
+      exigir(rut.documento === documento, `El RUT del expediente es de otro documento (${rut.documento}).`);
       const campos = await db.runTransaction(async (tx) => {
+        await verificarAcceso(tx, db, userId, empresaId, "completarDesdeRut");
         const pRef = db.collection(PROVEEDORES).doc(String(rut.proveedorId));
         const bRef = db.collection(BENEFICIARIOS).doc(`${empresaId}_${documento}`);
         const [ps, bs] = await Promise.all([tx.get(pRef), tx.get(bRef)]);
         const prov = ps.data() ?? {};
         const benef = bs.data();
+        exigir(prov.empresaId === empresaId && prov.nit === documento,
+          "El proveedor cambió de empresa o documento. Recarga antes de continuar.");
+        exigir(!benef || benef.empresaId === empresaId, "El beneficiario no pertenece a esta empresa.");
         const vacio = (v: unknown) => !String(v ?? "").trim();
         const cp: Dato = {};
         const cb: Dato = {};

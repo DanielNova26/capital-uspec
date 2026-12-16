@@ -120,8 +120,10 @@ function flujosPdf(pdf) {
         desde = i + 6;
         if (raw.slice(i - 3, i) === "end")
             continue;
-        const dictIni = raw.lastIndexOf("<<", i);
-        const dict = dictIni >= 0 ? raw.slice(dictIni, i) : "";
+        // /DecodeParms puede tener diccionarios anidados. El último << no es
+        // necesariamente el inicio del objeto y ocultaba /Subtype /Image.
+        const dictIni = raw.lastIndexOf(" obj", i);
+        const dict = dictIni >= 0 ? raw.slice(dictIni + 4, i) : "";
         let ini = i + 6;
         if (raw[ini] === "\r")
             ini++;
@@ -136,7 +138,7 @@ function flujosPdf(pdf) {
             continue;
         try {
             const datos = /\/FlateDecode/.test(dict)
-                ? zlib.inflateSync(bytes, { finishFlush: zlib.constants.Z_SYNC_FLUSH })
+                ? zlib.inflateSync(bytes, { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: 16000000 })
                 : bytes;
             flujos.push(datos.toString("latin1"));
         }
@@ -189,14 +191,27 @@ function textoPdf(pdf) {
         const re = /\((?:\\.|[^\\)])*\)|<[0-9a-fA-F\s]*>|\[|\]|-?\d*\.?\d+|[A-Za-z'"*]+|\S/g;
         let enArreglo = false;
         let partes = "";
+        let enTexto = false;
+        let literal = "";
         for (const m of f.matchAll(re)) {
             const t = m[0];
+            if (t === "BT") {
+                enTexto = true;
+                continue;
+            }
+            if (t === "ET") {
+                enTexto = false;
+                linea += " ";
+                continue;
+            }
+            if (!enTexto)
+                continue;
             if (t.startsWith("(")) {
                 const s = decodificarLiteral(t.slice(1, -1));
                 if (enArreglo)
                     partes += s;
                 else
-                    linea += s;
+                    literal = s;
                 continue;
             }
             if (t.startsWith("<") && t !== "<") {
@@ -204,7 +219,7 @@ function textoPdf(pdf) {
                 if (enArreglo)
                     partes += s;
                 else
-                    linea += s;
+                    literal = s;
                 continue;
             }
             if (t === "[") {
@@ -229,6 +244,10 @@ function textoPdf(pdf) {
                 linea += partes;
                 partes = "";
             }
+            else if (t === "Tj") {
+                linea += literal;
+                literal = "";
+            }
             else if (t === "Tm") {
                 const ny = nums[nums.length - 1];
                 if (y !== null && Math.abs(ny - y) > 2)
@@ -249,9 +268,10 @@ function textoPdf(pdf) {
             }
             else if (t === "T*" || t === "'" || t === "\"") {
                 emitir();
-            }
-            else if (t === "ET") {
-                linea += " ";
+                if (t !== "T*") {
+                    linea += literal;
+                    literal = "";
+                }
             }
             nums.length = 0;
         }
@@ -276,35 +296,62 @@ function despuesDe(lineas, etiqueta) {
 }
 // Interpreta el texto del RUT. Solo devuelve un NIT si su DV coincide.
 function interpretarRut(texto) {
-    const lineas = texto.split("\n").map((l) => l.trim()).filter(Boolean);
-    const plano = texto.replace(/\s+/g, " ");
+    // Las páginas siguientes tienen representantes, teléfonos y otros NIT.
+    // Solo la identificación y ubicación de la primera página son del tercero.
+    const primeraPagina = texto.split(/Fecha generaci[oó]n documento PDF/i)[0];
+    const lineas = primeraPagina.split("\n").map((l) => l.trim()).filter(Boolean);
+    const plano = primeraPagina.replace(/\s+/g, " ");
     const correo = (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.exec(plano)?.[0] ?? "").toLowerCase();
+    const persona = lineas.findIndex((l) => /^Persona (juridica|natural)/i.test(sinTildes(l)));
+    const juridica = persona >= 0 && /juridica/i.test(sinTildes(lineas[persona]));
+    const ciudadDe = (l) => /^COLOMBIA\s+1\s*6\s*9\s+.+?\s+\d\s*\d\s+(.+?)\s+\d\s*\d\s*\d$/i.exec(l)?.[1] ?? "";
+    const ubicacion = lineas.reduce((ultimo, l, i) => ciudadDe(l) ? i : ultimo, -1);
     let documento = "";
     let dv = "";
-    // Dígitos sueltos o separados por espacios ("9 0 0 1 2 3 4 5 6 7"), seguidos del DV.
-    for (const m of plano.matchAll(/(?:\d[ ]?){6,10}\s*[- ]\s*\d(?!\d)/g)) {
-        const digitos = m[0].replace(/\D/g, "");
-        const n = digitos.slice(0, -1);
-        const d = digitos.slice(-1);
-        if (n.length >= 6 && n.length <= 10 && (0, pp_tesoreria_policy_1.digitoVerificacionNit)(n) === d) {
+    // Nunca buscar subcadenas numéricas en todo el formulario: un teléfono o
+    // una fecha pueden coincidir casualmente con el DV. El NIT ocupa su renglón
+    // completo y, en el formulario DIAN, está antes del tipo de contribuyente.
+    for (let i = 0; i < lineas.length; i++) {
+        const linea = lineas[i].replace(/^NIT\s*:?\s*/i, "");
+        const m = /^(\d[\d ]*\d)\s*[- ]\s*(\d)$/.exec(linea);
+        if (!m || (!linea.includes("-") && !(persona >= 0 && i < persona)))
+            continue;
+        const n = m[1].replace(/\s/g, "");
+        if (n.length >= 6 && n.length <= 10 && (0, pp_tesoreria_policy_1.digitoVerificacionNit)(n) === m[2]) {
             documento = n;
-            dv = d;
+            dv = m[2];
             break;
         }
     }
     const razon = despuesDe(lineas, /raz[o]n social/i);
     const nombres = [/primer apellido/i, /segundo apellido/i, /primer nombre/i, /otros nombres/i]
         .map((r) => despuesDe(lineas, r)).filter((v) => v && !/apellido|nombre/i.test(sinTildes(v)));
-    const razonSocial = (razon && !/^\d+\./.test(razon) ? razon : nombres.join(" ")).slice(0, 160);
-    const direccion = despuesDe(lineas, /direcci[o]n principal/i).slice(0, 160);
-    const ciudad = despuesDe(lineas, /ciudad\s*\/?\s*municipio/i).replace(/\d+/g, "").trim().slice(0, 80);
+    // La plantilla DIAN guarda las etiquetas en un XObject distinto de los
+    // valores. El orden de sus renglones de datos se conserva al extraerlos.
+    const nacimiento = persona >= 0 ? lineas.findIndex((l, i) => i > persona && !!ciudadDe(l)) : -1;
+    const nombreDian = persona < 0 ? "" : juridica ? lineas[persona + 1] :
+        nacimiento >= 0 ? lineas[nacimiento + 1] : "";
+    const razonSocial = (nombreDian || (razon && !/^\d+\./.test(razon) ? razon : nombres.join(" "))).slice(0, 160);
+    const direccion = (persona >= 0 && ubicacion >= 0 ? lineas[ubicacion + 1] ?? "" :
+        despuesDe(lineas, /direcci[o]n principal/i)).slice(0, 160);
+    const ciudad = (persona >= 0 && ubicacion >= 0 ? ciudadDe(lineas[ubicacion]) :
+        despuesDe(lineas, /ciudad\s*\/?\s*municipio/i).replace(/\d+/g, "").trim()).slice(0, 80);
     const compacto = sinTildes(plano).replace(/(\d) (?=\d)/g, "$1");
-    const telefono = /telefono\s*1?\D{0,20}?(3\d{9}|60\d{8}|\d{7,10})(?!\d)/i.exec(compacto)?.[1] ??
-        /(?<!\d)(3\d{9}|60\d{8})(?!\d)/.exec(compacto)?.[1] ?? "";
+    // El renglón inmediatamente posterior al correo contiene código postal
+    // (opcional, seis dígitos) y teléfonos 1/2. No leer las actividades económicas.
+    const correoIx = lineas.findIndex((l) => correo && l.toLowerCase().includes(correo));
+    const telefonos = persona >= 0 && correoIx >= 0 && /^[\d ]+$/.test(lineas[correoIx + 1] ?? "") ?
+        lineas[correoIx + 1].replace(/\s/g, "") : "";
+    const sinPostal = [16, 26].includes(telefonos.length) ? telefonos.slice(6) : telefonos;
+    const telefonoDian = [10, 20].includes(sinPostal.length) ? sinPostal.slice(0, 10) :
+        [7, 14].includes(sinPostal.length) ? sinPostal.slice(0, 7) : "";
+    const telefono = telefonoDian || /telefono\s*1?\D{0,20}?(3\d{9}|60\d{8}|\d{7,10})(?!\d)/i.exec(compacto)?.[1] || "";
+    const tipoDocumento = documento ? persona >= 0 ? juridica ? "NIT" :
+        /extranjer/i.test(lineas[persona]) ? "CE" : "CC" : razon ? "NIT" : "CC" : "";
     return {
-        tipoDocumento: documento && razon ? "NIT" : documento ? "CC" : "",
+        tipoDocumento,
         documento,
-        dv: documento && razon ? dv : documento ? "0" : "",
+        dv: tipoDocumento === "NIT" ? dv : documento ? "0" : "",
         razonSocial,
         direccion,
         ciudad,

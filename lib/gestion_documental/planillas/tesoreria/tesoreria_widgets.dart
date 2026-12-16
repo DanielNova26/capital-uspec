@@ -7,8 +7,92 @@
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 
+import '../../../widgets/paged_list.dart';
+import '../../widgets/gd_ui_widgets.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_service.dart';
+
+/// La cabecera, las bandejas de firmas y la operación comparten la paleta
+/// documental. El tema queda limitado a este espacio de trabajo.
+ThemeData temaTesoreria(ThemeData base) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: GdPalette.accent,
+    primary: const Color(0xFF2563EB),
+    onPrimary: Colors.white,
+    primaryContainer: const Color(0xFFDBEAFE),
+    onPrimaryContainer: const Color(0xFF1E40AF),
+    secondaryContainer: const Color(0xFFDBEAFE),
+    surface: GdPalette.surface,
+    onSurface: GdPalette.primary,
+    outline: GdPalette.muted,
+    outlineVariant: GdPalette.border,
+  );
+  final borde = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+  return base.copyWith(
+    colorScheme: scheme,
+    scaffoldBackgroundColor: GdPalette.background,
+    textTheme: base.textTheme.apply(
+      bodyColor: GdPalette.primary,
+      displayColor: GdPalette.primary,
+    ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: GdPalette.surface,
+      foregroundColor: GdPalette.primary,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: scheme.primary,
+      unselectedLabelColor: GdPalette.muted,
+      indicatorColor: scheme.primary,
+      dividerColor: GdPalette.border,
+      labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+      unselectedLabelStyle: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(shape: borde),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        shape: borde,
+        foregroundColor: scheme.primary,
+        side: BorderSide(color: scheme.primary.withValues(alpha: 0.35)),
+      ),
+    ),
+    chipTheme: base.chipTheme.copyWith(
+      backgroundColor: GdPalette.surface,
+      selectedColor: scheme.primary.withValues(alpha: 0.12),
+      secondarySelectedColor: scheme.primary.withValues(alpha: 0.12),
+      checkmarkColor: scheme.primary,
+      side: const BorderSide(color: GdPalette.border),
+      shape: borde,
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: GdPalette.surface,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: GdPalette.border),
+      ),
+    ),
+    dataTableTheme: DataTableThemeData(
+      headingRowColor: WidgetStatePropertyAll(
+        scheme.primary.withValues(alpha: 0.08),
+      ),
+      headingTextStyle: const TextStyle(
+        color: GdPalette.primary,
+        fontWeight: FontWeight.w700,
+      ),
+      dividerThickness: 0.6,
+      dataRowMinHeight: 64,
+      dataRowMaxHeight: 80,
+    ),
+  );
+}
 
 typedef OperarTesoreria =
     Future<TesoreriaDato> Function(String accion, [TesoreriaDato datos]);
@@ -81,9 +165,7 @@ class TesoreriaCtx {
   }
 
   List<TesoreriaDato> conceptosActivos(String tipo) =>
-      conceptos
-          .where((c) => c['tipo'] == tipo && c['activo'] != false)
-          .toList()
+      conceptos.where((c) => c['tipo'] == tipo && c['activo'] != false).toList()
         ..sort((a, b) => '${a['codigo']}'.compareTo('${b['codigo']}'));
 
   /// Categoría de Compras por documento, para el informe por categoría.
@@ -118,14 +200,20 @@ Future<bool> eliminarTesoreria(
     if (context.mounted) avisoTesoreria(context, 'Eliminado: $que.');
     return true;
   } catch (e) {
-    if (context.mounted) avisoTesoreria(context, mensajeErrorTesoreria(e), error: true);
+    if (context.mounted) {
+      avisoTesoreria(context, mensajeErrorTesoreria(e), error: true);
+    }
     return false;
   }
 }
 
 /// Botón de borrar para Desarrollo; no ocupa espacio para los demás.
 class BorrarTesoreria extends StatelessWidget {
-  const BorrarTesoreria({super.key, required this.onPressed, this.tooltip = 'Eliminar (Desarrollo)'});
+  const BorrarTesoreria({
+    super.key,
+    required this.onPressed,
+    this.tooltip = 'Eliminar (Desarrollo)',
+  });
   final VoidCallback? onPressed;
   final String tooltip;
 
@@ -147,7 +235,11 @@ String mensajeErrorTesoreria(Object e) => switch (e) {
   _ => '$e',
 };
 
-void avisoTesoreria(BuildContext context, String mensaje, {bool error = false}) {
+void avisoTesoreria(
+  BuildContext context,
+  String mensaje, {
+  bool error = false,
+}) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger?.hideCurrentSnackBar();
   messenger?.showSnackBar(
@@ -612,7 +704,11 @@ Future<bool> confirmarTesoreria(
 
 /// Estado vacío corto.
 class VacioTesoreria extends StatelessWidget {
-  const VacioTesoreria(this.texto, {super.key, this.icono = Icons.inbox_outlined});
+  const VacioTesoreria(
+    this.texto, {
+    super.key,
+    this.icono = Icons.inbox_outlined,
+  });
   final String texto;
   final IconData icono;
 
@@ -630,5 +726,23 @@ class VacioTesoreria extends StatelessWidget {
 }
 
 /// Tabla con scroll horizontal (la barra la pone `AppScrollBehavior`).
-Widget tablaHorizontal(Widget tabla) =>
-    SingleChildScrollView(scrollDirection: Axis.horizontal, child: tabla);
+Widget tablaHorizontal(PagedDataTable tabla) => LayoutBuilder(
+  builder: (context, c) => Container(
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+    ),
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: PagedDataTable(
+        key: tabla.key,
+        etiqueta: tabla.etiqueta,
+        pageSize: tabla.pageSize,
+        minWidth: c.maxWidth - 2,
+        tabla: tabla.tabla,
+      ),
+    ),
+  ),
+);

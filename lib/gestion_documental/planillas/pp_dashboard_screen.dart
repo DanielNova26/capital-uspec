@@ -300,10 +300,9 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
               'eliminar_planilla',
               rolPlanillas,
             );
-            final canManageBeneficiarios = PpRoles.puedeEjecutar(
-              'gestionar_beneficiarios',
-              rolPlanillas,
-            );
+            final canManageBeneficiarios =
+                !widget.embedded &&
+                PpRoles.puedeEjecutar('gestionar_beneficiarios', rolPlanillas);
             final canEnviar = PpRoles.puedeEjecutar(
               'enviar_auditoria',
               rolPlanillas,
@@ -322,7 +321,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                 foregroundColor: GdPalette.primary,
                 elevation: 0,
                 title: Text(
-                  widget.embedded ? 'FIRMAS DE PLANILLAS' : 'TESORERÍA',
+                  widget.embedded ? 'Firmas de planillas' : 'TESORERÍA',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -332,7 +331,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                   ),
                 ),
                 actions: [
-                  if (widget.onOpenIdentity != null)
+                  if (!widget.embedded && widget.onOpenIdentity != null)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: isWeb
@@ -532,6 +531,8 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                 ],
                 bottom: TabBar(
                   controller: _tabCtrl,
+                  isScrollable: widget.embedded,
+                  tabAlignment: widget.embedded ? TabAlignment.start : null,
                   labelStyle: const TextStyle(
                     fontFamily: kArial,
                     fontWeight: FontWeight.w800,
@@ -544,20 +545,53 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
                   indicatorColor: GdPalette.accent,
                   labelColor: GdPalette.accent,
                   unselectedLabelColor: GdPalette.muted,
-                  tabs: const [
-                    Tab(
-                      text: 'PLANILLAS',
-                      icon: Icon(Icons.receipt_long_outlined, size: 18),
-                    ),
-                    Tab(
-                      text: 'FIRMADAS',
-                      icon: Icon(Icons.verified_outlined, size: 18),
-                    ),
-                    Tab(
-                      text: 'DESDE EXCEL',
-                      icon: Icon(Icons.auto_fix_high_outlined, size: 18),
-                    ),
-                  ],
+                  tabs: widget.embedded
+                      ? const [
+                          Tab(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.receipt_long_outlined, size: 18),
+                                SizedBox(width: 6),
+                                Text('Planillas'),
+                              ],
+                            ),
+                          ),
+                          Tab(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.verified_outlined, size: 18),
+                                SizedBox(width: 6),
+                                Text('Firmadas'),
+                              ],
+                            ),
+                          ),
+                          Tab(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.auto_fix_high_outlined, size: 18),
+                                SizedBox(width: 6),
+                                Text('Desde Excel'),
+                              ],
+                            ),
+                          ),
+                        ]
+                      : const [
+                          Tab(
+                            text: 'PLANILLAS',
+                            icon: Icon(Icons.receipt_long_outlined, size: 18),
+                          ),
+                          Tab(
+                            text: 'FIRMADAS',
+                            icon: Icon(Icons.verified_outlined, size: 18),
+                          ),
+                          Tab(
+                            text: 'DESDE EXCEL',
+                            icon: Icon(Icons.auto_fix_high_outlined, size: 18),
+                          ),
+                        ],
                 ),
               ),
               body: cargandoRol
@@ -998,9 +1032,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
         if (!snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        _ultimasPlanillas = {
-          for (final p in snap.data!) p.planillaId: p,
-        };
+        _ultimasPlanillas = {for (final p in snap.data!) p.planillaId: p};
         final planillas = snap.data!
             .where((p) => p.estado != PpEstado.firmada)
             .where(

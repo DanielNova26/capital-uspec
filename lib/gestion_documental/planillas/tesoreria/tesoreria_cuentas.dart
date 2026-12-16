@@ -665,6 +665,47 @@ class _CuentasTabState extends State<CuentasTab> {
           ),
           if (_ocupado) const LinearProgressIndicator(),
           const SizedBox(height: 12),
+          if (amplia && _vista == VistaCuentas.facturas) ...[
+            FilaKpi([
+              KpiTesoreria(
+                titulo: 'Pendiente de pago',
+                valor: copTesoreria(
+                  sumaCentavos(
+                    _cuentas.where((c) => c['estado'] == 'pendiente'),
+                    'saldoCentavos',
+                  ),
+                ),
+                icono: Icons.account_balance_wallet_outlined,
+              ),
+              KpiTesoreria(
+                titulo: 'Saldo vencido pendiente',
+                valor: copTesoreria(
+                  sumaCentavos(
+                    _cuentas.where(
+                      (c) =>
+                          c['estado'] == 'pendiente' &&
+                          diasVencidos(c['vencimiento'], ctx.hoy) > 0,
+                    ),
+                    'saldoCentavos',
+                  ),
+                ),
+                color: const Color(0xFFB45309),
+                icono: Icons.event_busy_outlined,
+              ),
+              KpiTesoreria(
+                titulo: 'Reservado en planillas',
+                valor: copTesoreria(
+                  sumaCentavos(
+                    _cuentas.where((c) => c['estado'] == 'reservada'),
+                    'saldoCentavos',
+                  ),
+                ),
+                color: const Color(0xFF047857),
+                icono: Icons.playlist_add_check,
+              ),
+            ]),
+            const SizedBox(height: 16),
+          ],
           // En pantallas angostas las tres vistas se acomodan en varias filas.
           if (amplia)
             Align(
