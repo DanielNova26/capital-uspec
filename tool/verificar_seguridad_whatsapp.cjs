@@ -15,6 +15,7 @@ const expected = new Set([
   'facturacionWhatsAppDocumentoRechazado', 'comprasNotificarNuevoProveedorWhatsApp',
   'thNotificarCitacionDescargos', 'mantenimientoOrden', 'correoProcesar', 'correoProcesarHttp',
   'correoProcesarProgramado', 'correoProbarWhatsApp', 'correoEstadoIntegracion',
+  'ppTesoreriaResumenDiario',
 ]);
 const secrets = ['WHATSAPP_API_KEY', 'WHATSAPP_CLOUD_ACCESS_TOKEN'];
 for (const filename of fs.readdirSync(path.join(root, 'functions')).filter(f => /^\.env(?:\.|$)/.test(f))) {
@@ -38,4 +39,4 @@ for (const [name, fn] of Object.entries(endpoints)) {
   expected.delete(name);
 }
 assert.equal(expected.size, 0, 'Faltan funciones consumidoras en el build.');
-console.log('WhatsApp: 22 funciones con identidad y secretos explícitos; entorno compartido sin tokens.');
+console.log('WhatsApp: 23 funciones con identidad y secretos explícitos; entorno compartido sin tokens.');
