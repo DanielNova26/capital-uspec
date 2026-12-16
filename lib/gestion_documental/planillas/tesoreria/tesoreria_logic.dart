@@ -182,12 +182,35 @@ String estadoEtiqueta(Object? estado) => switch ('${estado ?? ''}') {
   'enviando' => 'Enviando',
   'fallido' => 'Fallido',
   'sin_correo' => 'Sin correo',
+  'abierto' => 'Con saldo',
+  'cruzado' => 'Cruzado',
   final s when s.isEmpty => 'Sin estado',
   final s => '${s[0].toUpperCase()}${s.substring(1).replaceAll('_', ' ')}',
 };
 
 /// Una factura ya usada (en planilla o pagada) se pinta en gris.
 bool cuentaUsada(TesoreriaDato c) => c['estado'] != 'pendiente';
+
+/// Abonos y cruces aplicados a una factura (pagos parciales anteriores).
+int abonadoCuenta(TesoreriaDato c) => sumaCentavos(filasTesoreria(c['abonos']), 'brutoCentavos');
+
+// ─── Liquidación de líneas: abono, retenciones y anticipo ───────────────────
+
+const kTiposRetencion = <String, String>{
+  'RETEFUENTE': 'Retención en la fuente',
+  'RETEIVA': 'ReteIVA',
+  'RETEICA': 'ReteICA',
+  'OTRA': 'Otra deducción',
+};
+
+/// Neto a transferir: valor aplicado menos retenciones y anticipo cruzado.
+/// Igual que en el servidor; debe quedar mayor que cero.
+int netoLinea({required int bruto, int retenciones = 0, int anticipo = 0}) =>
+    bruto - retenciones - anticipo;
+
+/// Valor de una retención por porcentaje sobre una base, redondeado al peso.
+int retencionPorPorcentaje(int baseCentavos, double porcentaje) =>
+    ((baseCentavos * porcentaje / 100) / 100).round() * 100;
 
 // ─── Cartera por edades ─────────────────────────────────────────────────────
 

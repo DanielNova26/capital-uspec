@@ -1,5 +1,6 @@
 import * as admin from "firebase-admin";
 import * as functions from "firebase-functions/v1";
+import {randomUUID} from "crypto";
 import {signedUserId, sha256} from "./security_policy";
 import {fecha} from "./planeacion_policy";
 import {TESORERIA_TABLAS as tablas, TesoreriaDato as Dato,
@@ -9,7 +10,8 @@ import {TESORERIA_TABLAS as tablas, TesoreriaDato as Dato,
   TIPOS_DOCUMENTO, TIPOS_CUENTA, BANCOS_EMISORES, digitoTercero, tipoIdBanco,
   tipoDocumentoDe, correoValido, codigoBanco, faltantesTercero, nombreConcepto,
   siguienteCodigoConcepto, siguienteNumeroPlanilla, estadoPlanilla, planillaAnulable,
-  hoyBogota, resumenPresupuesto, edadCartera} from "./pp_tesoreria_policy";
+  hoyBogota, resumenPresupuesto, edadCartera, liquidarLinea, disponibleAnticipo, asignarAnticipos,
+  TIPOS_ELIMINABLES} from "./pp_tesoreria_policy";
 import {leerRutPdf} from "./pp_rut";
 import {enviarCorreoDesdeCuenta} from "./correo";
 import {sendWhatsAppRoute} from "./whatsapp";
@@ -43,6 +45,147 @@ const documentoTercero = (v: unknown, tipo = "NIT"): string => {
 const idDe = (...valores: string[]) => sha256(JSON.stringify(valores));
 const ultimos4 = (s: string) => s.length <= 4 ? "••••" : `${"•".repeat(Math.min(8, s.length - 4))}${s.slice(-4)}`;
 const ts = () => admin.firestore.FieldValue.serverTimestamp();
+const bucket = () => admin.storage().bucket();
+
+function pdfDesdeBase64(v: unknown): Buffer {
+  exigir(typeof v === "string" && v.length > 100 && v.length <= 8_000_000, "Sube el RUT en PDF (máximo 6 MB).");
+  const pdf = Buffer.from(v, "base64");
+  exigir(pdf.subarray(0, 5).toString("latin1") === "%PDF-", "El archivo no es un PDF.");
+  return pdf;
+}
+
+// RUT guardado en el expediente del proveedor en Compras (documentos.rut).
+async function rutDelExpediente(db: FirebaseFirestore.Firestore, empresaId: string,
+  ref: {proveedorId?: unknown; documento?: unknown}): Promise<{proveedorId: string; path: string}> {
+  let p: Dato | undefined;
+  if (ref.proveedorId) {
+    const snap = await db.collection(PROVEEDORES).doc(identificador(ref.proveedorId)).get();
+    p = snap.exists ? {...snap.data(), id: snap.id} : undefined;
+  } else {
+    const documento = String(ref.documento ?? "").trim();
+    exigir(/^[A-Z0-9]{5,15}$/i.test(documento), "Documento inválido.");
+    const q = await db.collection(PROVEEDORES).where("empresaId", "==", empresaId).where("nit", "==", documento).limit(2).get();
+    exigir(q.size <= 1, "El documento está duplicado en Compras; consolídalo antes de leer su RUT.");
+    p = q.docs[0] ? {...q.docs[0].data(), id: q.docs[0].id} : undefined;
+  }
+  exigir(p?.empresaId === empresaId, "El tercero no está en Compras de esta empresa.");
+  const rut = p.documentos?.rut ?? {};
+  const path = String(rut.documentoOriginalPath || rut.path || "");
+  exigir(path, "El tercero no tiene RUT en su expediente de Compras.");
+  exigir(path.startsWith(`compras/${empresaId}/`), "El RUT del expediente no pertenece a esta empresa.");
+  return {proveedorId: String(p.id), path};
+}
+
+async function leerRutExpediente(db: FirebaseFirestore.Firestore, empresaId: string,
+  ref: {proveedorId?: unknown; documento?: unknown}): Promise<Dato> {
+  const r = await rutDelExpediente(db, empresaId, ref);
+  const archivo = bucket().file(r.path);
+  const [meta] = await archivo.getMetadata();
+  exigir(Number(meta.size ?? 0) <= 8_000_000, "El RUT del expediente supera 8 MB.");
+  const [pdf] = await archivo.download();
+  exigir(pdf.subarray(0, 5).toString("latin1") === "%PDF-",
+    "El RUT del expediente es una imagen o no es PDF: cárgalo en PDF para leer sus datos.");
+  return {...leerRutPdf(pdf), proveedorId: r.proveedorId, origenRut: "expediente"};
+}
+
+// Guarda el RUT subido en Tesorería en el expediente de Compras, pendiente de
+// revisión de Calidad como cualquier documento nuevo. Nunca reemplaza uno existente.
+async function guardarRutEnExpediente(db: FirebaseFirestore.Firestore, empresaId: string,
+  proveedorId: string, pdf: Buffer, nombre: string, userId: string): Promise<boolean> {
+  const ref = db.collection(PROVEEDORES).doc(identificador(proveedorId));
+  const actual = (await ref.get()).data();
+  if (actual?.empresaId !== empresaId || actual?.documentos?.rut?.url || actual?.documentos?.rut?.path) return false;
+  const base = (nombre || "RUT").replace(/[^\w.-]/g, "_").replace(/\.pdf$/i, "").slice(0, 80) || "RUT";
+  const path = `compras/${empresaId}/documentos_asociados/${Date.now()}_${base}.pdf`;
+  const token = randomUUID();
+  await bucket().file(path).save(pdf, {resumable: false, contentType: "application/pdf",
+    metadata: {metadata: {firebaseStorageDownloadTokens: token, origen: "tesoreria"}}});
+  const url = `https://firebasestorage.googleapis.com/v0/b/${bucket().name}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+  const guardado = await db.runTransaction(async (tx) => {
+    const p = (await tx.get(ref)).data();
+    if (p?.empresaId !== empresaId || p?.documentos?.rut?.url || p?.documentos?.rut?.path) return false;
+    tx.update(ref, {"documentos.rut": {url, nombre: `${base}.pdf`, path, fechaSubida: admin.firestore.Timestamp.now(),
+      estadoCalidad: "pendiente_revision_calidad", subidoPor: userId, origen: "tesoreria"}, "updatedAt": ts()});
+    return true;
+  });
+  if (!guardado) await bucket().file(path).delete().catch(() => undefined);
+  return guardado;
+}
+
+// Completa, solo donde está vacío, los datos del tercero con su RUT del expediente.
+async function completarDesdeRut(db: FirebaseFirestore.Firestore, userId: string, empresaId: string, d: Dato) {
+  await db.runTransaction((tx) => verificarAcceso(tx, db, userId, empresaId, "completarDesdeRut"));
+  exigir(Array.isArray(d.documentos) && d.documentos.length > 0 && d.documentos.length <= 10,
+    "Procesa de 1 a 10 terceros por vez.");
+  const resultados: Dato[] = [];
+  for (const documento of new Set<string>(d.documentos.map((x: unknown) => String(x ?? "").trim()))) {
+    try {
+      const rut = await leerRutExpediente(db, empresaId, {documento});
+      exigir(!rut.documento || rut.documento === documento, `El RUT del expediente es de otro documento (${rut.documento}).`);
+      const campos = await db.runTransaction(async (tx) => {
+        const pRef = db.collection(PROVEEDORES).doc(String(rut.proveedorId));
+        const bRef = db.collection(BENEFICIARIOS).doc(`${empresaId}_${documento}`);
+        const [ps, bs] = await Promise.all([tx.get(pRef), tx.get(bRef)]);
+        const prov = ps.data() ?? {};
+        const benef = bs.data();
+        const vacio = (v: unknown) => !String(v ?? "").trim();
+        const cp: Dato = {};
+        const cb: Dato = {};
+        const nombres = new Set<string>();
+        const telefono = String(rut.telefono ?? "").replace(/\D/g, "");
+        const correo = String(rut.correo ?? "").trim().toLowerCase();
+        if (vacio(prov.razonSocial) && rut.razonSocial) {
+          cp.razonSocial = String(rut.razonSocial).toLocaleUpperCase("es-CO"); nombres.add("Razón social");
+        }
+        if (vacio(prov.direccion) && rut.direccion) {
+          cp.direccion = rut.direccion;
+          nombres.add("Dirección");
+        }
+        if (vacio(prov.ciudad) && rut.ciudad) {
+          cp.ciudad = rut.ciudad;
+          nombres.add("Ciudad");
+        }
+        if (vacio(prov.telefono) && telefono.length >= 7) {
+          cp.telefono = telefono;
+          nombres.add("Teléfono");
+        }
+        if (vacio(prov.email) && correoValido(correo)) {
+          cp.email = correo;
+          nombres.add("Correo");
+        }
+        if (benef) {
+          if (vacio(benef.email) && correoValido(correo)) {
+            cb.email = correo;
+            nombres.add("Correo de pagos");
+          }
+          if (vacio(benef.direccion) && rut.direccion) {
+            cb.direccion = rut.direccion;
+            nombres.add("Dirección");
+          }
+          if (vacio(benef.telefono) && telefono.length >= 7) {
+            cb.telefono = telefono;
+            nombres.add("Teléfono");
+          }
+          if (vacio(benef.digitoVerificacion) && rut.dv) {
+            cb.digitoVerificacion = String(rut.dv);
+            nombres.add("DV");
+          }
+        }
+        if (Object.keys(cp).length) tx.set(pRef, {...cp, updatedAt: ts()}, {merge: true});
+        if (Object.keys(cb).length) tx.set(bRef, {...cb, actualizadoPor: userId, updatedAt: ts()}, {merge: true});
+        if (nombres.size) {
+          tx.create(db.collection(tablas.auditoria).doc(), {empresaId, accion: "completarDesdeRut", actorId: userId,
+            documento, proveedorId: rut.proveedorId, campos: [...nombres], createdAt: ts()});
+        }
+        return [...nombres];
+      });
+      resultados.push({documento, campos});
+    } catch (error) {
+      resultados.push({documento, campos: [], error: error instanceof Error ? error.message : String(error)});
+    }
+  }
+  return {resultados, completados: resultados.filter((r) => r.campos.length).length};
+}
 
 // Nombre como lo admite el banco: mayúscula y máximo 36 caracteres sin partir palabras.
 function nombreBancario(nombre: string): string {
@@ -138,32 +281,45 @@ const html = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "
 
 // Aviso de pago al tercero, con el mismo detalle que el Excel que usa hoy Tesorería.
 export function correoAvisoPago(input: {deudor: string; nit: string; tercero: string;
-  lineas: Array<{factura: string; valorCentavos: number}>}): {asunto: string; html: string; texto: string} {
+  lineas: Array<{factura: string; valorCentavos: number; brutoCentavos?: number;
+    retencionesCentavos?: number; anticipoCentavos?: number; esAbono?: boolean}>}): {asunto: string; html: string; texto: string} {
   const total = sumarCentavos(input.lineas.map((l) => l.valorCentavos));
-  const filas = input.lineas.map((l) => `<tr><td style="padding:4px 8px;border-bottom:1px solid #e5e7eb">${html(input.deudor)}</td>` +
-    `<td style="padding:4px 8px;border-bottom:1px solid #e5e7eb;text-align:right">${html(input.nit)}</td>` +
-    `<td style="padding:4px 8px;border-bottom:1px solid #e5e7eb">${html(input.tercero)}</td>` +
-    `<td style="padding:4px 8px;border-bottom:1px solid #e5e7eb">${html(l.factura)}</td>` +
-    `<td style="padding:4px 8px;border-bottom:1px solid #e5e7eb;text-align:right">${pesos(l.valorCentavos)}</td></tr>`).join("");
+  // Con retenciones, anticipos o abonos el detalle muestra cómo se llegó al neto.
+  const detalle = input.lineas.some((l) => Number(l.retencionesCentavos ?? 0) > 0 || Number(l.anticipoCentavos ?? 0) > 0);
+  const abonos = input.lineas.some((l) => l.esAbono === true);
+  const td = "padding:4px 8px;border-bottom:1px solid #e5e7eb";
+  const documento = (l: {factura: string; esAbono?: boolean}) => `${l.factura}${l.esAbono ? " (abono)" : ""}`;
+  const filas = input.lineas.map((l) => `<tr><td style="${td}">${html(input.deudor)}</td>` +
+    `<td style="${td};text-align:right">${html(input.nit)}</td>` +
+    `<td style="${td}">${html(input.tercero)}</td>` +
+    `<td style="${td}">${html(documento(l))}</td>` +
+    (detalle ? `<td style="${td};text-align:right">${pesos(Number(l.brutoCentavos ?? l.valorCentavos))}</td>` +
+      `<td style="${td};text-align:right">${pesos(Number(l.retencionesCentavos ?? 0))}</td>` +
+      `<td style="${td};text-align:right">${pesos(Number(l.anticipoCentavos ?? 0))}</td>` : "") +
+    `<td style="${td};text-align:right">${pesos(l.valorCentavos)}</td></tr>`).join("");
+  const th = (t: string, derecha = false) => `<th style="padding:6px 8px;text-align:${derecha ? "right" : "left"}">${t}</th>`;
+  const frase = abonos
+    ? "Informamos que hemos realizado el pago de las facturas relacionadas a continuación; los abonos parciales se indican en el detalle."
+    : "Informamos que hemos realizado el pago total de las facturas relacionadas a continuación.";
   const cuerpo = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827">
 <p>Estimado,<br><strong>${html(input.tercero)}</strong><br>NIT: ${html(input.nit)}</p>
-<p>Informamos que hemos realizado el pago total de las facturas relacionadas a continuación.<br>
+<p>${frase}<br>
 Solicitamos verificar estos pagos y emitir estado de cuenta actualizado.</p>
 <p style="font-size:18px">Valor transferido: <strong>${pesos(total)}</strong></p>
 <p><strong>Detalle de la transferencia:</strong></p>
 <table style="border-collapse:collapse;min-width:560px"><thead><tr style="background:#f3f4f6">
-<th style="padding:6px 8px;text-align:left">Deudor</th><th style="padding:6px 8px;text-align:right">Identificación</th>
-<th style="padding:6px 8px;text-align:left">Nombre tercero</th><th style="padding:6px 8px;text-align:left">No documento</th>
-<th style="padding:6px 8px;text-align:right">Valor pagado</th></tr></thead><tbody>${filas}</tbody>
-<tfoot><tr style="background:#f3f4f6;font-weight:bold"><td colspan="4" style="padding:6px 8px">Total general</td>
+${th("Deudor")}${th("Identificación", true)}${th("Nombre tercero")}${th("No documento")}${detalle ? th("Valor aplicado", true) + th("Retenciones", true) + th("Anticipo", true) : ""}${th("Valor pagado", true)}</tr></thead><tbody>${filas}</tbody>
+<tfoot><tr style="background:#f3f4f6;font-weight:bold"><td colspan="${detalle ? 7 : 4}" style="padding:6px 8px">Total general</td>
 <td style="padding:6px 8px;text-align:right">${pesos(total)}</td></tr></tfoot></table>
 <p style="color:#4b5563">Tenga en cuenta que este reporte incluye exclusivamente el valor neto transferido por cada documento.</p>
 <p>Cordialmente,<br>Tesorería · ${html(input.deudor)}</p></div>`;
-  const plano = [`Estimado,`, input.tercero, `NIT: ${input.nit}`, "",
-    "Informamos que hemos realizado el pago total de las facturas relacionadas a continuación.",
+  const plano = [`Estimado,`, input.tercero, `NIT: ${input.nit}`, "", frase,
     "Solicitamos verificar estos pagos y emitir estado de cuenta actualizado.", "",
     `Valor transferido: ${pesos(total)}`, "", "Detalle de la transferencia:",
-    ...input.lineas.map((l) => `${input.deudor} | ${input.nit} | ${l.factura} | ${pesos(l.valorCentavos)}`),
+    ...input.lineas.map((l) => `${input.deudor} | ${input.nit} | ${documento(l)} | ` +
+      (detalle ? `aplicado ${pesos(Number(l.brutoCentavos ?? l.valorCentavos))} - retenciones ` +
+        `${pesos(Number(l.retencionesCentavos ?? 0))} - anticipo ${pesos(Number(l.anticipoCentavos ?? 0))} = ` : "") +
+      pesos(l.valorCentavos)),
     `Total general: ${pesos(total)}`, "",
     "Tenga en cuenta que este reporte incluye exclusivamente el valor neto transferido por cada documento."].join("\n");
   return {asunto: `Aviso de pago · ${input.deudor} · ${pesos(total)}`, html: cuerpo, texto: plano};
@@ -207,13 +363,15 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
     const db = admin.firestore();
     if (accion === "leerRut") {
       await db.runTransaction((tx) => verificarAcceso(tx, db, userId, empresaId, accion));
-      exigir(typeof d.pdfBase64 === "string" && d.pdfBase64.length > 100 && d.pdfBase64.length <= 8_000_000,
-        "Sube el RUT en PDF (máximo 6 MB).");
-      const pdf = Buffer.from(d.pdfBase64, "base64");
-      exigir(pdf.subarray(0, 5).toString("latin1") === "%PDF-", "El archivo no es un PDF.");
-      return leerRutPdf(pdf);
+      if (d.proveedorId || d.documento) {
+        return await leerRutExpediente(db, empresaId, {proveedorId: d.proveedorId, documento: d.documento});
+      }
+      return leerRutPdf(pdfDesdeBase64(d.pdfBase64));
     }
+    if (accion === "completarDesdeRut") return await completarDesdeRut(db, userId, empresaId, d);
     if (accion === "enviarAvisosPago") return await enviarAvisos(db, userId, empresaId, d);
+    // El RUT adjunto se valida antes de guardar el tercero.
+    const rutAdjunto = accion === "guardarTercero" && d.rutPdfBase64 ? pdfDesdeBase64(d.rutPdfBase64) : null;
     const resultado = await db.runTransaction(async (tx) => {
       const {nivel, config, gerenciaAutorizada, empresaNombre, empresa} =
         await verificarAcceso(tx, db, userId, empresaId, accion);
@@ -267,9 +425,11 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           puedeEditarPresupuesto: nivel === "desarrollador" || gerenciaAutorizada,
           puedeRegistrarEjecutado: permisoTesoreria(nivel, "guardarEjecutado", config.operacionHabilitada === true, gerenciaAutorizada),
           puedeOperar: permisoTesoreria(nivel, "crearPlanilla", config.operacionHabilitada === true, gerenciaAutorizada),
+          puedeEliminar: nivel === "desarrollador",
           verNumeroCuenta: verNumero,
           nombresEmpresa: [empresaId, empresa.nombre, empresa.razonSocial, empresa.nombreCorto].filter(Boolean),
           conceptos, presupuesto: await listar(tablas.presupuesto), cuentas: await listar(tablas.cuentas),
+          anticipos: (await listar(tablas.anticipos)).map((a) => ({...a, disponibleCentavos: disponibleAnticipo(a)})),
           borradores: planillas.map((p) => ({...p, firmaEstado: estadoFirma.get(String(p.firmaPlanillaId ?? "")) ?? "",
             estadoVisible: estadoPlanilla(p, estadoFirma.get(String(p.firmaPlanillaId ?? "")) ?? "")})),
           siguienteNumeroPlanilla: siguienteNumeroPlanilla(planillas),
@@ -455,11 +615,27 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           empresaId, accion: "anulado", realizadoPor: userId, nombreActor: "Tesorería", observacion: motivo,
           realizadoEn: ts(), metadatos: {origen: "tesoreria", tesoreriaPlanillaId: planilla.id}});
       };
+      const antRef = (id: string) => db.collection(tablas.anticipos).doc(identificador(id));
+      // Cruces de anticipo de un conjunto de líneas: anticipoId → centavos.
+      const anticiposDeLineas = (lineas: Dato[]) => {
+        const m = new Map<string, number>();
+        for (const l of lineas) {
+          for (const a of Array.isArray(l.anticipos) ? l.anticipos : []) {
+            m.set(String(a.id), (m.get(String(a.id)) ?? 0) + Number(a.valorCentavos ?? 0));
+          }
+        }
+        return m;
+      };
+      const leerAnticipos = async (ids: string[]) => ids.length
+        ? (await tx.getAll(...ids.map(antRef))).filter((x) => x.exists && x.data()?.empresaId === empresaId) : [];
       // Lee y valida las líneas nuevas: facturas de cartera o pagos manuales.
-      const prepararLineas = async (entrada: unknown, actuales: Dato[] = []) => {
+      // Cada línea liquida su abono, retenciones y anticipo cruzado (neto > 0).
+      const prepararLineas = async (entrada: unknown, planillaId: string, actuales: Dato[] = []) => {
         exigir(Array.isArray(entrada), "Agrega al menos una línea.");
         const lineas = entrada as Dato[];
         const conceptos = await listar(tablas.conceptos);
+        const anticipos = lineas.some((l) => Number(l.anticipoCentavos ?? 0) > 0) ? await listar(tablas.anticipos) : [];
+        const reservas = new Map<string, number>();
         const cuentaIds = lineas.map((l) => String(l.cuentaId ?? "")).filter(Boolean);
         exigir(new Set(cuentaIds).size === cuentaIds.length, "Hay facturas repetidas en la planilla.");
         const cuentas = cuentaIds.length
@@ -477,15 +653,24 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
             exigir(!actuales.some((a) => a.cuentaId === l.cuentaId), "La factura ya está en esta planilla.");
             const conceptoFinal = concepto ?? conceptos.find((x) => x.id === c.conceptoId && x.tipo === "salida" && x.activo !== false);
             exigir(conceptoFinal, `Asigna un concepto de salida a la factura ${c.factura}.`);
+            const saldo = centavosTesoreria(c.saldoCentavos);
+            const liq = liquidarLinea({bruto: l.aplicadoCentavos ?? saldo, saldo, retenciones: l.retenciones,
+              anticipo: l.anticipoCentavos});
             linea = {id: snap!.id, cuentaId: snap!.id, nit: c.nit, terceroNombre: c.proveedorNombre, proveedorId: c.proveedorId ?? "",
-              factura: c.factura, conceptoId: conceptoFinal.id, valorCentavos: centavosTesoreria(c.saldoCentavos)};
+              factura: c.factura, conceptoId: conceptoFinal.id, saldoCentavos: saldo, ...liq};
           } else {
             exigir(concepto, "Asigna un concepto de salida activo a cada línea.");
             const nit = documentoTercero(l.nit, String(l.tipoDocumento ?? "NIT"));
+            const esAnticipo = l.esAnticipo === true;
+            exigir(!esAnticipo || !Number(l.anticipoCentavos ?? 0), "Un anticipo no se paga cruzando otro anticipo.");
+            const liq = liquidarLinea({bruto: l.brutoCentavos ?? l.valorCentavos, retenciones: l.retenciones,
+              anticipo: l.anticipoCentavos});
             linea = {id: idDe(String(Date.now()), nit, String(nuevas.length), String(Math.random())), cuentaId: "", nit,
-              terceroNombre: "", proveedorId: "", factura: opcional(l.factura, 100).toUpperCase() || "PAGO DIRECTO",
-              conceptoId: concepto.id, valorCentavos: centavosTesoreria(l.valorCentavos)};
+              terceroNombre: "", proveedorId: "", factura: opcional(l.factura, 100).toUpperCase() || (esAnticipo ? "ANTICIPO" : "PAGO DIRECTO"),
+              conceptoId: concepto.id, esAnticipo, ...liq};
           }
+          linea.anticipos = linea.anticipoCentavos > 0
+            ? asignarAnticipos(anticipos, linea.nit, linea.anticipoCentavos, reservas) : [];
           nits.add(linea.nit);
           nuevas.push(linea);
         }
@@ -501,7 +686,12 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           exigir(!falta.length, `Completa en Terceros los datos de pago de ${b?.nombre || n}: ${falta.join(", ")}.`);
           for (const l of nuevas.filter((x) => x.nit === n)) l.terceroNombre ||= String(b?.nombre ?? n);
         }
-        return {lineas: nuevas, cuentas: cuentas.filter((s) => cuentaIds.includes(s.id))};
+        return {lineas: nuevas, cuentas: cuentas.filter((s) => cuentaIds.includes(s.id)), reservas};
+      };
+      const reservarAnticipos = (planillaId: string, reservas: Map<string, number>) => {
+        for (const [id, v] of reservas) {
+          tx.update(antRef(id), {[`reservas.${planillaId}`]: admin.firestore.FieldValue.increment(v), updatedAt: ts()});
+        }
       };
 
       if (accion === "crearPlanilla" || accion === "crearBorrador") {
@@ -518,14 +708,15 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         exigir(Number.isSafeInteger(numero) && numero > 0 && numero < 1e7, "Número de planilla inválido.");
         exigir(!todas.some((p) => p.numero === numero && p.estado !== "anulada"),
           `La planilla N.º ${numero} ya existe. Usa la sugerida (${siguienteNumeroPlanilla(todas)}) o agrega las facturas a esa planilla.`);
-        const {lineas, cuentas} = await prepararLineas(entrada);
         const ref = db.collection(tablas.borradores).doc();
+        const {lineas, cuentas, reservas} = await prepararLineas(entrada, ref.id);
         const totalCentavos = sumarCentavos(lineas.map((l) => l.valorCentavos));
         guardar(tablas.borradores, ref.id, {numero, nombre, banco: d.banco, fecha: fechaPlanilla,
           periodo: fechaPlanilla.slice(0, 7), estado: "borrador", lineas, totalCentavos,
           cuentaIds: lineas.map((l) => l.cuentaId).filter(Boolean), firmaPlanillaId: "", avisos: {},
           creadoPor: userId, createdAt: ts()});
         for (const s of cuentas) guardar(tablas.cuentas, s.id, {estado: "reservada", borradorId: ref.id});
+        reservarAnticipos(ref.id, reservas);
         auditar({documentoId: ref.id, numero, totalCentavos, lineas: lineas.length});
         return {id: ref.id, numero};
       }
@@ -535,11 +726,15 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         exigir(estado === "borrador", "Solo se edita una planilla en borrador. Devuélvela a borrador si ya está en firma.");
         const actuales: Dato[] = Array.isArray(p.lineas) ? p.lineas : [];
         const liberar = new Set<string>(Array.isArray(d.liberar) ? d.liberar.map(String) : []);
-        const agregar = Array.isArray(d.agregar) && d.agregar.length ? await prepararLineas(d.agregar, actuales) : {lineas: [], cuentas: []};
+        const agregar = Array.isArray(d.agregar) && d.agregar.length
+          ? await prepararLineas(d.agregar, ref.id, actuales) : {lineas: [], cuentas: [], reservas: new Map<string, number>()};
         const quedan = actuales.filter((l) => !liberar.has(String(l.id)));
         const lineas = [...quedan, ...agregar.lineas];
         exigir(lineas.length > 0 && lineas.length <= 100, "La planilla debe quedar con 1 a 100 líneas. Para quitarlas todas, anúlala.");
-        const liberadas = actuales.filter((l) => liberar.has(String(l.id)) && l.cuentaId);
+        const sueltas = actuales.filter((l) => liberar.has(String(l.id)));
+        const liberadas = sueltas.filter((l) => l.cuentaId);
+        const anticiposSueltos = anticiposDeLineas(sueltas);
+        const vivos = new Set((await leerAnticipos([...anticiposSueltos.keys()])).map((x) => x.id));
         const nombre = d.nombre ? texto(d.nombre) : p.nombre;
         const banco = d.banco ?? p.banco;
         exigir(BANCOS_EMISORES.includes(banco), "Selecciona el banco emisor.");
@@ -548,6 +743,10 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           actualizadoPor: userId, updatedAt: ts()}, {merge: true});
         for (const s of agregar.cuentas) guardar(tablas.cuentas, s.id, {estado: "reservada", borradorId: ref.id});
         for (const l of liberadas) guardar(tablas.cuentas, l.cuentaId, {estado: "pendiente", borradorId: ""});
+        reservarAnticipos(ref.id, agregar.reservas);
+        for (const [id, v] of anticiposSueltos) {
+          if (vivos.has(id)) tx.update(antRef(id), {[`reservas.${ref.id}`]: admin.firestore.FieldValue.increment(-v), updatedAt: ts()});
+        }
         auditar({documentoId: ref.id, numero: p.numero, agregadas: agregar.lineas.length, liberadas: liberar.size, totalCentavos});
         return {id: ref.id, totalCentavos};
       }
@@ -560,9 +759,13 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const lineas: Dato[] = Array.isArray(p.lineas) ? p.lineas : [];
         const cuentaRefs = lineas.filter((l) => l.cuentaId).map((l) => db.collection(tablas.cuentas).doc(String(l.cuentaId)));
         const cuentas = cuentaRefs.length ? await tx.getAll(...cuentaRefs) : [];
+        const anticipos = await leerAnticipos([...anticiposDeLineas(lineas).keys()]);
         anularFirma(firmaRef, firmaEstado, motivo, p);
         for (const c of cuentas) {
           if (c.data()?.borradorId === ref.id) guardar(tablas.cuentas, c.id, {estado: "pendiente", borradorId: ""});
+        }
+        for (const a of anticipos) {
+          tx.update(a.ref, {[`reservas.${ref.id}`]: admin.firestore.FieldValue.delete(), updatedAt: ts()});
         }
         tx.set(ref, {estado: "anulada", motivoAnulacion: motivo, anuladaPor: userId, anuladaEn: ts(), updatedAt: ts()}, {merge: true});
         auditar({documentoId: ref.id, numero: p.numero, motivo});
@@ -601,12 +804,251 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const lineas: Dato[] = Array.isArray(p.lineas) ? p.lineas : [];
         const cuentaRefs = lineas.filter((l) => l.cuentaId).map((l) => db.collection(tablas.cuentas).doc(String(l.cuentaId)));
         const cuentas = cuentaRefs.length ? await tx.getAll(...cuentaRefs) : [];
+        const cruces = anticiposDeLineas(lineas);
+        const anticipos = await leerAnticipos([...cruces.keys()]);
+        // Abono: la factura baja su saldo en lo aplicado (bruto); si queda saldo,
+        // vuelve a pendiente para la siguiente planilla.
         for (const c of cuentas) {
-          if (c.data()?.borradorId === ref.id) guardar(tablas.cuentas, c.id, {estado: "pagada", pagadaEn: fechaPago});
+          const x = c.data() ?? {};
+          if (x.borradorId !== ref.id) continue;
+          const l = lineas.find((y) => y.cuentaId === c.id) ?? {};
+          const bruto = Number(l.brutoCentavos ?? l.valorCentavos ?? 0);
+          const saldo = Math.max(0, Number(x.saldoCentavos ?? 0) - bruto);
+          guardar(tablas.cuentas, c.id, {saldoCentavos: saldo, estado: saldo === 0 ? "pagada" : "pendiente", borradorId: "",
+            ...(saldo === 0 ? {pagadaEn: fechaPago} : {}),
+            abonos: admin.firestore.FieldValue.arrayUnion({tipo: "planilla", planillaId: ref.id, numero: p.numero ?? null,
+              fecha: fechaPago, brutoCentavos: bruto, retencionesCentavos: Number(l.retencionesCentavos ?? 0),
+              anticipoCentavos: Number(l.anticipoCentavos ?? 0), netoCentavos: Number(l.valorCentavos ?? 0)})});
+        }
+        for (const a of anticipos) {
+          const v = cruces.get(a.id) ?? 0;
+          const saldo = Math.max(0, Number(a.data()?.saldoCentavos ?? 0) - v);
+          tx.update(a.ref, {saldoCentavos: saldo, estado: saldo === 0 ? "cruzado" : "abierto",
+            [`reservas.${ref.id}`]: admin.firestore.FieldValue.delete(),
+            movimientos: admin.firestore.FieldValue.arrayUnion({tipo: "planilla", planillaId: ref.id, numero: p.numero ?? null,
+              fecha: fechaPago, valorCentavos: v}), updatedAt: ts()});
+        }
+        // Las líneas de anticipo dejan saldo a favor del tercero para cruzarlo después.
+        for (const l of lineas.filter((y) => y.esAnticipo === true)) {
+          const valor = Number(l.brutoCentavos ?? l.valorCentavos ?? 0);
+          tx.set(antRef(idDe(empresaId, "anticipo-planilla", ref.id, String(l.id))), {empresaId, nit: l.nit,
+            terceroNombre: String(l.terceroNombre ?? ""), fecha: fechaPago, valorCentavos: valor, saldoCentavos: valor,
+            reservas: {}, movimientos: [], estado: "abierto", origen: "planilla", planillaId: ref.id, numero: p.numero ?? null,
+            descripcion: `Planilla N.º ${p.numero ?? ""} · ${l.factura ?? "ANTICIPO"}`, creadoPor: userId, createdAt: ts(), updatedAt: ts()});
         }
         tx.set(ref, {estado: "pagada", fechaPago, pagadaPor: userId, pagadaRegistradaEn: ts(), updatedAt: ts()}, {merge: true});
         auditar({documentoId: ref.id, numero: p.numero, fechaPago, totalCentavos: p.totalCentavos});
         return {id: ref.id};
+      }
+
+      // ── Anticipos ──────────────────────────────────────────────────────────
+      const nombreTercero = async (nit: string, sugerido = "") => {
+        const b = (await tx.get(db.collection(BENEFICIARIOS).doc(`${empresaId}_${nit}`))).data();
+        const prov = (await listar(PROVEEDORES)).find((x) => String(x.nit ?? "").trim() === nit);
+        return String(prov?.razonSocial || b?.nombre || sugerido || "").trim().slice(0, 160);
+      };
+
+      if (accion === "registrarAnticipo") {
+        const nit = documentoTercero(d.nit, String(d.tipoDocumento ?? "NIT"));
+        const valor = centavosTesoreria(d.valorCentavos);
+        const fechaAnticipo = d.fecha ? fecha(d.fecha) : hoyBogota();
+        exigir(fechaAnticipo <= hoyBogota(), "La fecha del anticipo no puede ser futura.");
+        const nombre = await nombreTercero(nit);
+        exigir(nombre, "Registra primero el tercero en Terceros.");
+        const ref = db.collection(tablas.anticipos).doc();
+        tx.create(ref, {empresaId, nit, terceroNombre: nombre, fecha: fechaAnticipo, valorCentavos: valor,
+          saldoCentavos: valor, reservas: {}, movimientos: [], estado: "abierto", origen: "manual",
+          descripcion: opcional(d.descripcion, 300), creadoPor: userId, createdAt: ts(), updatedAt: ts()});
+        auditar({documentoId: ref.id, nit, valorCentavos: valor, fecha: fechaAnticipo});
+        return {id: ref.id};
+      }
+
+      if (accion === "importarAnticipos") {
+        exigir(Array.isArray(d.filas) && d.filas.length > 0 && d.filas.length <= 150, "Carga entre 1 y 150 anticipos por lote.");
+        const proveedores = await listar(PROVEEDORES);
+        const nombresEmpresa = [empresaId, config.empresaExcel, empresa.nombre, empresa.razonSocial, empresa.nombreCorto]
+          .filter(Boolean).map(normalizarEmpresaExcel);
+        const nuevos = new Map<string, Dato>();
+        for (const f of d.filas) {
+          exigir(nombresEmpresa.includes(normalizarEmpresaExcel(f.empresaOrigen)), "El Excel contiene otra empresa o un nombre sin vincular en Admin.");
+          const nit = documentoTercero(f.nit);
+          const referencia = claveFactura(f.referencia);
+          const id = idDe(empresaId, "anticipo", nit, referencia);
+          exigir(!nuevos.has(id), `Anticipo duplicado en el lote: ${referencia}.`);
+          const valor = centavosTesoreria(f.valorCentavos);
+          const nombre = String(proveedores.find((x) => String(x.nit ?? "").trim() === nit)?.razonSocial ?? f.tercero ?? "").trim();
+          exigir(nombre, `Falta el nombre del tercero ${nit}.`);
+          nuevos.set(id, {nit, terceroNombre: nombre.slice(0, 160), fecha: f.fecha ? fecha(f.fecha) : hoyBogota(),
+            valorCentavos: valor, saldoCentavos: valor, reservas: {}, movimientos: [], estado: "abierto",
+            origen: "excel", referencia, descripcion: `Saldo a favor del Excel · ${referencia}`});
+        }
+        const existentes = await tx.getAll(...[...nuevos.keys()].map(antRef));
+        let creados = 0;
+        for (const [i, [id, datos]] of [...nuevos.entries()].entries()) {
+          if (existentes[i].exists) continue;
+          guardar(tablas.anticipos, id, {...datos, creadoPor: userId, createdAt: ts()}); creados++;
+        }
+        auditar({creados, omitidos: nuevos.size - creados});
+        return {creados, omitidos: nuevos.size - creados};
+      }
+
+      if (accion === "cruzarAnticipo") {
+        const cRef = db.collection(tablas.cuentas).doc(identificador(d.cuentaId));
+        const aRef = antRef(String(d.anticipoId ?? ""));
+        const [cs, as] = await Promise.all([tx.get(cRef), tx.get(aRef)]);
+        const c = cs.data();
+        const a = as.data();
+        exigir(c?.empresaId === empresaId && c.estado === "pendiente" && !c.borradorId,
+          "Solo se cruza una factura pendiente que no esté en una planilla.");
+        exigir(a?.empresaId === empresaId && a.nit === c.nit && a.estado !== "anulado", "El anticipo no es de este tercero.");
+        const valor = centavosTesoreria(d.valorCentavos);
+        exigir(valor <= Number(c.saldoCentavos ?? 0), "El cruce no puede superar el saldo de la factura.");
+        exigir(valor <= disponibleAnticipo({...a, id: as.id}), "El anticipo no tiene ese saldo disponible.");
+        const hoy = hoyBogota();
+        const saldoFactura = Number(c.saldoCentavos) - valor;
+        const saldoAnticipo = Number(a.saldoCentavos) - valor;
+        guardar(tablas.cuentas, cRef.id, {saldoCentavos: saldoFactura, estado: saldoFactura === 0 ? "pagada" : "pendiente",
+          ...(saldoFactura === 0 ? {pagadaEn: hoy} : {}),
+          abonos: admin.firestore.FieldValue.arrayUnion({tipo: "cruce", anticipoId: aRef.id, fecha: hoy,
+            brutoCentavos: valor, retencionesCentavos: 0, anticipoCentavos: valor, netoCentavos: 0})});
+        tx.update(aRef, {saldoCentavos: saldoAnticipo, estado: saldoAnticipo === 0 ? "cruzado" : "abierto",
+          movimientos: admin.firestore.FieldValue.arrayUnion({tipo: "cruce", cuentaId: cRef.id, factura: c.factura,
+            fecha: hoy, valorCentavos: valor}), updatedAt: ts()});
+        auditar({documentoId: aRef.id, cuentaId: cRef.id, nit: c.nit, valorCentavos: valor});
+        return {saldoFactura, saldoAnticipo};
+      }
+
+      // ── Borrado de datos de prueba (solo Desarrollo) ───────────────────────
+      if (accion === "eliminar") {
+        const tipo = String(d.tipo ?? "");
+        exigir(TIPOS_ELIMINABLES.includes(tipo), "Tipo de dato inválido.");
+        const motivo = "Eliminado por Desarrollo (datos de prueba)";
+        if (tipo === "concepto") {
+          const ref = db.collection(tablas.conceptos).doc(identificador(d.id));
+          const c = (await tx.get(ref)).data();
+          exigir(c?.empresaId === empresaId, "El concepto no existe en esta empresa.");
+          const usada = (await listar(tablas.borradores)).find((p) => p.estado !== "anulada" &&
+            (Array.isArray(p.lineas) ? p.lineas : []).some((l: Dato) => l.conceptoId === ref.id));
+          exigir(!usada, `El concepto está en la planilla N.º ${usada?.numero}. Elimina o anula esa planilla primero.`);
+          const cuentas = (await listar(tablas.cuentas)).filter((x) => x.conceptoId === ref.id);
+          const presupuesto = (await listar(tablas.presupuesto)).filter((x) => x.conceptoId === ref.id);
+          for (const x of cuentas) guardar(tablas.cuentas, x.id, {conceptoId: ""});
+          for (const x of presupuesto) tx.delete(db.collection(tablas.presupuesto).doc(x.id));
+          tx.delete(ref);
+          auditar({tipo, documentoId: ref.id, codigo: c.codigo, nombre: c.nombre, presupuestoEliminado: presupuesto.length});
+          return {eliminados: 1 + presupuesto.length};
+        }
+        if (tipo === "presupuesto") {
+          const periodo = periodoTesoreria(d.periodo);
+          const filas = (await listar(tablas.presupuesto)).filter((x) => x.periodo === periodo &&
+            (!d.conceptoId || x.conceptoId === d.conceptoId));
+          exigir(filas.length, "No hay valores de presupuesto para eliminar en ese mes.");
+          for (const x of filas) tx.delete(db.collection(tablas.presupuesto).doc(x.id));
+          auditar({tipo, periodo, conceptoId: d.conceptoId ?? "", eliminados: filas.length});
+          return {eliminados: filas.length};
+        }
+        if (tipo === "cuenta") {
+          const ref = db.collection(tablas.cuentas).doc(identificador(d.id));
+          const c = (await tx.get(ref)).data();
+          exigir(c?.empresaId === empresaId, "La factura no existe en esta empresa.");
+          if (c.borradorId) {
+            const p = (await tx.get(db.collection(tablas.borradores).doc(identificador(c.borradorId)))).data();
+            exigir(!p || p.estado === "anulada", `La factura está en la planilla N.º ${p?.numero}. Libérala o elimina la planilla primero.`);
+          }
+          tx.delete(ref);
+          auditar({tipo, documentoId: ref.id, nit: c.nit, factura: c.factura, saldoCentavos: c.saldoCentavos});
+          return {eliminados: 1};
+        }
+        if (tipo === "planilla") {
+          const {ref, p, estado, firmaRef, firmaEstado} = await leerPlanilla(d.id);
+          const lineas: Dato[] = Array.isArray(p.lineas) ? p.lineas : [];
+          const cuentaRefs = lineas.filter((l) => l.cuentaId).map((l) => db.collection(tablas.cuentas).doc(String(l.cuentaId)));
+          const cuentas = (cuentaRefs.length ? await tx.getAll(...cuentaRefs) : []).filter((x) => x.exists);
+          const cruces = anticiposDeLineas(lineas);
+          const anticipos = await leerAnticipos([...cruces.keys()]);
+          const pagada = estado === "pagada";
+          const creados = pagada ? (await listar(tablas.anticipos)).filter((a) => a.origen === "planilla" && a.planillaId === ref.id) : [];
+          for (const a of creados) {
+            exigir(Number(a.saldoCentavos) === Number(a.valorCentavos) && !Object.values(a.reservas ?? {}).some((v) => Number(v) > 0),
+              "El anticipo que creó esta planilla ya se usó; elimina primero ese cruce.");
+          }
+          if (firmaRef && firmaEstado && firmaEstado !== "anulada") {
+            tx.update(firmaRef, {estado: "anulada", anuladaPor: userId, anuladaEn: ts(), motivoAnulacion: motivo, updatedAt: ts()});
+          }
+          for (const c of cuentas) {
+            const x = c.data() ?? {};
+            const abonos: Dato[] = Array.isArray(x.abonos) ? x.abonos : [];
+            const propio = abonos.find((a) => a.tipo === "planilla" && a.planillaId === ref.id);
+            if (pagada && propio) {
+              guardar(tablas.cuentas, c.id, {saldoCentavos: Number(x.saldoCentavos ?? 0) + Number(propio.brutoCentavos ?? 0),
+                estado: "pendiente", borradorId: "", abonos: abonos.filter((a) => a !== propio)});
+            } else if (x.borradorId === ref.id) {
+              guardar(tablas.cuentas, c.id, {estado: "pendiente", borradorId: ""});
+            }
+          }
+          for (const a of anticipos) {
+            const x = a.data() ?? {};
+            const movimientos: Dato[] = Array.isArray(x.movimientos) ? x.movimientos : [];
+            const propio = movimientos.find((m) => m.tipo === "planilla" && m.planillaId === ref.id);
+            tx.update(a.ref, pagada && propio
+              ? {saldoCentavos: Number(x.saldoCentavos ?? 0) + Number(propio.valorCentavos ?? 0), estado: "abierto",
+                movimientos: movimientos.filter((m) => m !== propio), updatedAt: ts()}
+              : {[`reservas.${ref.id}`]: admin.firestore.FieldValue.delete(), updatedAt: ts()});
+          }
+          for (const a of creados) tx.delete(antRef(a.id));
+          tx.delete(ref);
+          auditar({tipo, documentoId: ref.id, numero: p.numero, estado, totalCentavos: p.totalCentavos});
+          return {eliminados: 1};
+        }
+        if (tipo === "anticipo") {
+          const ref = antRef(String(d.id ?? ""));
+          const a = (await tx.get(ref)).data();
+          exigir(a?.empresaId === empresaId, "El anticipo no existe en esta empresa.");
+          exigir(!Object.values(a.reservas ?? {}).some((v) => Number(v) > 0), "El anticipo está en una planilla; libera esa línea primero.");
+          const movimientos: Dato[] = Array.isArray(a.movimientos) ? a.movimientos : [];
+          const enPlanilla = movimientos.find((m) => m.tipo === "planilla");
+          exigir(!enPlanilla, `El anticipo se cruzó en la planilla N.º ${enPlanilla?.numero}; elimina primero esa planilla.`);
+          // Los cruces directos se devuelven a la factura.
+          const cruces = movimientos.filter((m) => m.tipo === "cruce" && m.cuentaId);
+          const cuentas = cruces.length
+            ? (await tx.getAll(...cruces.map((m) => db.collection(tablas.cuentas).doc(String(m.cuentaId))))).filter((x) => x.exists) : [];
+          for (const c of cuentas) {
+            const x = c.data() ?? {};
+            const abonos: Dato[] = Array.isArray(x.abonos) ? x.abonos : [];
+            const devolver = cruces.filter((m) => m.cuentaId === c.id).reduce((acc, m) => acc + Number(m.valorCentavos ?? 0), 0);
+            guardar(tablas.cuentas, c.id, {saldoCentavos: Number(x.saldoCentavos ?? 0) + devolver,
+              estado: x.borradorId ? x.estado : "pendiente",
+              abonos: abonos.filter((y) => !(y.tipo === "cruce" && y.anticipoId === ref.id))});
+          }
+          tx.delete(ref);
+          auditar({tipo, documentoId: ref.id, nit: a.nit, valorCentavos: a.valorCentavos, crucesDevueltos: cruces.length});
+          return {eliminados: 1};
+        }
+        // Tercero: borra sus datos de pago; el proveedor de Compras solo si nació en Tesorería.
+        const documento = String(d.documento ?? "").trim().toUpperCase();
+        exigir(/^[A-Z0-9]{5,15}$/.test(documento), "Documento inválido.");
+        const [cuentas, planillas, anticipos, proveedores] = await Promise.all([listar(tablas.cuentas), listar(tablas.borradores),
+          listar(tablas.anticipos), listar(PROVEEDORES)]);
+        const usos = cuentas.filter((x) => x.nit === documento).length + anticipos.filter((x) => x.nit === documento).length +
+          planillas.filter((p) => p.estado !== "anulada" && (Array.isArray(p.lineas) ? p.lineas : [])
+            .some((l: Dato) => l.nit === documento)).length;
+        exigir(!usos, "El tercero tiene facturas, anticipos o planillas: elimínalos primero.");
+        const bRef = db.collection(BENEFICIARIOS).doc(`${empresaId}_${documento}`);
+        const nRef = db.collection(NUMEROS).doc(`${empresaId}_${documento}`);
+        const [bs, ns] = await Promise.all([tx.get(bRef), tx.get(nRef)]);
+        const prov = proveedores.filter((x) => String(x.nit ?? "").trim() === documento);
+        const borrarProveedor = prov.length === 1 && prov[0].origen === "tesoreria";
+        exigir(bs.exists || borrarProveedor, "El tercero no tiene datos de Tesorería para eliminar; su ficha es de Compras.");
+        if (bs.exists) tx.delete(bRef);
+        if (ns.exists) tx.delete(nRef);
+        let rutPath = "";
+        if (borrarProveedor) {
+          tx.delete(db.collection(PROVEEDORES).doc(prov[0].id));
+          const rut = prov[0].documentos?.rut;
+          if (rut?.origen === "tesoreria" && String(rut.path ?? "").startsWith(`compras/${empresaId}/`)) rutPath = String(rut.path);
+        }
+        auditar({tipo, documento, proveedorEliminado: borrarProveedor});
+        return {eliminados: 1, proveedorEliminado: borrarProveedor, rutPath};
       }
 
       throw new Error("Acción no implementada.");
@@ -616,6 +1058,18 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
       resultado.comprasNotificados = await avisarCategoriaCompras(db, empresaId, resultado.proveedorId,
         resultado.razonSocial, resultado.id, userId).catch(() => 0);
     }
+    if (rutAdjunto) {
+      // El RUT queda en el expediente de Compras, pendiente de revisión de Calidad.
+      resultado.rutGuardado = await guardarRutEnExpediente(db, empresaId, resultado.proveedorId, rutAdjunto,
+        String(d.rutNombre ?? "RUT"), userId).catch((error) => {
+        functions.logger.error("pp.tesoreria.rut", {error: error instanceof Error ? error.message : String(error)});
+        return false;
+      });
+    }
+    if (accion === "eliminar" && resultado.rutPath) {
+      await bucket().file(resultado.rutPath).delete().catch(() => undefined);
+    }
+    if (accion === "eliminar") delete resultado.rutPath;
     return resultado;
   } catch (error) {
     if (error instanceof functions.https.HttpsError) throw error;
@@ -650,7 +1104,9 @@ async function enviarAvisos(db: FirebaseFirestore.Firestore, userId: string, emp
       const b = (await tx.get(db.collection(BENEFICIARIOS).doc(`${empresaId}_${nit}`))).data();
       const correo = String(b?.email ?? "").trim();
       envios.push({nit, correo, tercero: String(suyas[0].terceroNombre || b?.nombre || nit),
-        lineas: suyas.map((l) => ({factura: String(l.factura), valorCentavos: Number(l.valorCentavos)}))});
+        lineas: suyas.map((l) => ({factura: String(l.factura), valorCentavos: Number(l.valorCentavos),
+          brutoCentavos: Number(l.brutoCentavos ?? l.valorCentavos), retencionesCentavos: Number(l.retencionesCentavos ?? 0),
+          anticipoCentavos: Number(l.anticipoCentavos ?? 0), esAbono: l.esAbono === true}))});
     }
     for (const e of envios) {
       tx.update(ref, {[`avisos.${e.nit}`]: {estado: correoValido(e.correo) ? "enviando" : "sin_correo",
@@ -715,6 +1171,15 @@ export function mensajePresupuestoDiario(empresaNombre: string, corte: string, r
   ].join("\n");
 }
 
+// Variables de la plantilla aprobada en Meta, en el orden de sus marcadores.
+export function variablesPresupuestoDiario(empresaNombre: string, corte: string, r: Dato): Record<string, string> {
+  const [y, m, dia] = corte.split("-");
+  const resultado = r.entradas.ejecutado - r.salidas.ejecutado;
+  return {empresa: empresaNombre.toLocaleUpperCase("es-CO"), periodo: `${MESES[Number(m) - 1]} ${y}`,
+    corte: `${dia}/${m}/${y}`, entradas: pesos(r.entradas.ejecutado), salidas: pesos(r.salidas.ejecutado),
+    resultado: `${resultado >= 0 ? "Superávit" : "Déficit"} ${pesos(Math.abs(resultado))}`};
+}
+
 export const ppTesoreriaResumenDiario = functions.region("us-central1").runWith(whatsappRuntime)
   .pubsub.schedule("0 8 * * *").timeZone("America/Bogota").onRun(async () => {
     const db = admin.firestore();
@@ -744,9 +1209,7 @@ export const ppTesoreriaResumenDiario = functions.region("us-central1").runWith(
         const mensaje = mensajePresupuestoDiario(nombre, corte, r, vencida);
         const envio = await sendWhatsAppRoute({empresaId, routeId: "tesoreria_presupuesto_diario", mensaje,
           metadata: {tipo: "tesoreria_presupuesto_diario", templateKey: "tesoreria_presupuesto_diario",
-            templateVariables: {empresa: nombre, periodo: corte.slice(0, 7), corte,
-              entradas: pesos(r.entradas.ejecutado), salidas: pesos(r.salidas.ejecutado),
-              resultado: pesos(r.entradas.ejecutado - r.salidas.ejecutado)}}});
+            templateVariables: variablesPresupuestoDiario(nombre, corte, r)}});
         await marca.set({enviados: envio.sent, omitido: envio.skipped, updatedAt: ts()}, {merge: true});
       } catch (error) {
         functions.logger.error("pp.tesoreria.resumen_diario", {empresaId,

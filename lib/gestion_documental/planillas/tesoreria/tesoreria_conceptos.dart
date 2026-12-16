@@ -118,11 +118,30 @@ class _ConceptosTabState extends State<ConceptosTab> {
                       style: TextStyle(color: activo ? null : Colors.grey),
                     ),
                     subtitle: activo ? null : const Text('Inactivo'),
-                    trailing: ctx.editaPresupuesto
-                        ? IconButton(
-                            tooltip: 'Editar concepto',
-                            icon: const Icon(Icons.edit_outlined),
-                            onPressed: () => _concepto(actual: c),
+                    trailing: ctx.editaPresupuesto || ctx.puedeEliminar
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (ctx.editaPresupuesto)
+                                IconButton(
+                                  tooltip: 'Editar concepto',
+                                  icon: const Icon(Icons.edit_outlined),
+                                  onPressed: () => _concepto(actual: c),
+                                ),
+                              if (ctx.puedeEliminar)
+                                BorrarTesoreria(
+                                  onPressed: () => eliminarTesoreria(
+                                    context,
+                                    ctx,
+                                    tipo: 'concepto',
+                                    datos: {'id': c['id']},
+                                    que: 'el concepto ${c['codigo']} · ${c['nombre']}',
+                                    detalle:
+                                        'También se borran sus valores de presupuesto. Si está en una '
+                                        'planilla vigente no se puede eliminar. ',
+                                  ),
+                                ),
+                            ],
                           )
                         : null,
                     onTap: ctx.editaPresupuesto ? () => _concepto(actual: c) : null,

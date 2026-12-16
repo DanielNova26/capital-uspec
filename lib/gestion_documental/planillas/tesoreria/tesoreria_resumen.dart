@@ -129,24 +129,49 @@ class ResumenTab extends StatelessWidget {
                     accion: TextButton(onPressed: () => irA('planillas'), child: const Text('Abrir')),
                     child: Column(
                       children: [
-                        for (final e in const ['borrador', 'en_firma', 'rechazada', 'aprobada_pago'])
-                          ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: EstadoTesoreriaChip(e),
-                            title: Text('${contar(e)} planilla${contar(e) == 1 ? '' : 's'}'),
-                            trailing: Text(
-                              copTesoreria(sumar(e)),
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                        // Filas que se acomodan en dos líneas con texto grande.
+                        for (final e in const ['borrador', 'en_firma', 'rechazada', 'aprobada_pago', 'pagada'])
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 12,
+                              runSpacing: 4,
+                              children: [
+                                Wrap(
+                                  spacing: 8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    EstadoTesoreriaChip(e),
+                                    Text('${contar(e)} planilla${contar(e) == 1 ? '' : 's'}'),
+                                  ],
+                                ),
+                                Text(
+                                  copTesoreria(sumar(e)),
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ],
                             ),
                           ),
                         if (porCompletar > 0)
-                          ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.person_search_outlined, color: Colors.orange.shade800),
-                            title: Text('$porCompletar tercero${porCompletar == 1 ? '' : 's'} por completar'),
-                            trailing: TextButton(onPressed: () => irA('terceros'), child: const Text('Completar')),
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.person_search_outlined, color: Colors.orange.shade800),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text('$porCompletar tercero${porCompletar == 1 ? '' : 's'} por completar'),
+                                  ),
+                                ],
+                              ),
+                              TextButton(onPressed: () => irA('terceros'), child: const Text('Completar')),
+                            ],
                           ),
                       ],
                     ),
@@ -199,13 +224,15 @@ class _Tarjeta extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          // Con texto grande la acción baja a la siguiente línea.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
             children: [
-              Expanded(
-                child: Text(
-                  titulo,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-                ),
+              Text(
+                titulo,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
               ),
               ?accion,
             ],

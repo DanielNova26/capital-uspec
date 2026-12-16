@@ -212,3 +212,63 @@ test('RUT: interpreta el texto y lee un PDF comprimido sin librerías externas',
   assert.equal(leido.documento, '901368212');
   assert.equal(leido.dv, '3');
 });
+
+test('liquidación de línea: abono, retenciones y anticipo; el neto debe quedar positivo', () => {
+  const l = p.liquidarLinea({bruto: 1000000, saldo: 1500000,
+    retenciones: [{tipo: 'retefuente', valorCentavos: 25000}, {tipo: 'RETEICA', valorCentavos: 9660}], anticipo: 200000});
+  assert.equal(l.brutoCentavos, 1000000);
+  assert.equal(l.retencionesCentavos, 34660);
+  assert.equal(l.anticipoCentavos, 200000);
+  assert.equal(l.valorCentavos, 1000000 - 34660 - 200000);
+  assert.equal(l.esAbono, true);
+  assert.equal(p.liquidarLinea({bruto: 500, saldo: 500}).esAbono, false);
+  assert.throws(() => p.liquidarLinea({bruto: 600, saldo: 500}), /superar el saldo/);
+  assert.throws(() => p.liquidarLinea({bruto: 500, anticipo: 500}), /Cruzar anticipo/);
+  assert.throws(() => p.liquidarLinea({bruto: 500, retenciones: [{tipo: 'IVA', valorCentavos: 1}]}), /Tipo de retención/);
+  assert.throws(() => p.liquidarLinea({bruto: 500, retenciones: Array(7).fill({tipo: 'OTRA', valorCentavos: 1})}), /seis/);
+});
+
+test('anticipos: disponible descuenta reservas y el cruce va del más antiguo al más reciente', () => {
+  const anticipos = [
+    {id: 'b', nit: '900', fecha: '2026-11-20', saldoCentavos: 500, reservas: {}},
+    {id: 'a', nit: '900', fecha: '2026-10-01', saldoCentavos: 300, reservas: {pl1: 100}},
+    {id: 'c', nit: '901', fecha: '2026-09-01', saldoCentavos: 999, reservas: {}},
+    {id: 'x', nit: '900', fecha: '2026-01-01', saldoCentavos: 999, estado: 'anulado', reservas: {}},
+  ];
+  assert.equal(p.disponibleAnticipo(anticipos[1]), 200);
+  assert.equal(p.disponibleAnticipo(anticipos[1], 'pl1'), 300);
+  const usados = new Map();
+  assert.deepEqual(p.asignarAnticipos(anticipos, '900', 450, usados), [
+    {id: 'a', valorCentavos: 200}, {id: 'b', valorCentavos: 250}]);
+  // Una segunda línea en la misma planilla no reutiliza lo ya asignado.
+  assert.deepEqual(p.asignarAnticipos(anticipos, '900', 250, usados), [{id: 'b', valorCentavos: 250}]);
+  assert.throws(() => p.asignarAnticipos(anticipos, '900', 1, usados), /no tiene anticipos disponibles/);
+  assert.deepEqual(p.asignarAnticipos(anticipos, '900', 0), []);
+});
+
+test('borrar datos de prueba: solo Desarrollo, aun con la operación apagada', () => {
+  assert.equal(p.permisoTesoreria('desarrollador', 'eliminar', false, false), true);
+  for (const nivel of ['tesoreria', 'admin_doc', 'auditoria', 'gerencia']) {
+    assert.equal(p.permisoTesoreria(nivel, 'eliminar', true, true), false, nivel);
+  }
+  assert.deepEqual(p.TIPOS_ELIMINABLES, ['concepto', 'presupuesto', 'cuenta', 'planilla', 'anticipo', 'tercero']);
+  for (const accion of ['registrarAnticipo', 'importarAnticipos', 'cruzarAnticipo', 'completarDesdeRut']) {
+    assert.equal(p.permisoTesoreria('tesoreria', accion, true), true, accion);
+    assert.equal(p.permisoTesoreria('auditoria', accion, true), false, accion);
+  }
+});
+
+test('aviso de pago con abono, retenciones y anticipo; variables de la plantilla diaria', () => {
+  const t = require('../lib/pp_tesoreria');
+  const m = t.correoAvisoPago({deudor: 'UT Alfa', nit: '900', tercero: 'UNO',
+    lineas: [{factura: 'F1', valorCentavos: 76534000, brutoCentavos: 100000000, retencionesCentavos: 3466000,
+      anticipoCentavos: 20000000, esAbono: true}]});
+  assert.match(m.html, /Retenciones/);
+  assert.match(m.html, /F1 \(abono\)/);
+  assert.match(m.texto, /abonos parciales/);
+  assert.match(m.texto, /aplicado \$ 1\.000\.000 - retenciones \$ 34\.660 - anticipo \$ 200\.000 = \$ 765\.340/);
+  const v = t.variablesPresupuestoDiario('Unión Temporal Alfa', '2026-12-15',
+    {entradas: {ejecutado: 1903900000}, salidas: {ejecutado: 2000000000}});
+  assert.deepEqual(v, {empresa: 'UNIÓN TEMPORAL ALFA', periodo: 'diciembre 2026', corte: '15/12/2026',
+    entradas: '$ 19.039.000', salidas: '$ 20.000.000', resultado: 'Déficit $ 961.000'});
+});

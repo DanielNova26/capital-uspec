@@ -137,9 +137,16 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
             extras: {
               'nit': '${l['nit']}',
               'proveedor': '${l['terceroNombre'] ?? t['razonSocial'] ?? ''}',
-              'no_factura_orden_de_compra': '${l['factura'] ?? ''}',
+              'no_factura_orden_de_compra':
+                  '${l['factura'] ?? ''}${l['esAbono'] == true ? ' (ABONO)' : ''}',
               'tipo_de_cuenta': tipo.toUpperCase(),
               'no_cuenta': '${t['numeroCuenta'] ?? ''}',
+              // Para el archivo plano: código exacto del banco, tipo de
+              // documento y DV del tercero; una transferencia por cuenta.
+              'codigo_banco': '${t['bancoCodigo'] ?? ''}',
+              'tipo_id': t['tipoDocumento'] == 'NIT' ? '2' : '1',
+              'dv': '${t['dv'] ?? ''}',
+              'origen': 'tesoreria',
               'banco': '${t['bancoCodigo'] ?? ''}'.isEmpty
                   ? ''
                   : (kBancosTercero['${t['bancoCodigo']}'.padLeft(4, '0')] ??

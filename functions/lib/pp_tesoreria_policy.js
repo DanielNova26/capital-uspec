@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BANCOS_EMISORES = exports.TIPOS_CUENTA = exports.TIPOS_DOCUMENTO = exports.ACCIONES_OPERACION = exports.TESORERIA_TABLAS = exports.TESORERIA_APP = void 0;
+exports.TIPOS_RETENCION = exports.BANCOS_EMISORES = exports.TIPOS_CUENTA = exports.TIPOS_DOCUMENTO = exports.TIPOS_ELIMINABLES = exports.ACCIONES_OPERACION = exports.TESORERIA_TABLAS = exports.TESORERIA_APP = void 0;
 exports.validarTesoreria = validarTesoreria;
 exports.nivelTesoreria = nivelTesoreria;
 exports.appTesoreriaHabilitada = appTesoreriaHabilitada;
@@ -20,6 +20,9 @@ exports.tipoDocumentoDe = tipoDocumentoDe;
 exports.correoValido = correoValido;
 exports.codigoBanco = codigoBanco;
 exports.faltantesTercero = faltantesTercero;
+exports.liquidarLinea = liquidarLinea;
+exports.disponibleAnticipo = disponibleAnticipo;
+exports.asignarAnticipos = asignarAnticipos;
 exports.nombreConcepto = nombreConcepto;
 exports.siguienteCodigoConcepto = siguienteCodigoConcepto;
 exports.siguienteNumeroPlanilla = siguienteNumeroPlanilla;
@@ -36,6 +39,7 @@ exports.TESORERIA_TABLAS = {
     conceptos: "TBL_PP_CONCEPTOS", presupuesto: "TBL_PP_PRESUPUESTO",
     cuentas: "TBL_PP_CXP", borradores: "TBL_PP_BORRADORES",
     auditoria: "TBL_PP_TESORERIA_AUDITORIA", config: "TBL_PP_TESORERIA_CONFIG",
+    anticipos: "TBL_PP_TESORERIA_ANTICIPOS",
 };
 function validarTesoreria(ok, mensaje) {
     if (!ok)
@@ -86,13 +90,16 @@ function gerenciaPresupuestoVigente(u, empresaId, config, rol) {
 // Acciones operativas de Tesorería: terceros, cartera, planillas, pagos y avisos.
 exports.ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
     "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
-    "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago"];
+    "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
+    "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut"];
+// Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
+exports.TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];
 function permisoTesoreria(nivel, accion, operacionHabilitada = false, gerenciaAutorizada = false) {
     if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada))
         return false;
     if (accion === "cargar")
         return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
-    if (accion === "configurar")
+    if (accion === "configurar" || accion === "eliminar")
         return nivel === "desarrollador";
     if (["guardarConcepto", "guardarPresupuesto"].includes(accion))
         return nivel === "desarrollador" || gerenciaAutorizada;
@@ -206,6 +213,62 @@ function faltantesTercero(t, opciones = {}) {
     if (!String(t.telefono ?? "").trim())
         f.push("Teléfono");
     return f;
+}
+// ─── Liquidación de una línea de pago ────────────────────────────────────────
+exports.TIPOS_RETENCION = ["RETEFUENTE", "RETEIVA", "RETEICA", "OTRA"];
+// Una línea paga `bruto` (todo o parte del saldo de la factura: abono) y
+// transfiere el neto: bruto menos retenciones y anticipo cruzado. El neto es
+// lo que sale del banco y lo que suma al ejecutado del presupuesto.
+function liquidarLinea(input) {
+    const bruto = centavosTesoreria(input.bruto);
+    if (input.saldo !== undefined) {
+        validarTesoreria(bruto <= input.saldo, "El valor a pagar no puede superar el saldo de la factura.");
+    }
+    const entrada = Array.isArray(input.retenciones) ? input.retenciones : [];
+    validarTesoreria(entrada.length <= 6, "Máximo seis retenciones por línea.");
+    const retenciones = entrada.map((r) => {
+        const tipo = String(r?.tipo ?? "").toUpperCase();
+        validarTesoreria(exports.TIPOS_RETENCION.includes(tipo), "Tipo de retención inválido.");
+        return { tipo, valorCentavos: centavosTesoreria(r?.valorCentavos) };
+    });
+    const retencionesCentavos = sumarCentavos(retenciones.map((r) => r.valorCentavos));
+    const anticipoCentavos = input.anticipo === undefined || input.anticipo === null || input.anticipo === 0
+        ? 0 : centavosTesoreria(input.anticipo);
+    const neto = bruto - retencionesCentavos - anticipoCentavos;
+    validarTesoreria(neto > 0, "Las retenciones y el anticipo no pueden igualar ni superar el valor a pagar. " +
+        "Para saldar una factura solo con un anticipo, usa «Cruzar anticipo» en Cuentas por pagar.");
+    return { brutoCentavos: bruto, retenciones, retencionesCentavos, anticipoCentavos, valorCentavos: neto,
+        esAbono: input.saldo !== undefined && bruto < input.saldo };
+}
+// Saldo de un anticipo que todavía no está reservado en planillas.
+function disponibleAnticipo(a, excepto = "") {
+    const reservas = a.reservas && typeof a.reservas === "object" ? a.reservas : {};
+    const reservado = Object.entries(reservas)
+        .filter(([id]) => id !== excepto).reduce((s, [, v]) => s + Number(v ?? 0), 0);
+    return Math.max(0, Number(a.saldoCentavos ?? 0) - reservado);
+}
+// Reparte un cruce entre los anticipos abiertos del tercero, del más antiguo
+// al más reciente. Devuelve [{id, valorCentavos}] o falla si no alcanza.
+function asignarAnticipos(anticipos, nit, monto, usados = new Map()) {
+    if (monto <= 0)
+        return [];
+    const abiertos = anticipos.filter((a) => a.nit === nit && a.estado !== "anulado")
+        .sort((a, b) => String(a.fecha ?? "").localeCompare(String(b.fecha ?? "")) || String(a.id).localeCompare(String(b.id)));
+    const salida = [];
+    let falta = monto;
+    for (const a of abiertos) {
+        const libre = disponibleAnticipo(a) - (usados.get(a.id) ?? 0);
+        if (libre <= 0)
+            continue;
+        const toma = Math.min(libre, falta);
+        salida.push({ id: a.id, valorCentavos: toma });
+        usados.set(a.id, (usados.get(a.id) ?? 0) + toma);
+        falta -= toma;
+        if (falta === 0)
+            break;
+    }
+    validarTesoreria(falta === 0, `El tercero ${nit} no tiene anticipos disponibles por ese valor.`);
+    return salida;
 }
 // ─── Conceptos ───────────────────────────────────────────────────────────────
 // Mayúscula sostenida, sin espacios sobrantes.

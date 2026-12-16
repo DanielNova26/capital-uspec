@@ -38,6 +38,9 @@ class TesoreriaCtx {
   }
 
   bool get puedeOperar => data['puedeOperar'] == true;
+
+  /// Borrar datos (pruebas) es solo de Desarrollo; el servidor lo valida.
+  bool get puedeEliminar => data['puedeEliminar'] == true;
   bool get editaPresupuesto => data['puedeEditarPresupuesto'] == true;
   bool get registraEjecutado => data['puedeRegistrarEjecutado'] == true;
   bool get verNumeroCuenta => data['verNumeroCuenta'] == true;
@@ -48,6 +51,12 @@ class TesoreriaCtx {
   List<TesoreriaDato> get terceros => filas('terceros');
   List<TesoreriaDato> get conceptos => filas('conceptos');
   List<TesoreriaDato> get planillas => filas('borradores');
+  List<TesoreriaDato> get anticipos => filas('anticipos');
+
+  /// Saldo de anticipos del tercero que aún no está reservado en planillas.
+  int anticipoDisponible(Object? nit) => anticipos
+      .where((a) => a['nit'] == '$nit' && a['estado'] != 'anulado')
+      .fold(0, (s, a) => s + ((a['disponibleCentavos'] as num?)?.toInt() ?? 0));
 
   DateTime get hoy =>
       DateTime.tryParse('${data['hoy'] ?? ''}') ?? DateTime.now();
@@ -81,6 +90,52 @@ class TesoreriaCtx {
   Map<String, String> get categoriaPorNit => {
     for (final t in terceros) '${t['documento']}': '${t['categoria'] ?? ''}',
   };
+}
+
+/// Borra un dato de prueba (solo Desarrollo) tras confirmarlo.
+/// Devuelve true si se eliminó.
+Future<bool> eliminarTesoreria(
+  BuildContext context,
+  TesoreriaCtx ctx, {
+  required String tipo,
+  required TesoreriaDato datos,
+  required String que,
+  String detalle = '',
+}) async {
+  final ok = await confirmarTesoreria(
+    context,
+    titulo: 'Eliminar $que',
+    mensaje:
+        'Se borra definitivamente (datos de prueba). $detalle'
+        'Queda registro en la bitácora de Tesorería. Esta acción no se deshace.',
+    aceptar: 'Eliminar',
+    peligro: true,
+  );
+  if (!ok || !context.mounted) return false;
+  try {
+    await ctx.operar('eliminar', {'tipo': tipo, ...datos});
+    await ctx.recargar();
+    if (context.mounted) avisoTesoreria(context, 'Eliminado: $que.');
+    return true;
+  } catch (e) {
+    if (context.mounted) avisoTesoreria(context, mensajeErrorTesoreria(e), error: true);
+    return false;
+  }
+}
+
+/// Botón de borrar para Desarrollo; no ocupa espacio para los demás.
+class BorrarTesoreria extends StatelessWidget {
+  const BorrarTesoreria({super.key, required this.onPressed, this.tooltip = 'Eliminar (Desarrollo)'});
+  final VoidCallback? onPressed;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: tooltip,
+    onPressed: onPressed,
+    color: Theme.of(context).colorScheme.error,
+    icon: const Icon(Icons.delete_outline),
+  );
 }
 
 /// Mensaje legible de un error del servidor o de validación local.
@@ -293,10 +348,10 @@ class FilaKpi extends StatelessWidget {
 
 Color colorEstadoTesoreria(BuildContext context, String estado) =>
     switch (estado) {
-      'pendiente' || 'borrador' => Colors.blue.shade700,
+      'pendiente' || 'borrador' || 'abierto' => Colors.blue.shade700,
       'reservada' || 'en_firma' || 'enviando' => Colors.orange.shade800,
       'aprobada_pago' || 'enviado' => Colors.green.shade700,
-      'pagada' => Colors.grey.shade600,
+      'pagada' || 'cruzado' => Colors.grey.shade600,
       'rechazada' || 'fallido' => Theme.of(context).colorScheme.error,
       'anulada' || 'sin_correo' => Colors.grey.shade500,
       _ => Theme.of(context).colorScheme.outline,

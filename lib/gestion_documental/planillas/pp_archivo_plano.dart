@@ -54,6 +54,27 @@ const int kPlanoMaxConceptos = 4;
 /// Forma de pago que NO lleva fecha límite (el banco espera ocho ceros).
 const String kPlanoFormaPagoSinFecha = '3';
 
+/// Tipo de cuenta interno del depósito electrónico (Nequi, Daviplata, Ahorro
+/// a la mano…), como lo guarda Tesorería: 1 corriente, 2 ahorros, 3 depósito.
+const String kTipoCuentaDepositoElectronico = '3';
+
+/// Código con el que el depósito electrónico sale en el archivo del banco.
+///
+/// La hoja `Pagos` del banco solo admite `01,02`, y por ACH los depósitos
+/// electrónicos se abonan como **ahorros** con el número del depósito (el
+/// celular en Nequi y Daviplata): así se pagaron ya los beneficiarios en 0507
+/// y 0551 del maestro. Si el banco asigna otro código, se cambia solo aquí.
+const String kPlanoCodigoDepositoElectronico = '2';
+
+/// Tipo de cuenta como lo recibe el banco: corriente 1, ahorros 2, y el
+/// depósito electrónico con [kPlanoCodigoDepositoElectronico].
+String tipoCuentaBancoPlano(String tipoCuenta) {
+  final t = tipoCuenta.trim().replaceFirst(RegExp(r'^0+'), '');
+  return t == kTipoCuentaDepositoElectronico
+      ? kPlanoCodigoDepositoElectronico
+      : t;
+}
+
 /// Recorta un nombre al tope que admite el banco, sin partir una palabra si
 /// se puede evitar.
 ///
@@ -153,7 +174,8 @@ class PlanoPagoFila {
   /// Código ACH del banco del beneficiario.
   final String banco;
 
-  /// 01 / 02.
+  /// 01 corriente / 02 ahorros; el depósito electrónico (3) sale como
+  /// [kPlanoCodigoDepositoElectronico].
   final String tipoCuenta;
 
   final String numeroCuenta;
@@ -197,7 +219,7 @@ class PlanoPagoFila {
     nombre.trim(),
     rellenarCodigoPlano(formaPago),
     rellenarCodigoPlano(banco),
-    rellenarCodigoPlano(tipoCuenta),
+    rellenarCodigoPlano(tipoCuentaBancoPlano(tipoCuenta)),
     numeroCuenta.trim(),
     rellenarCodigoPlano(codigoOficina),
     // La hoja parte la fecha en tres columnas para que una persona la lea; el
@@ -316,9 +338,13 @@ List<PlanoPagoError> validarPlanoPagos(List<PlanoPagoFila> filas) {
       );
     }
 
-    final tipoCuenta = f.tipoCuenta.trim().replaceFirst(RegExp(r'^0+'), '');
+    final tipoCuenta = tipoCuentaBancoPlano(f.tipoCuenta);
     if (tipoCuenta != '1' && tipoCuenta != '2') {
-      error('Tipo Cuenta', 'debe ser 01 o 02, y llegó "${f.tipoCuenta}"');
+      error(
+        'Tipo Cuenta',
+        'debe ser corriente, ahorros o depósito electrónico, y llegó '
+            '"${f.tipoCuenta}"',
+      );
     }
 
     final forma = f.formaPago.trim().replaceFirst(RegExp(r'^0+'), '');
@@ -484,6 +510,9 @@ String tipoCuentaDesdePlanilla({
   if (directo.isNotEmpty) {
     if (directo.startsWith('C')) return '1';
     if (directo.startsWith('A')) return '2';
+    // "DEPÓSITO ELECTRÓNICO" / "DE": se conserva como 3 y el archivo lo
+    // traduce con tipoCuentaBancoPlano.
+    if (directo.startsWith('D')) return kTipoCuentaDepositoElectronico;
     final soloNum = directo.replaceAll(RegExp(r'[^0-9]'), '');
     if (soloNum.isNotEmpty) return soloNum;
   }
@@ -509,6 +538,7 @@ List<PlanoPagoFila> filasPlanoDesdePlanilla(
   bool importeEnPesos = true,
 }) {
   final salida = <PlanoPagoFila>[];
+  var todasDeTesoreria = filasRows.isNotEmpty;
   for (final raw in filasRows) {
     final extras =
         (raw['extras'] as Map?)?.map(
@@ -551,13 +581,18 @@ List<PlanoPagoFila> filasPlanoDesdePlanilla(
               ) ??
               0;
 
+    if (_extra(extras, const ['origen']).toLowerCase() != 'tesoreria') {
+      todasDeTesoreria = false;
+    }
+    final tipoId = soloDigitos(_extra(extras, const ['tipo id', 'tipo_id']));
+
     // Las filas sin cuenta o sin valor no se saltan en silencio: entran, y
     // `validarPlanoPagos` dirá de quién es el problema. Omitirlas produciría un
     // archivo que cuadra consigo mismo pero no con la planilla firmada.
     salida.add(
       PlanoPagoFila(
         identificacion: nit,
-        tipoId: nit.length > 10 ? '2' : '1',
+        tipoId: tipoId.isNotEmpty ? tipoId : (nit.length > 10 ? '2' : '1'),
         digitoVerificacion: soloDigitos(
           _extra(extras, const ['dv', 'digito v', 'digito verificacion']),
         ),
@@ -566,7 +601,7 @@ List<PlanoPagoFila> filasPlanoDesdePlanilla(
         // El Excel trae el banco por nombre ("BANCO OCCIDENTE") o por código;
         // las dos formas se resuelven al código ACH.
         banco: codigoBancoDesdeTexto(
-          _extra(extras, const ['banco', 'codigo banco']),
+          _extra(extras, const ['codigo banco', 'banco']),
         ),
         tipoCuenta: tipoCuentaDesdePlanilla(
           marcaCorriente: _extra(extras, const ['cte', 'corriente']),
@@ -580,7 +615,45 @@ List<PlanoPagoFila> filasPlanoDesdePlanilla(
       ),
     );
   }
-  return salida;
+  return todasDeTesoreria ? consolidarPorCuentaPlano(salida) : salida;
+}
+
+/// Una transferencia por tercero y cuenta.
+///
+/// En una planilla de Tesorería cada factura es una línea, pero al banco se le
+/// manda **un pago por cuenta**: el tercero recibe el total y el aviso de pago
+/// le detalla las facturas. Solo se aplica a planillas de Tesorería, donde
+/// varias líneas del mismo tercero son esperables; en la nómina un repetido
+/// casi siempre es un error y `validarPlanoPagos` lo sigue avisando.
+List<PlanoPagoFila> consolidarPorCuentaPlano(List<PlanoPagoFila> filas) {
+  final grupos = <String, PlanoPagoFila>{};
+  for (final f in filas) {
+    final clave = [
+      f.identificacion.trim(),
+      rellenarCodigoPlano(f.banco),
+      tipoCuentaBancoPlano(f.tipoCuenta),
+      f.numeroCuenta.trim(),
+    ].join('|');
+    final previa = grupos[clave];
+    grupos[clave] = previa == null
+        ? f
+        : PlanoPagoFila(
+            identificacion: previa.identificacion,
+            tipoId: previa.tipoId,
+            digitoVerificacion: previa.digitoVerificacion,
+            nombre: previa.nombre,
+            formaPago: previa.formaPago,
+            banco: previa.banco,
+            tipoCuenta: previa.tipoCuenta,
+            numeroCuenta: previa.numeroCuenta,
+            codigoOficina: previa.codigoOficina,
+            fechaLimite: previa.fechaLimite,
+            importeCentavos: previa.importeCentavos + f.importeCentavos,
+            conceptos: previa.conceptos,
+            email: previa.email,
+          );
+  }
+  return grupos.values.toList();
 }
 
 /// Reemplaza lo que latin1 no sabe escribir, sin romper la codificación.

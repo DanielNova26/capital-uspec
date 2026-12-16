@@ -187,15 +187,21 @@ exports.MODULOS_LIMPIEZA = [
         maestros: [],
     },
     {
-        id: "planillas_pago", nombre: "Planillas de pago", tareas: true,
+        id: "planillas_pago", nombre: "Tesorería · planillas de pago", tareas: true,
         registros: [
-            { id: "TBL_PP_PLANILLAS", nombre: "Planillas" },
+            { id: "TBL_PP_PLANILLAS", nombre: "Planillas en firma" },
             { id: "TBL_PP_LOTES", nombre: "Lotes" },
             { id: "TBL_PP_FLUJO", nombre: "Flujo de firmas" },
+            { id: "TBL_PP_BORRADORES", nombre: "Planillas de Tesorería" },
+            { id: "TBL_PP_CXP", nombre: "Cuentas por pagar" },
+            { id: "TBL_PP_TESORERIA_ANTICIPOS", nombre: "Anticipos" },
+            { id: "TBL_PP_PRESUPUESTO", nombre: "Presupuesto mensual" },
+            { id: "TBL_PP_TESORERIA_ENVIOS", nombre: "Resúmenes diarios enviados" },
         ],
         maestros: [
             { id: "TBL_PAGOS_BENEFICIARIOS", nombre: "Beneficiarios" },
             { id: "TBL_PAGOS_BENEFICIARIOS_CUENTA", nombre: "Cuentas de beneficiarios" },
+            { id: "TBL_PP_CONCEPTOS", nombre: "Conceptos de Tesorería" },
         ],
     },
     {

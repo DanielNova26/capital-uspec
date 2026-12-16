@@ -159,19 +159,26 @@ int? _centavos(CellValue? v) {
     }
     return c;
   }
-  final c = centavosDesdeTexto(_texto(v));
+  // Saldos a favor escritos como "-1.500" o "(1.500)".
+  final texto = _texto(v).trim();
+  final negativo = texto.startsWith('-') || (texto.startsWith('(') && texto.endsWith(')'));
+  final c = centavosDesdeTexto(texto.replaceAll(RegExp(r'^[-(]|\)$'), ''));
   if (c == null) throw const FormatException('Valor en pesos inválido.');
-  return c;
+  return negativo ? -c : c;
 }
 
 class ImportacionTesoreria {
-  const ImportacionTesoreria(this.filas, this.incidencias);
+  const ImportacionTesoreria(this.filas, this.incidencias, [this.anticipos = const []]);
   final List<TesoreriaDato> filas;
   final List<String> incidencias;
+
+  /// Saldos a favor del tercero (saldo negativo en el Excel): anticipos.
+  final List<TesoreriaDato> anticipos;
 }
 
 /// Lee la plantilla CUENTAS_POR_PAGAR o la hoja DATOS de Tesorería.
-/// Solo admite filas de la empresa activa y con saldo positivo.
+/// Solo admite filas de la empresa activa. Saldo positivo = factura por pagar;
+/// saldo negativo = saldo a favor del tercero, que se carga como anticipo.
 ImportacionTesoreria leerCuentasTesoreria(
   Uint8List bytes, {
   required Set<String> nombresEmpresa,
@@ -204,6 +211,7 @@ ImportacionTesoreria leerCuentasTesoreria(
     throw const FormatException('No se encontró el encabezado de facturas.');
   }
   final filas = <TesoreriaDato>[];
+  final anticipos = <TesoreriaDato>[];
   final incidencias = <String>[];
   final repetidas = <String>{};
   final empresas = nombresEmpresa.map(normalizarTesoreria).toSet();
@@ -231,10 +239,8 @@ ImportacionTesoreria leerCuentasTesoreria(
       final saldo =
           _centavos(cell(['saldo', 'saldocop', 'deudaporpagar'])) ??
           valorFactura;
-      if (saldo == null || saldo <= 0) {
-        incidencias.add(
-          'Fila ${i + 1}: sin saldo por pagar (anticipo o saldo cero); omitida.',
-        );
+      if (saldo == null || saldo == 0) {
+        incidencias.add('Fila ${i + 1}: saldo cero; omitida.');
         continue;
       }
       final nit = _texto(cell(['nit', 'identificacion'])).trim();
@@ -244,6 +250,31 @@ ImportacionTesoreria leerCuentasTesoreria(
       final factura = _texto(
         cell(['factura', 'nodocumento']),
       ).trim().toUpperCase().replaceAll(RegExp(r'\s+'), '');
+      final tercero = _texto(
+        cell(['tercero', 'nombreproveedor', 'proveedor', 'razonsocial']),
+      ).trim().replaceAll(RegExp(r'\s+'), ' ');
+      if (saldo < 0) {
+        final fecha = _fecha(
+          cell(['fechafactura', 'fechadocumento', 'fechaemision', 'fechavencimiento', 'vencimiento']),
+          'Fecha',
+          opcional: true,
+        );
+        final referencia = factura.isNotEmpty
+            ? factura
+            : 'SALDO-A-FAVOR-${fecha.isEmpty ? i + 1 : fecha}';
+        if (!repetidas.add('$nit|$referencia')) {
+          throw const FormatException('Saldo a favor duplicado en el archivo.');
+        }
+        anticipos.add({
+          'empresaOrigen': empresa,
+          'nit': nit,
+          'tercero': tercero,
+          'referencia': referencia,
+          if (fecha.isNotEmpty) 'fecha': fecha,
+          'valorCentavos': -saldo,
+        });
+        continue;
+      }
       if (factura.isEmpty) {
         throw const FormatException('Falta número de factura.');
       }
@@ -253,9 +284,7 @@ ImportacionTesoreria leerCuentasTesoreria(
       filas.add({
         'empresaOrigen': empresa,
         'nit': nit,
-        'tercero': _texto(
-          cell(['tercero', 'nombreproveedor', 'proveedor', 'razonsocial']),
-        ).trim().replaceAll(RegExp(r'\s+'), ' '),
+        'tercero': tercero,
         'factura': factura,
         'fechaFactura': _fecha(
           cell(['fechafactura', 'fechadocumento', 'fechaemision']),
@@ -276,7 +305,7 @@ ImportacionTesoreria leerCuentasTesoreria(
       );
     }
   }
-  return ImportacionTesoreria(filas, incidencias);
+  return ImportacionTesoreria(filas, incidencias, anticipos);
 }
 
 // ─── Cartera por edades ─────────────────────────────────────────────────────

@@ -53,8 +53,15 @@ Gerencia general de cada empresa), no el nivel de firma «Gerencia».
   ya no hay «correo RUT» aparte), banco por código (`0007 · BANCOLOMBIA`),
   tipo de cuenta (corriente, ahorros, **depósito electrónico**), número,
   dirección, teléfono, ciudad y contacto. Todo campo de la planilla es lista.
-- **Leer datos del RUT (PDF)**: el servidor extrae documento, DV, razón social,
-  dirección, ciudad, teléfono y correo. La persona revisa antes de guardar.
+- **RUT enlazado al expediente de Compras** (`documentos.rut` del proveedor):
+  - «Leer RUT del expediente de Compras» lee el PDF ya cargado en Compras.
+  - «Leer datos del RUT (PDF)» lee uno subido; si el tercero no tiene RUT en
+    Compras, al guardar queda en su expediente
+    (`compras/{empresa}/documentos_asociados/…`), pendiente de revisión de
+    Calidad. Nunca reemplaza uno existente.
+  - «Traer datos de RUT (n)» recorre los terceros con RUT en Compras y
+    completa solo lo vacío (dirección, teléfono, ciudad, correo, DV), de 10 en
+    10; los RUT escaneados o en imagen se informan para completarlos a mano.
 - Creado en Tesorería, exige todos los datos. Si no existía en Compras, se crea
   allí con la categoría pendiente y se notifica a Compras para elegirla.
 - Informe Excel: NIT, RAZÓN SOCIAL, CORREO PAGOS, BANCO, TIPO CUENTA,
@@ -89,7 +96,16 @@ sobrantes. Inactivar no borra presupuesto ni historia.
   hoja histórica `DATOS`. Solo la empresa activa; duplicados y fechas
   inválidas se reportan. Lotes de 150 filas.
 - Registro manual de una factura con fechas por calendario.
-- Facturas usadas en planilla o pagadas quedan **en gris**, visibles.
+- Facturas usadas en planilla o pagadas quedan **en gris**, visibles. Una
+  factura con abono parcial vuelve a pendiente con su nuevo saldo y muestra lo
+  abonado.
+- **Anticipos** (`TBL_PP_TESORERIA_ANTICIPOS`): saldo a favor del tercero.
+  Nacen de la carga Excel (saldo negativo), del registro manual de uno ya
+  pagado o de una línea de anticipo pagada en planilla. Se cruzan dentro de la
+  planilla (bajan el neto a transferir) o directamente con una factura
+  («Cruzar anticipo»: no genera transferencia). El cruce reparte del anticipo
+  más antiguo al más reciente y reserva el saldo mientras la planilla está en
+  trámite.
 - **Edades**: CORRIENTE, 1-10, 11-20, 21-30, 31-60 y MÁS DE 60 días según
   vencimiento; agrupación por edad, categoría de Compras o tercero, de mayor a
   menor, en gráfico y tabla. Informe Excel con hojas por edad, categoría,
@@ -99,7 +115,13 @@ sobrantes. Inactivar no borra presupuesto ni historia.
 ## Planillas
 
 - Crear: número consecutivo sugerido, fecha automática, banco emisor,
-  nombre y líneas desde facturas o manuales (concepto, tercero, valor).
+  nombre y líneas desde facturas o manuales (concepto, tercero, valor). Una
+  línea manual puede marcarse como **anticipo** al tercero.
+- Cada línea liquida **abono, retenciones y anticipo**: valor aplicado (todo
+  el saldo o una parte), retenciones (fuente, IVA, ICA u otra, por valor o
+  porcentaje) y anticipo a cruzar. Neto a transferir = aplicado − retenciones
+  − anticipo, mayor que cero. El neto es lo que va al banco, al ejecutado del
+  presupuesto y al aviso de pago; la factura baja su saldo en lo aplicado.
 - Cada fila se despliega con terceros, conceptos y valores; muestra fecha,
   banco emisor, valor y estado.
 - En borrador se agregan facturas al mismo número y se **liberan** líneas.
@@ -112,8 +134,36 @@ sobrantes. Inactivar no borra presupuesto ni historia.
 - Confirmar pago con fecha ≤ hoy.
 - **Avisos de pago**: tras la aprobación, se eligen varios o todos los
   terceros y se envía el correo con el formato del aviso desde el buzón
-  configurado en Admin. Cada envío queda registrado; reenviar es explícito.
+  configurado en Admin. Con abonos, retenciones o anticipos el detalle muestra
+  valor aplicado, retenciones, anticipo y valor pagado. Cada envío queda
+  registrado; reenviar es explícito.
+- **Archivo plano**: una transferencia por tercero y cuenta (suma de sus
+  líneas), código ACH exacto del banco (incluidos Nequi 0507 y Daviplata
+  0551), tipo de documento (NIT = 2) y DV del tercero. El depósito electrónico
+  sale como `02`, el código que admite la hoja del banco (ACH lo abona como
+  ahorros con el número del depósito); si el banco asigna otro, se cambia en
+  `kPlanoCodigoDepositoElectronico`.
 - En Firmas se seleccionan varias planillas y se envían juntas a Auditoría.
+
+## Datos de prueba (solo Desarrollo)
+
+Desarrollo ve un botón de borrar en conceptos, presupuesto del mes, facturas,
+anticipos, planillas y terceros. El servidor lo exige (`eliminar`) aunque la
+operación esté apagada y deja bitácora. Las reglas que protegen la coherencia:
+
+- Planilla: se anula su PDF de firma; si estaba pagada, las facturas
+  recuperan lo aplicado y los anticipos lo cruzado. Si el anticipo que creó ya
+  se usó, primero se elimina ese uso.
+- Concepto: no se borra si está en una planilla vigente; se borran sus
+  valores de presupuesto.
+- Anticipo: no se borra si está reservado o cruzado en una planilla; los
+  cruces directos vuelven al saldo de sus facturas.
+- Tercero: no se borra con facturas, anticipos o planillas; se borran sus
+  datos de pago y su ficha de Compras solo si nació en Tesorería.
+
+Para vaciar todo, **Admin › Limpieza › Tesorería** incluye planillas de
+Tesorería, cuentas por pagar, anticipos, presupuesto y resúmenes enviados
+(conceptos como maestro); la bitácora se conserva.
 
 ## Admin
 
@@ -133,13 +183,13 @@ bancarios; la bitácora guarda valores enmascarados.
 
 ## Pendientes
 
-- Guardar el PDF del RUT en el expediente del proveedor en Compras y
-  calibrar el lector con RUT reales de varias generaciones del formato DIAN.
-- El archivo plano bancario aún no acepta «depósito electrónico».
-- Aprobar en Meta la plantilla `tesoreria_presupuesto_diario`.
-- Categorías de Compras para terceros que no son de compras (se muestran
-  «SIN CATEGORÍA»).
-- Abonos parciales, anticipos y retenciones; exportadores bancarios por
-  convenio.
-- No se migraron facturas, presupuestos ni terceros de los Excel históricos.
+- Aprobar en Meta la plantilla `tesoreria_presupuesto_diario` (cuerpo y
+  ejemplos en la definición de `functions/src/whatsapp.ts`).
+- Calibrar el lector de RUT con RUT reales de varias generaciones del formato
+  DIAN; los escaneados no tienen texto y se completan a mano.
+- Confirmar con el banco que acepta el depósito electrónico como `02`.
+- Terceros que no son de compras se muestran «SIN CATEGORÍA» (aceptado).
+- Exportadores bancarios por convenio distintos de la hoja `Pagos` actual.
+- No se migraron facturas, presupuestos ni terceros de los Excel históricos:
+  la carga Excel los incorpora cuando Tesorería la ejecute.
 - Verificar en navegador autenticado y en Android/iPhone físicos.

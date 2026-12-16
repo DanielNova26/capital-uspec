@@ -71,9 +71,12 @@ class LeyendaTesoreria extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            Text(
-              e.key,
-              style: TextStyle(fontSize: 12, color: _tintaSecundaria(context)),
+            // Con texto grande en un teléfono la etiqueta baja de línea.
+            Flexible(
+              child: Text(
+                e.key,
+                style: TextStyle(fontSize: 12, color: _tintaSecundaria(context)),
+              ),
             ),
           ],
         ),

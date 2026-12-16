@@ -271,6 +271,27 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
                   periodo: _periodo,
                   onChanged: (p) => setState(() => _periodo = p),
                 ),
+                if (ctx.puedeEliminar &&
+                    _presupuesto.any((p) => p['periodo'] == _periodo))
+                  BorrarTesoreria(
+                    tooltip: 'Eliminar los valores de este mes (Desarrollo)',
+                    onPressed: () async {
+                      final periodo = _periodo;
+                      final ok = await eliminarTesoreria(
+                        context,
+                        ctx,
+                        tipo: 'presupuesto',
+                        datos: {'periodo': periodo},
+                        que: 'el presupuesto de ${mesLargo(periodo)}',
+                        detalle:
+                            'Se borran el presupuesto y el ejecutado manual de todos los '
+                            'conceptos del mes; las planillas no cambian. ',
+                      );
+                      if (ok && mounted) {
+                        setState(() => _parches.removeWhere((k, _) => k.endsWith('|$periodo')));
+                      }
+                    },
+                  ),
               ],
             ),
             const SizedBox(height: 4),
@@ -571,45 +592,56 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
                 final res = sinEjecucion
                     ? r.resultadoPresupuestado
                     : r.resultadoEjecutado;
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
+                final color = res >= 0 ? colorBueno(context) : colorCritico(context);
+                return InkWell(
                   onTap: () => setState(() => _periodo = p),
-                  leading: Icon(
-                    p == actual
-                        ? Icons.today
-                        : p.compareTo(actual) < 0
-                        ? Icons.history
-                        : Icons.event_outlined,
-                  ),
-                  title: Text(mesLargo(p)),
-                  subtitle: Text(
-                    'Erogaciones ${copTesoreria(r.salidasEjecutado)} de '
-                    '${copTesoreria(r.salidasPresupuesto)}',
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        res >= 0 ? Icons.trending_up : Icons.trending_down,
-                        size: 18,
-                        color: res >= 0 ? colorBueno(context) : colorCritico(context),
-                      ),
-                      const SizedBox(width: 4),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            sinEjecucion ? 'Presupuestado' : 'Ejecutado',
-                            style: Theme.of(context).textTheme.labelSmall,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          p == actual
+                              ? Icons.today
+                              : p.compareTo(actual) < 0
+                              ? Icons.history
+                              : Icons.event_outlined,
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(mesLargo(p), style: Theme.of(context).textTheme.titleMedium),
+                              Text(
+                                'Erogaciones ${copTesoreria(r.salidasEjecutado)} de '
+                                '${copTesoreria(r.salidasPresupuesto)}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 2),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    res >= 0 ? Icons.trending_up : Icons.trending_down,
+                                    size: 18,
+                                    color: color,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      '${sinEjecucion ? 'Presupuestado' : 'Ejecutado'}: '
+                                      '${res >= 0 ? 'superávit' : 'déficit'} ${copTesoreria(res.abs())}',
+                                      style: TextStyle(fontWeight: FontWeight.w700, color: color),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
-                          Text(
-                            '${res >= 0 ? 'Superávit' : 'Déficit'} ${copTesoreria(res.abs())}',
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -673,24 +705,29 @@ class _FilaResultado extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget valor(int v) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          v >= 0 ? Icons.trending_up : Icons.trending_down,
-          size: 18,
+    // En la composición angosta el texto puede bajar de línea (Flexible);
+    // en la amplia va dentro de otra fila y conserva su ancho natural.
+    Widget valor(int v, {bool ajustable = false}) {
+      final texto = Text(
+        '${v >= 0 ? 'Superávit' : 'Déficit'} ${copTesoreria(v.abs())}',
+        style: TextStyle(
+          fontWeight: FontWeight.w900,
           color: v >= 0 ? colorBueno(context) : colorCritico(context),
         ),
-        const SizedBox(width: 4),
-        Text(
-          '${v >= 0 ? 'Superávit' : 'Déficit'} ${copTesoreria(v.abs())}',
-          style: TextStyle(
-            fontWeight: FontWeight.w900,
+      );
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            v >= 0 ? Icons.trending_up : Icons.trending_down,
+            size: 18,
             color: v >= 0 ? colorBueno(context) : colorCritico(context),
           ),
-        ),
-      ],
-    );
+          const SizedBox(width: 4),
+          if (ajustable) Flexible(child: texto) else texto,
+        ],
+      );
+    }
     const titulo = Text(
       'RESULTADO (ENTRADAS − EROGACIONES)',
       style: TextStyle(fontWeight: FontWeight.w900),
@@ -704,10 +741,10 @@ class _FilaResultado extends StatelessWidget {
             titulo,
             const SizedBox(height: 6),
             Text('Presupuestado', style: Theme.of(context).textTheme.labelSmall),
-            valor(presupuestado),
+            valor(presupuestado, ajustable: true),
             const SizedBox(height: 4),
             Text('Ejecutado', style: Theme.of(context).textTheme.labelSmall),
-            valor(ejecutado),
+            valor(ejecutado, ajustable: true),
           ],
         ),
       );

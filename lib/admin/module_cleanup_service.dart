@@ -144,8 +144,9 @@ const kModulosLimpieza = <ModuloLimpiezaInfo>[
     icono: Icons.request_quote_outlined,
     color: Color(0xFFB45309),
     descripcion:
-        'Planillas, lotes, flujo de firmas y sus tareas. '
-        'Maestros: beneficiarios y sus cuentas.',
+        'Planillas en firma y de Tesorería, cuentas por pagar, anticipos, '
+        'presupuesto, lotes, flujo de firmas y sus tareas. Maestros: '
+        'beneficiarios, sus cuentas y conceptos. La bitácora se conserva.',
     maestros: true,
   ),
   ModuloLimpiezaInfo(

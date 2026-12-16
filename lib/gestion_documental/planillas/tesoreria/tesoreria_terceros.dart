@@ -52,8 +52,83 @@ class TercerosTab extends StatefulWidget {
 class _TercerosTabState extends State<TercerosTab> {
   var _filtro = FiltroTerceros.conDatos;
   var _busqueda = '';
+  var _completando = false;
 
   TesoreriaCtx get ctx => widget.ctx;
+
+  /// Terceros con RUT en su expediente de Compras y datos aún vacíos que el
+  /// RUT puede aportar (no los bancarios).
+  List<TesoreriaDato> get _conRutPorCompletar => [
+    for (final t in ctx.terceros)
+      if (t['tieneRut'] == true &&
+          ['${t['direccion'] ?? ''}', '${t['telefono'] ?? ''}', '${t['correoPagos'] ?? ''}', '${t['ciudad'] ?? ''}']
+              .any((v) => v.trim().isEmpty))
+        t,
+  ];
+
+  Future<void> _completarDesdeRut() async {
+    final pendientes = _conRutPorCompletar;
+    final ok = await confirmarTesoreria(
+      context,
+      titulo: 'Traer datos de los RUT de Compras',
+      mensaje:
+          'Se leen los RUT del expediente de ${pendientes.length} tercero'
+          '${pendientes.length == 1 ? '' : 's'} y se completan solo los datos vacíos '
+          '(dirección, teléfono, ciudad, correo y DV). Nunca se reemplaza un dato '
+          'existente ni los datos bancarios.',
+      aceptar: 'Traer datos',
+    );
+    if (!ok || !mounted) return;
+    setState(() => _completando = true);
+    var completados = 0;
+    final errores = <String>[];
+    try {
+      for (var i = 0; i < pendientes.length; i += 10) {
+        final r = await ctx.operar('completarDesdeRut', {
+          'documentos': [for (final t in pendientes.skip(i).take(10)) t['documento']],
+        });
+        completados += (r['completados'] as num?)?.toInt() ?? 0;
+        for (final x in filasTesoreria(r['resultados'])) {
+          if ('${x['error'] ?? ''}'.isNotEmpty) errores.add('${x['documento']}: ${x['error']}');
+        }
+      }
+    } catch (e) {
+      errores.add(mensajeErrorTesoreria(e));
+    } finally {
+      await ctx.recargar();
+      if (mounted) setState(() => _completando = false);
+    }
+    if (!mounted) return;
+    if (errores.isEmpty) {
+      avisoTesoreria(context, '$completados tercero${completados == 1 ? '' : 's'} completado${completados == 1 ? '' : 's'} desde su RUT.');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: Text('$completados completados · ${errores.length} sin leer'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Los RUT escaneados o en imagen no tienen texto: completa esos '
+                  'terceros a mano o sube el RUT en PDF de la DIAN.',
+                ),
+                const SizedBox(height: 8),
+                for (final e in errores.take(30)) Text('· $e', style: Theme.of(dctx).textTheme.bodySmall),
+                if (errores.length > 30) Text('… y ${errores.length - 30} más.'),
+              ],
+            ),
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Cerrar'))],
+      ),
+    );
+  }
 
   Future<void> _informe(List<TesoreriaDato> lista) async {
     try {
@@ -108,6 +183,14 @@ class _TercerosTabState extends State<TercerosTab> {
                     onPressed: () => _editar(),
                     icon: const Icon(Icons.person_add_alt_1_outlined),
                     label: const Text('Nuevo tercero'),
+                  ),
+                if (ctx.puedeOperar && _conRutPorCompletar.isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: _completando ? null : _completarDesdeRut,
+                    icon: _completando
+                        ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.document_scanner_outlined),
+                    label: Text('Traer datos de RUT (${_conRutPorCompletar.length})'),
                   ),
                 OutlinedButton.icon(
                   onPressed: lista.isEmpty ? null : () => _informe(lista),
@@ -342,12 +425,18 @@ Future<TesoreriaDato?> editarTerceroTesoreria(
   var leyendoRut = false;
   String? error;
   String? existente;
+  // RUT subido en este formulario: se guarda en el expediente de Compras si
+  // el tercero aún no tiene uno.
+  String? rutBase64;
+  String? rutNombre;
+  var rutEnCompras = actual?['tieneRut'] == true;
 
   void completarDesde(TesoreriaDato t) {
     void poner(TextEditingController c, Object? v) {
       if (c.text.trim().isEmpty && '${v ?? ''}'.trim().isNotEmpty) c.text = '$v';
     }
 
+    rutEnCompras = t['tieneRut'] == true;
     poner(razon, t['razonSocial']);
     poner(correo, t['correoPagos']);
     poner(direccion, t['direccion']);
@@ -370,25 +459,31 @@ Future<TesoreriaDato?> editarTerceroTesoreria(
     titulo: editando ? 'Editar tercero' : 'Nuevo tercero',
     cuerpo: (dctx, setLocal) {
       final dv = digitoTercero(tipoDocumento, documento.text.trim());
-      Future<void> leerRut() async {
+      Future<void> leerRut({bool expediente = false}) async {
         setLocal(() {
           leyendoRut = true;
           error = null;
         });
         try {
-          final file = await FilePicker.platform.pickFiles(
-            type: FileType.custom,
-            allowedExtensions: ['pdf'],
-            withData: true,
-          );
-          final bytes = file?.files.single.bytes;
-          if (bytes == null) return;
-          if (bytes.length > 6 * 1024 * 1024) {
-            throw StateError('El RUT debe pesar máximo 6 MB.');
+          final TesoreriaDato r;
+          if (expediente) {
+            r = await ctx.operar('leerRut', {'documento': documento.text.trim()});
+          } else {
+            final file = await FilePicker.platform.pickFiles(
+              type: FileType.custom,
+              allowedExtensions: ['pdf'],
+              withData: true,
+            );
+            final bytes = file?.files.single.bytes;
+            if (bytes == null) return;
+            if (bytes.length > 6 * 1024 * 1024) {
+              throw StateError('El RUT debe pesar máximo 6 MB.');
+            }
+            final b64 = base64Encode(bytes);
+            r = await ctx.operar('leerRut', {'pdfBase64': b64});
+            rutBase64 = b64;
+            rutNombre = file!.files.single.name;
           }
-          final r = await ctx.operar('leerRut', {
-            'pdfBase64': base64Encode(bytes),
-          });
           void fijar(TextEditingController c, Object? v) {
             final s = '${v ?? ''}'.trim();
             if (s.isNotEmpty) c.text = s;
@@ -431,27 +526,55 @@ Future<TesoreriaDato?> editarTerceroTesoreria(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: leyendoRut || guardando ? null : leerRut,
-                    icon: leyendoRut
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.upload_file),
-                    label: const Text('Leer datos del RUT (PDF)'),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (rutEnCompras)
+                        FilledButton.tonalIcon(
+                          onPressed: leyendoRut || guardando
+                              ? null
+                              : () => leerRut(expediente: true),
+                          icon: leyendoRut
+                              ? const SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.folder_shared_outlined),
+                          label: const Text('Leer RUT del expediente de Compras'),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: leyendoRut || guardando ? null : () => leerRut(),
+                        icon: const Icon(Icons.upload_file),
+                        label: Text(rutEnCompras ? 'Subir otro RUT (PDF)' : 'Leer datos del RUT (PDF)'),
+                      ),
+                    ],
                   ),
                 ),
                 const AyudaTesoreria(
-                  'Sube el RUT en PDF descargado de la DIAN. Se leen NIT, '
-                  'dígito de verificación, razón social, dirección, ciudad, '
-                  'teléfono y correo. Revisa todo antes de guardar.',
+                  'Lee el RUT que ya está en el expediente del proveedor en '
+                  'Compras, o sube el RUT en PDF descargado de la DIAN. Se leen '
+                  'NIT, dígito de verificación, razón social, dirección, ciudad, '
+                  'teléfono y correo. Revisa todo antes de guardar. Si el tercero '
+                  'no tiene RUT en Compras, el que subas queda en su expediente '
+                  'para revisión de Calidad.',
                   titulo: 'RUT',
                 ),
               ],
             ),
+            if (rutBase64 != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  rutEnCompras
+                      ? 'El tercero ya tiene RUT en Compras: el PDF subido solo se usó para leer los datos.'
+                      : 'Al guardar, este RUT queda en el expediente de Compras (pendiente de revisión de Calidad).',
+                  style: Theme.of(dctx).textTheme.bodySmall,
+                ),
+              ),
             const SizedBox(height: 16),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -661,6 +784,26 @@ Future<TesoreriaDato?> editarTerceroTesoreria(
       );
     },
     acciones: (dctx, setLocal) => [
+      if (editando && ctx.puedeEliminar)
+        TextButton(
+          onPressed: guardando
+              ? null
+              : () async {
+                  final ok = await eliminarTesoreria(
+                    dctx,
+                    ctx,
+                    tipo: 'tercero',
+                    datos: {'documento': actual['documento']},
+                    que: 'el tercero ${actual['razonSocial']}',
+                    detalle: actual['origen'] == 'tesoreria'
+                        ? 'Se borran sus datos de pago y su ficha de Compras creada desde Tesorería. '
+                        : 'Se borran sus datos de pago; su ficha de Compras se conserva. ',
+                  );
+                  if (ok && dctx.mounted) Navigator.pop(dctx);
+                },
+          style: TextButton.styleFrom(foregroundColor: Theme.of(dctx).colorScheme.error),
+          child: const Text('Eliminar'),
+        ),
       TextButton(
         onPressed: guardando ? null : () => Navigator.pop(dctx),
         child: const Text('Cancelar'),
@@ -688,6 +831,10 @@ Future<TesoreriaDato?> editarTerceroTesoreria(
                     'telefono': telefono.text.trim(),
                     'ciudad': ciudad.text.trim(),
                     'contacto': contacto.text.trim(),
+                    if (rutBase64 != null && !rutEnCompras) ...{
+                      'rutPdfBase64': rutBase64,
+                      'rutNombre': rutNombre ?? 'RUT.pdf',
+                    },
                   });
                   await ctx.recargar();
                   if (dctx.mounted) Navigator.pop(dctx, r);

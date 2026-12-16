@@ -192,11 +192,14 @@ void main() {
       );
     });
 
-    test('el tipo de cuenta solo admite 01 y 02', () {
+    test('el tipo de cuenta admite corriente, ahorros y depósito electrónico', () {
       expect(validarPlanoPagos([fila(tipoCuenta: '2')]), isEmpty);
       expect(validarPlanoPagos([fila(tipoCuenta: '02')]), isEmpty);
+      // El depósito electrónico (3) sale con el código que admite el banco.
+      expect(validarPlanoPagos([fila(tipoCuenta: '3')]), isEmpty);
+      expect(fila(tipoCuenta: '3').celdas[6], '000$kPlanoCodigoDepositoElectronico');
       expect(
-        validarPlanoPagos([fila(tipoCuenta: '3')]).single.campo,
+        validarPlanoPagos([fila(tipoCuenta: '4')]).single.campo,
         'Tipo Cuenta',
       );
     });

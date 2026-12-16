@@ -13,6 +13,12 @@ import 'tesoreria_service.dart';
 import 'tesoreria_terceros.dart';
 import 'tesoreria_widgets.dart';
 
+class _Retencion {
+  _Retencion(this.tipo, this.valor);
+  String tipo;
+  int valor;
+}
+
 class _Linea {
   _Linea({
     this.cuentaId = '',
@@ -22,6 +28,8 @@ class _Linea {
     this.factura = '',
     this.conceptoId,
     required this.valor,
+    this.saldo,
+    this.esAnticipo = false,
   });
 
   factory _Linea.deCuenta(TesoreriaDato c) => _Linea(
@@ -31,6 +39,7 @@ class _Linea {
     factura: '${c['factura']}',
     conceptoId: '${c['conceptoId'] ?? ''}'.isEmpty ? null : '${c['conceptoId']}',
     valor: (c['saldoCentavos'] as num?)?.toInt() ?? 0,
+    saldo: (c['saldoCentavos'] as num?)?.toInt() ?? 0,
   );
 
   final String cuentaId;
@@ -39,17 +48,242 @@ class _Linea {
   final String tipoDocumento;
   final String factura;
   String? conceptoId;
-  final int valor;
 
-  TesoreriaDato get datos => cuentaId.isNotEmpty
-      ? {'cuentaId': cuentaId, if (conceptoId != null) 'conceptoId': conceptoId}
-      : {
-          'nit': nit,
-          'tipoDocumento': tipoDocumento,
-          'conceptoId': conceptoId,
-          'valorCentavos': valor,
-          'factura': factura,
-        };
+  /// Valor aplicado: todo el saldo de la factura o una parte (abono), o el
+  /// valor de la línea manual. Antes de retenciones y anticipo.
+  int valor;
+
+  /// Saldo de la factura; nulo en líneas manuales.
+  final int? saldo;
+  final bool esAnticipo;
+  final retenciones = <_Retencion>[];
+  int anticipo = 0;
+
+  int get totalRetenciones => retenciones.fold(0, (s, r) => s + r.valor);
+  int get neto => netoLinea(bruto: valor, retenciones: totalRetenciones, anticipo: anticipo);
+  bool get esAbono => saldo != null && valor < saldo!;
+  bool get ajustada => esAbono || retenciones.isNotEmpty || anticipo > 0;
+
+  TesoreriaDato get datos => {
+    if (cuentaId.isNotEmpty) ...{
+      'cuentaId': cuentaId,
+      if (conceptoId != null) 'conceptoId': conceptoId,
+      if (esAbono) 'aplicadoCentavos': valor,
+    } else ...{
+      'nit': nit,
+      'tipoDocumento': tipoDocumento,
+      'conceptoId': conceptoId,
+      'valorCentavos': valor,
+      'factura': factura,
+      if (esAnticipo) 'esAnticipo': true,
+    },
+    if (retenciones.isNotEmpty)
+      'retenciones': [
+        for (final r in retenciones) {'tipo': r.tipo, 'valorCentavos': r.valor},
+      ],
+    if (anticipo > 0) 'anticipoCentavos': anticipo,
+  };
+}
+
+/// Abono parcial, retenciones y anticipo a cruzar de una línea.
+/// [disponible] es el anticipo libre del tercero sin contar esta línea.
+Future<bool> _ajustarLinea(BuildContext context, _Linea l, {required int disponible}) async {
+  final valor = TextEditingController(text: copTesoreria(l.valor).replaceAll(r'$ ', ''));
+  final anticipo = TextEditingController(
+    text: l.anticipo == 0 ? '' : copTesoreria(l.anticipo).replaceAll(r'$ ', ''),
+  );
+  final filas = [
+    for (final r in l.retenciones)
+      (
+        tipo: r.tipo,
+        valor: TextEditingController(text: copTesoreria(r.valor).replaceAll(r'$ ', '')),
+        porcentaje: TextEditingController(),
+      ),
+  ];
+  String? error;
+  final r = await mostrarFormularioTesoreria<bool>(
+    context,
+    titulo: 'Valor, retenciones y anticipo',
+    ancho: 560,
+    cuerpo: (dctx, setLocal) {
+      final bruto = centavosDesdeTexto(valor.text) ?? 0;
+      final ret = filas.fold<int>(0, (s, f) => s + (centavosDesdeTexto(f.valor.text) ?? 0));
+      final ant = centavosDesdeTexto(anticipo.text) ?? 0;
+      final neto = netoLinea(bruto: bruto, retenciones: ret, anticipo: ant);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('${l.tercero} · ${l.factura.isEmpty ? (l.esAnticipo ? 'ANTICIPO' : 'PAGO DIRECTO') : l.factura}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: valor,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+            decoration: InputDecoration(
+              labelText: l.saldo == null ? 'Valor' : 'Valor a pagar de la factura',
+              prefixText: r'$ ',
+              helperText: l.saldo == null
+                  ? null
+                  : 'Saldo ${copTesoreria(l.saldo)}. Un valor menor es un abono parcial: '
+                        'el resto queda pendiente.',
+              helperMaxLines: 3,
+            ),
+            onChanged: (_) => setLocal(() {}),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: Text('Retenciones', style: Theme.of(dctx).textTheme.titleSmall),
+              ),
+              TextButton.icon(
+                onPressed: filas.length >= 6
+                    ? null
+                    : () => setLocal(
+                        () => filas.add((
+                          tipo: 'RETEFUENTE',
+                          valor: TextEditingController(),
+                          porcentaje: TextEditingController(),
+                        )),
+                      ),
+                icon: const Icon(Icons.add),
+                label: const Text('Retención'),
+              ),
+            ],
+          ),
+          for (var i = 0; i < filas.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 190,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: filas[i].tipo,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Tipo', isDense: true),
+                      items: [
+                        for (final e in kTiposRetencion.entries)
+                          DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
+                      ],
+                      onChanged: (v) => setLocal(() {
+                        final f = filas[i];
+                        filas[i] = (tipo: v ?? f.tipo, valor: f.valor, porcentaje: f.porcentaje);
+                      }),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 90,
+                    child: TextField(
+                      controller: filas[i].porcentaje,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      decoration: const InputDecoration(labelText: '%', isDense: true),
+                      onChanged: (v) => setLocal(() {
+                        final pct = double.tryParse(v.replaceAll(',', '.'));
+                        if (pct != null) {
+                          filas[i].valor.text = copTesoreria(
+                            retencionPorPorcentaje(bruto, pct),
+                          ).replaceAll(r'$ ', '');
+                        }
+                      }),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 150,
+                    child: TextField(
+                      controller: filas[i].valor,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      decoration: const InputDecoration(labelText: 'Valor', prefixText: r'$ ', isDense: true),
+                      onChanged: (_) => setLocal(() {}),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Quitar retención',
+                    onPressed: () => setLocal(() => filas.removeAt(i)),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          if (!l.esAnticipo && (disponible > 0 || l.anticipo > 0)) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: anticipo,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+              decoration: InputDecoration(
+                labelText: 'Anticipo a cruzar',
+                prefixText: r'$ ',
+                helperText: 'Disponible del tercero: ${copTesoreria(disponible)}',
+              ),
+              onChanged: (_) => setLocal(() {}),
+            ),
+          ],
+          const Divider(height: 24),
+          Text(
+            'Aplicado ${copTesoreria(bruto)} − retenciones ${copTesoreria(ret)}'
+            '${ant > 0 ? ' − anticipo ${copTesoreria(ant)}' : ''}',
+            style: Theme.of(dctx).textTheme.bodySmall,
+          ),
+          Text(
+            'Neto a transferir ${copTesoreria(neto)}',
+            style: Theme.of(dctx).textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w900,
+              color: neto > 0 ? null : Theme.of(dctx).colorScheme.error,
+            ),
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(error!, style: TextStyle(color: Theme.of(dctx).colorScheme.error)),
+            ),
+        ],
+      );
+    },
+    acciones: (dctx, setLocal) => [
+      TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Cancelar')),
+      FilledButton(
+        onPressed: () {
+          final bruto = centavosDesdeTexto(valor.text) ?? 0;
+          final rets = [
+            for (final f in filas)
+              if ((centavosDesdeTexto(f.valor.text) ?? 0) > 0)
+                _Retencion(f.tipo, centavosDesdeTexto(f.valor.text)!),
+          ];
+          final ant = centavosDesdeTexto(anticipo.text) ?? 0;
+          final ret = rets.fold<int>(0, (s, r) => s + r.valor);
+          final problema = bruto <= 0
+              ? 'Escribe el valor a pagar.'
+              : l.saldo != null && bruto > l.saldo!
+              ? 'El valor no puede superar el saldo de la factura.'
+              : ant > disponible
+              ? 'El anticipo supera lo disponible del tercero.'
+              : netoLinea(bruto: bruto, retenciones: ret, anticipo: ant) <= 0
+              ? 'El neto debe quedar mayor que cero. Para saldar solo con anticipo, '
+                    'usa «Cruzar anticipo» en Cuentas por pagar.'
+              : null;
+          if (problema != null) {
+            setLocal(() => error = problema);
+            return;
+          }
+          l
+            ..valor = bruto
+            ..anticipo = ant
+            ..retenciones.clear()
+            ..retenciones.addAll(rets);
+          Navigator.pop(dctx, true);
+        },
+        child: const Text('Aplicar'),
+      ),
+    ],
+  );
+  return r == true;
 }
 
 /// Facturas pendientes para agregar a una planilla.
@@ -157,6 +391,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
   String? conceptoManual;
   final valorManual = TextEditingController();
   final referenciaManual = TextEditingController();
+  var anticipoManual = false;
   var verManual = cuentas.isEmpty;
 
   return mostrarFormularioTesoreria<TesoreriaDato>(
@@ -166,7 +401,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
         : 'Nueva planilla de pago',
     ancho: 720,
     cuerpo: (dctx, setLocal) {
-      final total = lineas.fold<int>(0, (s, l) => s + l.valor);
+      final total = lineas.fold<int>(0, (s, l) => s + l.neto);
       final nits = lineas.map((l) => l.nit).toSet();
       final incompletos = [
         for (final n in nits)
@@ -203,12 +438,14 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
               factura: referenciaManual.text.trim().toUpperCase(),
               conceptoId: conceptoManual,
               valor: v,
+              esAnticipo: anticipoManual,
             ),
           );
           error = null;
           valorManual.clear();
           referenciaManual.clear();
           terceroManual = null;
+          anticipoManual = false;
         });
       }
 
@@ -391,7 +628,16 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: anticipoManual,
+                      onChanged: (v) => setLocal(() => anticipoManual = v == true),
+                      title: const Text('Es un anticipo al tercero'),
+                      subtitle: const Text(
+                        'Al pagarse queda como saldo a favor para cruzar con sus facturas.',
+                      ),
+                    ),
                     Align(
                       alignment: Alignment.centerRight,
                       child: FilledButton.tonalIcon(
@@ -413,6 +659,18 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                   conceptoGeneral: conceptoGeneral,
                   onConcepto: (v) => setLocal(() => lineas[i].conceptoId = v),
                   onQuitar: () => setLocal(() => lineas.removeAt(i)),
+                  onAjustar: () async {
+                    final l = lineas[i];
+                    final usadoOtras = lineas
+                        .where((o) => o != l && o.nit == l.nit)
+                        .fold<int>(0, (s, o) => s + o.anticipo);
+                    final ok = await _ajustarLinea(
+                      dctx,
+                      l,
+                      disponible: ctx.anticipoDisponible(l.nit) - usadoOtras,
+                    );
+                    if (ok) setLocal(() {});
+                  },
                 ),
             const Divider(height: 24),
             Row(
@@ -533,12 +791,14 @@ class _LineaEditable extends StatelessWidget {
     required this.conceptoGeneral,
     required this.onConcepto,
     required this.onQuitar,
+    required this.onAjustar,
   });
   final _Linea linea;
   final List<TesoreriaDato> conceptos;
   final String? conceptoGeneral;
   final ValueChanged<String?> onConcepto;
   final VoidCallback onQuitar;
+  final VoidCallback onAjustar;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -558,7 +818,7 @@ class _LineaEditable extends StatelessWidget {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              Text(copTesoreria(linea.valor), style: const TextStyle(fontWeight: FontWeight.w800)),
+              Text(copTesoreria(linea.neto), style: const TextStyle(fontWeight: FontWeight.w800)),
               IconButton(
                 tooltip: 'Quitar línea',
                 onPressed: onQuitar,
@@ -567,8 +827,25 @@ class _LineaEditable extends StatelessWidget {
             ],
           ),
           Text(
-            '${linea.nit} · ${linea.factura.isEmpty ? 'PAGO DIRECTO' : linea.factura}',
+            '${linea.nit} · ${linea.factura.isEmpty ? (linea.esAnticipo ? 'ANTICIPO' : 'PAGO DIRECTO') : linea.factura}'
+            '${linea.esAbono ? ' · abono (saldo ${copTesoreria(linea.saldo)})' : ''}'
+            '${linea.esAnticipo ? ' · anticipo' : ''}',
             style: Theme.of(context).textTheme.bodySmall,
+          ),
+          if (linea.ajustada && (linea.totalRetenciones > 0 || linea.anticipo > 0))
+            Text(
+              'Aplicado ${copTesoreria(linea.valor)}'
+              '${linea.totalRetenciones > 0 ? ' − retenciones ${copTesoreria(linea.totalRetenciones)}' : ''}'
+              '${linea.anticipo > 0 ? ' − anticipo ${copTesoreria(linea.anticipo)}' : ''}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: onAjustar,
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text('Abono, retenciones y anticipo'),
+            ),
           ),
           const SizedBox(height: 6),
           DropdownButtonFormField<String>(
@@ -1097,6 +1374,24 @@ class _TarjetaPlanillaTesoreriaState extends State<TarjetaPlanillaTesoreria> {
                   icon: const Icon(Icons.mail_outline),
                   label: const Text('Enviar avisos de pago'),
                 ),
+              if (ctx.puedeEliminar)
+                TextButton.icon(
+                  onPressed: widget.ocupado
+                      ? null
+                      : () => eliminarTesoreria(
+                          context,
+                          ctx,
+                          tipo: 'planilla',
+                          datos: {'id': p['id']},
+                          que: 'la planilla N.º ${p['numero']}',
+                          detalle: estado == 'pagada'
+                              ? 'Sus facturas recuperan el saldo pagado y los anticipos cruzados vuelven. '
+                              : 'Sus facturas vuelven a pendientes. ',
+                        ),
+                  style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Eliminar'),
+                ),
             ],
           ),
         ],
@@ -1181,9 +1476,24 @@ class _Tercero extends StatelessWidget {
                       ),
                     ),
                   Expanded(
-                    child: Text(
-                      '${l['factura']} · ${ctx.nombreConcepto(l['conceptoId'])}',
-                      style: Theme.of(context).textTheme.bodySmall,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${l['factura']} · ${ctx.nombreConcepto(l['conceptoId'])}'
+                          '${l['esAbono'] == true ? ' · abono' : ''}'
+                          '${l['esAnticipo'] == true ? ' · anticipo' : ''}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        if (((l['retencionesCentavos'] as num?) ?? 0) > 0 ||
+                            ((l['anticipoCentavos'] as num?) ?? 0) > 0)
+                          Text(
+                            'Aplicado ${copTesoreria(l['brutoCentavos'])}'
+                            '${((l['retencionesCentavos'] as num?) ?? 0) > 0 ? ' − retenciones ${copTesoreria(l['retencionesCentavos'])}' : ''}'
+                            '${((l['anticipoCentavos'] as num?) ?? 0) > 0 ? ' − anticipo ${copTesoreria(l['anticipoCentavos'])}' : ''}',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                      ],
                     ),
                   ),
                   Text(copTesoreria(l['valorCentavos'])),
