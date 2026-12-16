@@ -1,5 +1,10 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-16 — Visita 00188 de Ramiriquí recuperada (Codex)
+
+- Con autorización del usuario, la visita de Calidad de `EMPRESA_002` volvió a **Programada** para el 16 de diciembre. Se liberó el formato de estación de policía y se limpiaron el inicio y el encabezado del intento. Conserva el consecutivo, la fecha, la asignación y los datos de programación.
+- Antes del ajuste, se comprobó que la visita no tenía respuestas, tablas, firmas, tareas, archivos en Storage ni reserva sin conexión. El ajuste y su auditoría se guardaron en una sola transacción. La lectura posterior confirmó el estado y el formato libre para el próximo inicio. Se verificó en Firestore. La apertura con la sesión de la profesional queda pendiente.
+
 ## 2026-12-16 — Firmas: corrección de la lectura lenta de Excel en Web 2.8.55 (109) (Codex)
 
 - El importador de Planillas reconstruía la matriz de la hoja al consultar filas, celdas y referencias de fórmulas. Ese trabajo síncrono podía dejar sin respuesta toda la pestaña. El lector ahora toma una sola matriz por archivo y la reutiliza para detectar encabezados, extraer datos y evaluar referencias. La causa ya estaba presente antes de los ajustes de presentación de Web 2.8.54.
