@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 
 import '../../../widgets/paged_list.dart';
 import 'tesoreria_logic.dart';
+import 'tesoreria_listado.dart';
+import 'tesoreria_graficos.dart';
 import 'tesoreria_service.dart';
 import 'tesoreria_terceros.dart';
 import 'tesoreria_widgets.dart';
@@ -380,7 +382,10 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
       ? '${existente['banco']}'
       : ctx.bancosEmisores.first;
   var fecha = '${existente?['fecha'] ?? ctx.hoyIso}';
-  String? conceptoGeneral;
+  final proveedoresPlegados = <String>{};
+  final tercerosActualizados = <String, TesoreriaDato>{};
+  TesoreriaDato? datosProveedor(String nit) =>
+      tercerosActualizados[nit] ?? ctx.tercero(nit);
   final form = GlobalKey<FormState>();
   var guardando = false;
   String? error;
@@ -401,7 +406,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
     for (final c in filas) {
       final linea = _Linea.deCuenta(c);
       if (!conceptosValidos.contains(linea.conceptoId)) {
-        linea.conceptoId = conceptoGeneral;
+        linea.conceptoId = null;
       }
       lineas.add(linea);
     }
@@ -523,7 +528,6 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
         ? 'Agregar a la planilla ${folioPlanilla(existente)}'
         : 'Nueva planilla de pago',
     encabezado: (dctx, setLocal) {
-      final facturas = lineas.where((l) => l.cuentaId.isNotEmpty).toList();
       return Form(
         key: form,
         child: Column(
@@ -596,20 +600,6 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
               ),
               const SizedBox(height: 16),
             ],
-            if (facturas.isNotEmpty) ...[
-              _selectorConcepto(
-                conceptos,
-                conceptoComun(facturas),
-                'Concepto para todas las facturas',
-                guardando
-                    ? null
-                    : (id) => setLocal(() {
-                        conceptoGeneral = id;
-                        aplicarConcepto(facturas, id);
-                      }),
-              ),
-              const SizedBox(height: 12),
-            ],
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               spacing: 8,
@@ -652,14 +642,6 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
     },
     contenido: (dctx, setLocal) {
       final grupos = agrupar();
-      final incompletos = grupos.keys
-          .where(
-            (n) =>
-                ((ctx.tercero(n)?['faltantesPago'] as List?) ??
-                        ['Datos de pago'])
-                    .isNotEmpty,
-          )
-          .toList();
       final visibles = <String, List<_Linea>>{
         for (final g in grupos.entries)
           g.key: g.value
@@ -785,36 +767,6 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                 ),
               ),
             ),
-          if (incompletos.isNotEmpty) ...[
-            Text(
-              'Completa los datos de pago antes de guardar.',
-              style: TextStyle(color: Theme.of(dctx).colorScheme.error),
-            ),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final n in incompletos)
-                  ActionChip(
-                    avatar: const Icon(Icons.edit_outlined, size: 16),
-                    label: Text(
-                      '${ctx.tercero(n)?['razonSocial'] ?? grupos[n]!.first.tercero}',
-                    ),
-                    onPressed: guardando
-                        ? null
-                        : () async {
-                            await editarTerceroTesoreria(
-                              dctx,
-                              ctx,
-                              actual: ctx.tercero(n),
-                              documentoInicial: n,
-                            );
-                            if (dctx.mounted) setLocal(() {});
-                          },
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-          ],
           if (lineas.isEmpty)
             const VacioTesoreria('Agrega facturas pendientes o líneas de pago.')
           else if (visibles.isEmpty)
@@ -828,18 +780,105 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
               itemBuilder: (context, grupo, _) {
                 final todas = grupos[grupo.key]!;
                 final neto = todas.fold<int>(0, (s, l) => s + l.neto);
+                final nit = grupo.key;
+                final tercero = datosProveedor(nit);
+                final faltan =
+                    (tercero?['faltantesPago'] as List?) ?? ['Datos de pago'];
+                final completo = faltan.isEmpty;
+                final plegado = proveedoresPlegados.contains(nit);
+                final color = completo ? colorBueno(dctx) : colorCritico(dctx);
+                final proveedor = todas.first.tercero;
                 return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
+                  margin: const EdgeInsets.only(bottom: 8),
+                  color: Color.alphaBlend(
+                    color.withValues(alpha: 0.07),
+                    Theme.of(dctx).colorScheme.surface,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(color: color.withValues(alpha: 0.35)),
+                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          todas.first.tercero,
-                          style: Theme.of(dctx).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextoCeldaTesoreria(
+                                proveedor,
+                                estilo: Theme.of(dctx).textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            if (completo)
+                              Tooltip(
+                                message: 'Datos de pago completos',
+                                child: Icon(
+                                  Icons.check_circle_outline,
+                                  color: color,
+                                  size: 20,
+                                ),
+                              )
+                            else
+                              IconButton(
+                                tooltip: 'Falta: ${faltan.join(', ')}',
+                                color: color,
+                                icon: const Icon(Icons.help_outline, size: 20),
+                                onPressed: guardando
+                                    ? null
+                                    : () async {
+                                        final r = await editarTerceroTesoreria(
+                                          dctx,
+                                          ctx,
+                                          actual: tercero,
+                                          documentoInicial: nit,
+                                        );
+                                        if (r == null || !dctx.mounted) return;
+                                        try {
+                                          final datos = await ctx.operar(
+                                            'cargar',
+                                          );
+                                          final actualizado =
+                                              filasTesoreria(datos['terceros'])
+                                                  .where(
+                                                    (t) =>
+                                                        t['documento'] == nit,
+                                                  )
+                                                  .firstOrNull;
+                                          if (dctx.mounted &&
+                                              actualizado != null) {
+                                            setLocal(
+                                              () => tercerosActualizados[nit] =
+                                                  actualizado,
+                                            );
+                                          }
+                                        } catch (e) {
+                                          if (dctx.mounted) {
+                                            avisoTesoreria(
+                                              dctx,
+                                              mensajeErrorTesoreria(e),
+                                              error: true,
+                                            );
+                                          }
+                                        }
+                                      },
+                              ),
+                            IconButton(
+                              tooltip: plegado
+                                  ? 'Mostrar facturas de $proveedor'
+                                  : 'Recoger facturas de $proveedor',
+                              onPressed: () => setLocal(() {
+                                if (!proveedoresPlegados.remove(nit)) {
+                                  proveedoresPlegados.add(nit);
+                                }
+                              }),
+                              icon: Icon(
+                                plegado ? Icons.expand_more : Icons.expand_less,
+                              ),
+                            ),
+                          ],
                         ),
                         Wrap(
                           spacing: 16,
@@ -849,7 +888,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                               'Documento ${grupo.key} · ${todas.length} líneas',
                             ),
                             Text(
-                              'Total del proveedor ${copTesoreria(neto)}',
+                              'Total del proveedor ${copTesoreria(neto, entero: true)}',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                               ),
@@ -860,7 +899,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                               ),
                           ],
                         ),
-                        if (todas.length > 1) ...[
+                        if (!plegado && todas.length > 1) ...[
                           const SizedBox(height: 8),
                           _selectorConcepto(
                             conceptos,
@@ -873,23 +912,24 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                                   ),
                           ),
                         ],
-                        for (final l in grupo.value) ...[
-                          const Divider(height: 20),
-                          _LineaEditable(
-                            key: ObjectKey(l),
-                            linea: l,
-                            conceptos: conceptos,
-                            onConcepto: guardando
-                                ? null
-                                : (id) => setLocal(() => l.conceptoId = id),
-                            onQuitar: guardando
-                                ? null
-                                : () => setLocal(() => lineas.remove(l)),
-                            onAjustar: guardando
-                                ? null
-                                : () => ajustar(dctx, setLocal, l),
-                          ),
-                        ],
+                        if (!plegado)
+                          for (final l in grupo.value) ...[
+                            const Divider(height: 20),
+                            _LineaEditable(
+                              key: ObjectKey(l),
+                              linea: l,
+                              conceptos: conceptos,
+                              onConcepto: guardando
+                                  ? null
+                                  : (id) => setLocal(() => l.conceptoId = id),
+                              onQuitar: guardando
+                                  ? null
+                                  : () => setLocal(() => lineas.remove(l)),
+                              onAjustar: guardando
+                                  ? null
+                                  : () => ajustar(dctx, setLocal, l),
+                            ),
+                          ],
                       ],
                     ),
                   ),

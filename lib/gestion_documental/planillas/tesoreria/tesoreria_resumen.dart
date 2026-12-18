@@ -26,7 +26,11 @@ class ResumenTab extends StatelessWidget {
       corte: ctx.hoyIso,
     );
     final cuentas = ctx.filas('cuentas');
-    final porEdad = agruparCartera(cuentas, hoy: ctx.hoy, por: AgrupacionCartera.edad);
+    final porEdad = agruparCartera(
+      cuentas,
+      hoy: ctx.hoy,
+      por: AgrupacionCartera.edad,
+    );
     final totales = totalesPorEdad(porEdad);
     final cartera = totales.values.fold<int>(0, (a, b) => a + b);
     final vencida = cartera - (totales[kEdadesCartera.first] ?? 0);
@@ -36,15 +40,15 @@ class ResumenTab extends StatelessWidget {
       por: AgrupacionCartera.tercero,
       categoriasPorNit: ctx.categoriasPorNit,
     ).take(5).toList();
-    final planillas = ctx.planillas;
-    int contar(String e) => planillas.where((p) => estadoPlanilla(p) == e).length;
-    int sumar(String e) => planillas
-        .where((p) => estadoPlanilla(p) == e)
-        .fold(0, (s, p) => s + ((p['totalCentavos'] as num?)?.toInt() ?? 0));
-    const estados = ['borrador', 'en_firma', 'rechazada', 'aprobada_pago', 'pagada'];
-    final mayor = estados.map(contar).reduce((a, b) => a > b ? a : b);
+    final egresos = r.salidas.where((f) => f.ejecutado != 0).toList()
+      ..sort((a, b) => b.ejecutado.abs().compareTo(a.ejecutado.abs()));
+    final mayorEgreso = egresos.isEmpty ? 1 : egresos.first.ejecutado.abs();
     final porCompletar = ctx.terceros
-        .where((t) => t['conDatosPago'] == true && ((t['faltantes'] as List?) ?? const []).isNotEmpty)
+        .where(
+          (t) =>
+              t['conDatosPago'] == true &&
+              ((t['faltantes'] as List?) ?? const []).isNotEmpty,
+        )
         .length;
     final resultado = r.resultadoEjecutado;
 
@@ -55,12 +59,18 @@ class ResumenTab extends StatelessWidget {
         final mitad = amplia ? (util - 16) / 2 : util;
         final graficoMes = _Tarjeta(
           titulo: 'Presupuesto y ejecución · ${mesLargo(periodo)}',
-          accion: TextButton(onPressed: () => irA('presupuesto'), child: const Text('Ver detalle')),
+          accion: TextButton(
+            onPressed: () => irA('presupuesto'),
+            child: const Text('Ver detalle'),
+          ),
           child: GraficoPresupuestoMes(r, alto: 220),
         );
         final graficoEdades = _Tarjeta(
           titulo: 'Cuentas por pagar por edades',
-          accion: TextButton(onPressed: () => irA('cuentas'), child: const Text('Ver detalle')),
+          accion: TextButton(
+            onPressed: () => irA('cuentas'),
+            child: const Text('Ver detalle'),
+          ),
           child: cartera == 0
               ? const VacioTesoreria('Sin cuentas por pagar abiertas.')
               : GraficoEdades(totales, alto: 220),
@@ -72,7 +82,7 @@ class ResumenTab extends StatelessWidget {
               titulo: 'Resumen',
               ayuda:
                   'Vista general de la empresa activa: presupuesto del mes en '
-                  'curso, cuentas por pagar por edades, planillas y terceros por '
+                  'curso, cuentas por pagar por edades, egresos y terceros por '
                   'completar. Toca "Ver detalle" para ir a cada pestaña.',
             ),
             const SizedBox(height: 12),
@@ -81,32 +91,44 @@ class ResumenTab extends StatelessWidget {
             FilaKpi([
               KpiTesoreria(
                 titulo: 'Entradas del mes',
-                valor: copTesoreria(r.entradasEjecutado),
-                detalle: 'de ${copTesoreria(r.entradasPresupuesto)} presupuestado',
-                avance: r.entradasPresupuesto > 0 ? r.entradasEjecutado / r.entradasPresupuesto : null,
+                valor: copTesoreria(r.entradasEjecutado, entero: true),
+                detalle:
+                    'de ${copTesoreria(r.entradasPresupuesto, entero: true)} presupuestado',
+                avance: r.entradasPresupuesto > 0
+                    ? r.entradasEjecutado / r.entradasPresupuesto
+                    : null,
                 icono: Icons.south_west,
                 color: colorPresupuesto(context),
               ),
               KpiTesoreria(
-                titulo: 'Erogaciones del mes',
-                valor: copTesoreria(r.salidasEjecutado),
-                detalle: 'de ${copTesoreria(r.salidasPresupuesto)} presupuestado',
-                avance: r.salidasPresupuesto > 0 ? r.salidasEjecutado / r.salidasPresupuesto : null,
+                titulo: 'Egresos ejecutados',
+                valor: copTesoreria(r.salidasEjecutado, entero: true),
+                detalle:
+                    'de ${copTesoreria(r.salidasPresupuesto, entero: true)} presupuestado',
+                avance: r.salidasPresupuesto > 0
+                    ? r.salidasEjecutado / r.salidasPresupuesto
+                    : null,
                 icono: Icons.north_east,
                 color: colorEjecutado(context),
               ),
               KpiTesoreria(
-                titulo: resultado >= 0 ? 'Superávit del mes' : 'Déficit del mes',
-                valor: copTesoreria(resultado.abs()),
-                avance: r.entradasPresupuesto > 0 ? resultado.abs() / r.entradasPresupuesto : null,
+                titulo: resultado >= 0
+                    ? 'Superávit del mes'
+                    : 'Déficit del mes',
+                valor: copTesoreria(resultado.abs(), entero: true),
+                avance: r.entradasPresupuesto > 0
+                    ? resultado.abs() / r.entradasPresupuesto
+                    : null,
                 etiquetaAvance: 'del presupuesto de entradas',
                 icono: resultado >= 0 ? Icons.trending_up : Icons.trending_down,
-                color: resultado >= 0 ? colorBueno(context) : colorCritico(context),
+                color: resultado >= 0
+                    ? colorBueno(context)
+                    : colorCritico(context),
               ),
               KpiTesoreria(
                 titulo: 'Cuentas por pagar',
-                valor: copTesoreria(cartera),
-                detalle: 'Vencido ${copTesoreria(vencida)}',
+                valor: copTesoreria(cartera, entero: true),
+                detalle: 'Vencido ${copTesoreria(vencida, entero: true)}',
                 avance: cartera > 0 ? vencida / cartera : null,
                 etiquetaAvance: 'vencido',
                 icono: Icons.receipt_long_outlined,
@@ -136,56 +158,60 @@ class ResumenTab extends StatelessWidget {
                 SizedBox(
                   width: mitad,
                   child: _Tarjeta(
-                    titulo: 'Planillas',
-                    accion: TextButton(onPressed: () => irA('planillas'), child: const Text('Abrir')),
+                    titulo: 'Egresos del mes',
+                    accion: TextButton(
+                      onPressed: () => irA('presupuesto'),
+                      child: const Text('Ver presupuesto'),
+                    ),
                     child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (final e in estados)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  children: [
-                                    EstadoTesoreriaChip(e),
-                                    Text('${contar(e)} · ${copTesoreria(sumar(e))}'),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                ExcludeSemantics(
-                                  child: LinearProgressIndicator(
-                                    value: mayor == 0 ? 0 : contar(e) / mayor,
-                                    minHeight: 9,
-                                    borderRadius: BorderRadius.circular(8),
-                                    color: colorEstadoTesoreria(context, e),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (porCompletar > 0)
-                          Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 8,
-                            children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
+                        Text(
+                          copTesoreria(r.salidasEjecutado, entero: true),
+                          style: Theme.of(context).textTheme.titleLarge
+                              ?.copyWith(
+                                color: colorEjecutado(context),
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                        const SizedBox(height: 10),
+                        if (egresos.isEmpty)
+                          const Text('Sin egresos ejecutados en el mes.')
+                        else
+                          for (final f in egresos.take(5))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Icon(Icons.person_search_outlined, color: Colors.orange.shade800),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text('$porCompletar tercero${porCompletar == 1 ? '' : 's'} por completar'),
+                                  Wrap(
+                                    spacing: 10,
+                                    runSpacing: 2,
+                                    alignment: WrapAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        '${f.concepto['codigo']} · ${f.concepto['nombre']}',
+                                      ),
+                                      Text(
+                                        copTesoreria(f.ejecutado, entero: true),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  LinearProgressIndicator(
+                                    value: f.ejecutado.abs() / mayorEgreso,
+                                    minHeight: 6,
+                                    borderRadius: BorderRadius.circular(4),
+                                    color: colorEjecutado(context),
                                   ),
                                 ],
                               ),
-                              TextButton(onPressed: () => irA('terceros'), child: const Text('Completar')),
-                            ],
-                          ),
+                            ),
+                        if (egresos.length > 5)
+                          Text('${egresos.length} conceptos con egresos'),
                       ],
                     ),
                   ),
@@ -194,25 +220,46 @@ class ResumenTab extends StatelessWidget {
                   width: mitad,
                   child: _Tarjeta(
                     titulo: 'Terceros con mayor saldo',
-                    child: topTerceros.isEmpty
-                        ? const VacioTesoreria('Sin saldos por pagar.')
-                        : Column(
-                            children: [
-                              for (final f in topTerceros)
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(f.clave, maxLines: 1, overflow: TextOverflow.ellipsis),
-                                  subtitle: Text(
-                                    f.vencido > 0 ? 'Vencido ${copTesoreria(f.vencido)}' : 'Al día',
-                                  ),
-                                  trailing: Text(
-                                    copTesoreria(f.total),
-                                    style: const TextStyle(fontWeight: FontWeight.w800),
-                                  ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (topTerceros.isEmpty)
+                          const VacioTesoreria('Sin saldos por pagar.')
+                        else
+                          for (final f in topTerceros)
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                f.clave,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                f.vencido > 0
+                                    ? 'Vencido ${copTesoreria(f.vencido, entero: true)}'
+                                    : 'Al día',
+                              ),
+                              trailing: Text(
+                                copTesoreria(f.total, entero: true),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
                                 ),
-                            ],
+                              ),
+                            ),
+                        if (porCompletar > 0)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              icon: const Icon(Icons.person_search_outlined),
+                              onPressed: () => irA('terceros'),
+                              label: Text(
+                                '$porCompletar tercero${porCompletar == 1 ? '' : 's'} por completar',
+                              ),
+                            ),
                           ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -245,7 +292,9 @@ class _Tarjeta extends StatelessWidget {
             children: [
               Text(
                 titulo,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
               ),
               ?accion,
             ],

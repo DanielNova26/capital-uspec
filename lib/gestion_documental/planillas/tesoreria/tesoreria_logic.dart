@@ -26,8 +26,13 @@ String porcentajeIndicadorTesoreria(double proporcion) {
   return '${NumberFormat(formato, 'es_CO').format(porcentaje)} %';
 }
 
-String copTesoreria(Object? centavos, {bool compacto = false}) {
-  final c = (centavos as num?)?.round() ?? 0;
+String copTesoreria(
+  Object? centavos, {
+  bool compacto = false,
+  bool entero = false,
+}) {
+  final exacto = (centavos as num?)?.round() ?? 0;
+  final c = entero ? (exacto / 100).round() * 100 : exacto;
   final negativo = c < 0;
   final abs = c.abs();
   if (compacto && abs >= 100000000) {

@@ -19,7 +19,7 @@ activa** y estas pestañas, en este orden:
 5. **Cuentas por pagar** con informe por edades.
 6. **Planillas** de Tesorería.
 7. **Firmas**, con verificación por tercero y avisos al abrir una planilla firmada.
-8. **Resumen** con avance de entradas y erogaciones, y barras por estado de planilla.
+8. **Resumen** con avance de entradas y egresos, y barras de egresos por concepto.
 
 Si la empresa no tiene Tesorería habilitada para el nivel de la persona, la
 app abre el tablero de firmas como antes. Todos los valores se muestran como
@@ -120,13 +120,17 @@ propio. Los conceptos inactivos conservan su código e historial.
   más antiguo al más reciente y reserva el saldo mientras la planilla está en
   trámite.
 - **Edades**: CORRIENTE, 1-10, 11-20, 21-30, 31-60 y MÁS DE 60 días según
-  vencimiento; agrupación por edad, categoría de Compras o tercero, de mayor a
-  menor, en gráfico y tabla. Informe Excel con hojas por edad, categoría,
+  vencimiento. El filtro se comparte entre Facturas, Por edades y la descarga
+  del informe. La tabla se puede ordenar por tercero, categoría y saldos
+  según la agrupación. El informe Excel incluye hojas por edad, categoría,
   tercero y detalle. El filtro muestra cada categoría de Compras por
   separado en Cuentas por pagar y Terceros. Una factura puede estar en
   varias categorías y se cuenta una sola vez en el total general.
 - La selección muestra el número de facturas y el saldo total. Desde ahí se
   crea una planilla o se agregan facturas a un borrador.
+- Se muestran cuatro fichas de cartera, con la fecha de actualización junto a
+  los saldos en pesos enteros. Las tablas de Facturas, Por edades y Terceros
+  mantienen los títulos de columna y los controles de página al recorrer filas.
 
 ## Planillas
 
@@ -134,9 +138,10 @@ propio. Los conceptos inactivos conservan su código e historial.
   consecutivo sugerido, fecha automática, banco emisor,
   nombre y líneas desde facturas o manuales (concepto, tercero, valor). Una
   línea manual puede marcarse como **anticipo** al tercero. Las facturas se
-  agrupan por proveedor, con subtotal y concepto asignable a todas, a un
-  proveedor o a una factura. El encabezado y el total se conservan al desplazar
-  el detalle.
+  agrupan por proveedor, con subtotal y concepto asignable al proveedor o a
+  una factura. Cada grupo se puede plegar. El indicador del proveedor muestra
+  si sus datos de pago están completos y permite editar los datos pendientes.
+  El encabezado y el total se conservan al desplazar el detalle.
 - Cada línea liquida **abono, retenciones y anticipo**: valor aplicado (todo
   el saldo o una parte), retenciones (fuente, IVA, ICA u otra, por valor o
   porcentaje) y anticipo a cruzar. Neto a transferir = aplicado − retenciones

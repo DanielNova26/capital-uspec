@@ -422,6 +422,7 @@ class KpiTesoreria extends StatelessWidget {
     this.color,
     this.icono,
     this.ancho = 220,
+    this.compacto = false,
   });
   final String titulo;
   final String valor;
@@ -431,6 +432,7 @@ class KpiTesoreria extends StatelessWidget {
   final Color? color;
   final IconData? icono;
   final double ancho;
+  final bool compacto;
 
   @override
   Widget build(BuildContext context) {
@@ -446,7 +448,7 @@ class KpiTesoreria extends StatelessWidget {
           side: BorderSide(color: c.withValues(alpha: 0.25)),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: EdgeInsets.all(compacto ? 10 : 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -472,7 +474,7 @@ class KpiTesoreria extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   valor,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  style: (compacto ? Theme.of(context).textTheme.titleMedium : Theme.of(context).textTheme.titleLarge)?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: c,
                   ),
@@ -521,7 +523,8 @@ class FilaKpi extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
-      final porFila = (c.maxWidth / minimo).floor().clamp(1, hijos.length);
+      final anchoMinimo = MediaQuery.textScalerOf(context).scale(minimo / 10) * 10;
+      final porFila = (c.maxWidth / anchoMinimo).floor().clamp(1, hijos.length);
       final ancho = (c.maxWidth - 10 * (porFila - 1)) / porFila;
       return Wrap(
         spacing: 10,
@@ -561,6 +564,8 @@ class EstadoTesoreriaChip extends StatelessWidget {
       ),
       child: Text(
         estadoEtiqueta(estado),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w700),
       ),
     );

@@ -10,9 +10,9 @@ import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../widgets/paged_list.dart';
 import 'tesoreria_excel.dart';
 import 'tesoreria_logic.dart';
+import 'tesoreria_listado.dart';
 import 'tesoreria_service.dart';
 import 'tesoreria_widgets.dart';
 
@@ -160,8 +160,16 @@ class _TercerosTabState extends State<TercerosTab> {
   @override
   Widget build(BuildContext context) {
     final categorias = ctx.categoriasPorNit;
-    final todos = ctx.terceros.where((t) => _categoria == null ||
-        categoriasCartera(categorias, t['documento']).contains(_categoria)).toList();
+    final todos = ctx.terceros
+        .where(
+          (t) =>
+              _categoria == null ||
+              categoriasCartera(
+                categorias,
+                t['documento'],
+              ).contains(_categoria),
+        )
+        .toList();
     final lista = filtrarTerceros(todos, _filtro, _busqueda);
     final conteo = {
       for (final f in FiltroTerceros.values)
@@ -170,9 +178,15 @@ class _TercerosTabState extends State<TercerosTab> {
     return LayoutBuilder(
       builder: (context, c) {
         final amplia = anchoAmplio(c, context);
-        return ListView(
-          padding: EdgeInsets.all(amplia ? 24 : 16),
-          children: [
+        return ListadoTesoreria<TesoreriaDato>(
+          items: lista,
+          etiqueta: 'terceros',
+          criterio: (_filtro, _categoria, _busqueda),
+          padding: EdgeInsets.symmetric(
+            horizontal: amplia ? 18 : 12,
+            vertical: 8,
+          ),
+          controles: [
             EncabezadoTesoreria(
               titulo: 'Terceros',
               ayuda:
@@ -192,9 +206,14 @@ class _TercerosTabState extends State<TercerosTab> {
                   OutlinedButton.icon(
                     onPressed: _completando ? null : _completarDesdeRut,
                     icon: _completando
-                        ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
                         : const Icon(Icons.document_scanner_outlined),
-                    label: Text('Traer datos de RUT (${_conRutPorCompletar.length})'),
+                    label: Text(
+                      'Traer datos de RUT (${_conRutPorCompletar.length})',
+                    ),
                   ),
                 OutlinedButton.icon(
                   onPressed: lista.isEmpty ? null : () => _informe(lista),
@@ -263,110 +282,112 @@ class _TercerosTabState extends State<TercerosTab> {
               onChanged: (v) => setState(() => _busqueda = v),
             ),
             const SizedBox(height: 12),
-            if (lista.isEmpty)
-              VacioTesoreria(
-                _filtro == FiltroTerceros.porCompletar
-                    ? 'Todos los terceros con datos de pago están completos.'
-                    : 'No hay terceros con este filtro.',
-                icono: Icons.people_outline,
-              )
-            else if (amplia)
-              tablaHorizontal(
-                PagedDataTable(
-                  etiqueta: 'terceros',
-                  tabla: DataTable(
-                    showCheckboxColumn: false,
-                    columnSpacing: 20,
-                    columns: const [
-                      DataColumn(label: Text('NIT / Documento')),
-                      DataColumn(label: Text('Razón social')),
-                      DataColumn(label: Text('Categorías')),
-                      DataColumn(label: Text('Correo de pagos')),
-                      DataColumn(label: Text('Banco')),
-                      DataColumn(label: Text('Tipo de cuenta')),
-                      DataColumn(label: Text('No. cuenta')),
-                      DataColumn(label: Text('RUT')),
-                      DataColumn(label: Text('Estado')),
-                    ],
-                    rows: [
-                      for (final t in lista)
-                        DataRow(
-                          onSelectChanged: ctx.puedeOperar
-                              ? (_) => _editar(t)
-                              : null,
-                          cells: [
-                            DataCell(Text(_documento(t))),
-                            DataCell(
-                              SizedBox(
-                                width: 260,
-                                child: Text(
-                                  '${t['razonSocial']}',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                            DataCell(Text(categoriasCartera(categorias, t['documento']).join(', '))),
-                            DataCell(Text('${t['correoPagos'] ?? ''}')),
-                            DataCell(Text(bancoTercero(t['bancoCodigo']))),
-                            DataCell(
-                              Text(
-                                kTiposCuentaTercero['${t['tipoCuenta']}'] ??
-                                    '',
-                              ),
-                            ),
-                            DataCell(Text('${t['numeroCuenta'] ?? ''}')),
-                            DataCell(_Rut(t['tieneRut'] == true)),
-                            DataCell(_EstadoTercero(t)),
-                          ],
-                        ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              PagedListSection<TesoreriaDato>(
-                items: lista,
-                etiqueta: 'terceros',
-                itemBuilder: (context, t, _) => Card(
-                  child: ListTile(
-                    onTap: ctx.puedeOperar ? () => _editar(t) : null,
-                    title: Text(
-                      '${t['razonSocial']}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(_documento(t)),
-                        Text(categoriasCartera(categorias, t['documento']).join(', ')),
-                        if ('${t['bancoCodigo'] ?? ''}'.isNotEmpty)
-                          Text(
-                            '${bancoTercero(t['bancoCodigo'])} · '
-                            '${kTiposCuentaTercero['${t['tipoCuenta']}'] ?? ''} '
-                            '${t['numeroCuenta'] ?? ''}',
-                          ),
-                        if ('${t['correoPagos'] ?? ''}'.isNotEmpty)
-                          Text('${t['correoPagos']}'),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            _EstadoTercero(t),
-                            _Rut(t['tieneRut'] == true),
-                          ],
-                        ),
-                      ],
-                    ),
-                    trailing: ctx.puedeOperar
-                        ? const Icon(Icons.edit_outlined)
-                        : null,
-                  ),
-                ),
-              ),
           ],
+          vacio: VacioTesoreria(
+            _filtro == FiltroTerceros.porCompletar
+                ? 'Todos los terceros con datos de pago están completos.'
+                : 'No hay terceros con este filtro.',
+            icono: Icons.people_outline,
+          ),
+          contenido: (pagina) => amplia
+              ? TablaTesoreriaFija(
+                  anchos: const [116, 225, 116, 190, 111, 121, 110, 47, 110],
+                  columnas: const [
+                    DataColumn(label: Text('NIT / Documento')),
+                    DataColumn(label: Text('Razón social')),
+                    DataColumn(label: Text('Categorías')),
+                    DataColumn(label: Text('Correo de pagos')),
+                    DataColumn(label: Text('Banco')),
+                    DataColumn(label: Text('Tipo de cuenta')),
+                    DataColumn(label: Text('No. cuenta')),
+                    DataColumn(label: Text('RUT')),
+                    DataColumn(label: Text('Estado')),
+                  ],
+                  filas: [
+                    for (final t in pagina)
+                      DataRow(
+                        onSelectChanged: ctx.puedeOperar
+                            ? (_) => _editar(t)
+                            : null,
+                        cells: [
+                          DataCell(TextoCeldaTesoreria(_documento(t))),
+                          DataCell(TextoCeldaTesoreria('${t['razonSocial']}')),
+                          DataCell(
+                            TextoCeldaTesoreria(
+                              categoriasCartera(
+                                categorias,
+                                t['documento'],
+                              ).join(', '),
+                            ),
+                          ),
+                          DataCell(
+                            TextoCeldaTesoreria('${t['correoPagos'] ?? ''}'),
+                          ),
+                          DataCell(
+                            TextoCeldaTesoreria(bancoTercero(t['bancoCodigo'])),
+                          ),
+                          DataCell(
+                            TextoCeldaTesoreria(
+                              kTiposCuentaTercero['${t['tipoCuenta']}'] ?? '',
+                            ),
+                          ),
+                          DataCell(
+                            TextoCeldaTesoreria('${t['numeroCuenta'] ?? ''}'),
+                          ),
+                          DataCell(_Rut(t['tieneRut'] == true)),
+                          DataCell(_EstadoTercero(t)),
+                        ],
+                      ),
+                  ],
+                )
+              : ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    for (final t in pagina)
+                      Card(
+                        child: ListTile(
+                          onTap: ctx.puedeOperar ? () => _editar(t) : null,
+                          title: Text(
+                            '${t['razonSocial']}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(_documento(t)),
+                              Text(
+                                categoriasCartera(
+                                  categorias,
+                                  t['documento'],
+                                ).join(', '),
+                              ),
+                              if ('${t['bancoCodigo'] ?? ''}'.isNotEmpty)
+                                Text(
+                                  '${bancoTercero(t['bancoCodigo'])} · '
+                                  '${kTiposCuentaTercero['${t['tipoCuenta']}'] ?? ''} '
+                                  '${t['numeroCuenta'] ?? ''}',
+                                ),
+                              if ('${t['correoPagos'] ?? ''}'.isNotEmpty)
+                                Text('${t['correoPagos']}'),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  _EstadoTercero(t),
+                                  _Rut(t['tieneRut'] == true),
+                                ],
+                              ),
+                            ],
+                          ),
+                          trailing: ctx.puedeOperar
+                              ? const Icon(Icons.edit_outlined)
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
         );
       },
     );
@@ -391,7 +412,9 @@ class _Rut extends StatelessWidget {
     child: Icon(
       tiene ? Icons.description : Icons.description_outlined,
       size: 20,
-      color: tiene ? Colors.green.shade700 : Theme.of(context).colorScheme.outline,
+      color: tiene
+          ? Colors.green.shade700
+          : Theme.of(context).colorScheme.outline,
     ),
   );
 }
@@ -404,19 +427,29 @@ class _EstadoTercero extends StatelessWidget {
   Widget build(BuildContext context) {
     final faltan = ((t['faltantes'] as List?) ?? const []).map((e) => '$e');
     final pendienteCategoria = t['pendienteCategoria'] == true;
-    final color = faltan.isEmpty ? Colors.green.shade700 : Colors.orange.shade800;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
+    final color = faltan.isEmpty
+        ? Colors.green.shade700
+        : Colors.orange.shade800;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Tooltip(
-          message: faltan.isEmpty ? 'Listo para pago' : 'Falta: ${faltan.join(', ')}',
-          child: Text(
-            faltan.isEmpty ? 'Completo' : 'Falta ${faltan.length} dato${faltan.length == 1 ? '' : 's'}',
-            style: TextStyle(color: color, fontWeight: FontWeight.w700),
+        Flexible(
+          child: Tooltip(
+            message: faltan.isEmpty
+                ? 'Listo para pago'
+                : 'Falta: ${faltan.join(', ')}',
+            child: Text(
+              faltan.isEmpty
+                  ? 'Completo'
+                  : 'Falta ${faltan.length} dato${faltan.length == 1 ? '' : 's'}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: color, fontWeight: FontWeight.w700),
+            ),
           ),
         ),
-        if (pendienteCategoria)
+        if (pendienteCategoria) ...[
+          const SizedBox(width: 6),
           Tooltip(
             message: 'Compras aún no asigna la categoría',
             child: Icon(
@@ -425,6 +458,7 @@ class _EstadoTercero extends StatelessWidget {
               color: Colors.orange.shade800,
             ),
           ),
+        ],
       ],
     );
   }

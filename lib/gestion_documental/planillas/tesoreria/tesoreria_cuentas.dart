@@ -9,9 +9,9 @@ import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../widgets/paged_list.dart';
 import 'tesoreria_excel.dart';
 import 'tesoreria_graficos.dart';
+import 'tesoreria_listado.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_planillas.dart';
 import 'tesoreria_revision_cuentas.dart';
@@ -21,6 +21,8 @@ import 'tesoreria_widgets.dart';
 enum FiltroCuentas { pendientes, enPlanilla, pagadas, todas }
 
 enum VistaCuentas { facturas, edades, anticipos }
+
+enum _OrdenFactura { tercero, factura, fecha, vencimiento, edad, valor, saldo }
 
 class CuentasTab extends StatefulWidget {
   const CuentasTab({super.key, required this.ctx, this.onIrPlanillas});
@@ -36,11 +38,22 @@ class _CuentasTabState extends State<CuentasTab> {
   var _anticiposConSaldo = true;
   var _filtro = FiltroCuentas.pendientes;
   var _agrupacion = AgrupacionCartera.edad;
-  var _q = '';
-  var _soloVencidas = false;
+  final _busqueda = TextEditingController();
+  String? _edad;
+  static const _vencidas = 'Vencidas (todas)';
+  var _ordenFactura = _OrdenFactura.vencimiento;
+  var _ascFactura = true;
+  var _ordenEdades = 'Edad';
+  var _ascEdades = true;
   String? _categoria;
   var _ocupado = false;
   final _sel = <String>{};
+
+  @override
+  void dispose() {
+    _busqueda.dispose();
+    super.dispose();
+  }
 
   TesoreriaCtx get ctx => widget.ctx;
   List<TesoreriaDato> get _cuentas => ctx.filas('cuentas');
@@ -561,165 +574,240 @@ class _CuentasTabState extends State<CuentasTab> {
       FiltroCuentas.todas => true,
     };
     if (!okEstado) return false;
-    if (_soloVencidas && diasVencidos(c['vencimiento'], ctx.hoy) <= 0) return false;
-    final q = _q.trim().toLowerCase();
+    if (!_pasaEdad(c)) return false;
+    final q = _busqueda.text.trim().toLowerCase();
     return q.isEmpty ||
         '${c['nit']} ${c['proveedorNombre']} ${c['factura']} ${c['deudor']}'.toLowerCase().contains(q);
   }
+
+  bool _pasaEdad(TesoreriaDato c) {
+    final edad = _edad;
+    if (edad == null) return true;
+    final tramo = edadCartera(c['vencimiento'], ctx.hoy);
+    return edad == _vencidas ? tramo != kEdadesCartera.first : tramo == edad;
+  }
+
+  Widget _filtroEdad() => SizedBox(
+    width: 235,
+    child: DropdownButtonFormField<String>(
+      key: ValueKey(_edad),
+      initialValue: _edad ?? '',
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Edad de cartera',
+        isDense: true,
+      ),
+      items: [
+        const DropdownMenuItem(value: '', child: Text('Todas las edades')),
+        for (final e in [_vencidas, ...kEdadesCartera])
+          DropdownMenuItem(
+            value: e,
+            child: Text(e, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (e) => setState(() => _edad = e == '' ? null : e),
+    ),
+  );
+
+  static String _tituloOrden(_OrdenFactura orden) => switch (orden) {
+    _OrdenFactura.tercero => 'Tercero',
+    _OrdenFactura.factura => 'Factura',
+    _OrdenFactura.fecha => 'Fecha factura',
+    _OrdenFactura.vencimiento => 'Vencimiento',
+    _OrdenFactura.edad => 'Edad',
+    _OrdenFactura.valor => 'Valor factura',
+    _OrdenFactura.saldo => 'Saldo',
+  };
+
+  Comparable<Object> _valorOrden(TesoreriaDato c) => switch (_ordenFactura) {
+    _OrdenFactura.tercero => '${c['proveedorNombre']}'.toUpperCase(),
+    _OrdenFactura.factura => '${c['factura']}',
+    _OrdenFactura.fecha => '${c['fechaFactura'] ?? ''}',
+    _OrdenFactura.vencimiento => '${c['vencimiento']}',
+    _OrdenFactura.edad => diasVencidos(c['vencimiento'], ctx.hoy),
+    _OrdenFactura.valor =>
+      (c['valorFacturaCentavos'] ?? c['saldoCentavos'] ?? 0) as num,
+    _OrdenFactura.saldo => (c['saldoCentavos'] ?? 0) as num,
+  };
+
+  Widget _ordenCompacto<T>(
+    T actual,
+    Map<T, String> opciones,
+    bool ascendente,
+    void Function(T opcion, bool ascendente) ordenar,
+  ) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Flexible(
+        child: SizedBox(
+          width: 205,
+          child: DropdownButtonFormField<T>(
+            key: ValueKey(actual),
+            initialValue: actual,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Ordenar por',
+              isDense: true,
+            ),
+            items: [
+              for (final opcion in opciones.entries)
+                DropdownMenuItem(
+                  value: opcion.key,
+                  child: Text(opcion.value, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (v) {
+              if (v != null) ordenar(v, ascendente);
+            },
+          ),
+        ),
+      ),
+      IconButton(
+        tooltip: ascendente ? 'Orden descendente' : 'Orden ascendente',
+        icon: Icon(ascendente ? Icons.arrow_upward : Icons.arrow_downward),
+        onPressed: () => ordenar(actual, !ascendente),
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       final amplia = anchoAmplio(c, context);
-      final mostrarSeleccion = ctx.puedeOperar &&
-          _vista == VistaCuentas.facturas && _seleccionadas.isNotEmpty;
-      final contenido = ListView(
-        padding: EdgeInsets.all(amplia ? 24 : 16),
-        children: [
-          EncabezadoTesoreria(
-            titulo: 'Cuentas por pagar',
-            ayuda:
-                'Carga el Excel de cuentas por pagar (plantilla o la hoja DATOS) '
-                'o registra una factura. El concepto se elige al preparar la '
-                'planilla. Las facturas en planilla o pagadas se ven en gris. '
-                'Edades: CORRIENTE = aún no vence; luego 1-10, 11-20, 21-30, '
-                '31-60 y más de 60 días vencida. Un pago parcial (abono) deja '
-                'la factura pendiente con su nuevo saldo. Anticipos: saldo a '
-                'favor del tercero (del Excel con saldo negativo, registrado o '
-                'pagado en planilla) que se cruza con sus facturas.',
-            acciones: [
-              if (ctx.puedeOperar)
-                FilledButton.icon(
-                  onPressed: _ocupado ? null : _importar,
-                  icon: const Icon(Icons.upload_file),
-                  label: const Text('Cargar desde Excel'),
-                ),
-              if (ctx.puedeOperar)
-                OutlinedButton.icon(
-                  onPressed: _ocupado ? null : _manual,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Registrar factura'),
-                ),
-              if (ctx.puedeOperar && _vista == VistaCuentas.facturas && !mostrarSeleccion)
-                OutlinedButton.icon(
-                  onPressed: _ocupado ? null : () => _prepararPlanilla(),
-                  icon: const Icon(Icons.playlist_add),
-                  label: const Text('Nueva planilla'),
-                ),
-              PopupMenuButton<String>(
-                tooltip: 'Descargas',
-                onSelected: (v) => v == 'plantilla'
-                    ? _guardarArchivo('plantilla_cuentas_por_pagar', plantillaCuentasTesoreria(ctx.empresaNombre))
-                    : _guardarArchivo(
-                        'cuentas_por_pagar_por_edades_${ctx.hoyIso}',
-                        informeCarteraTesoreria(
-                          _cuentasPorCategoria,
-                          hoy: ctx.hoy,
-                          categoriasPorNit: ctx.categoriasPorNit,
-                          categoria: _categoria,
-                        ),
-                      ),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'plantilla', child: Text('Plantilla Excel')),
-                  PopupMenuItem(value: 'edades', child: Text('Informe por edades (Excel)')),
-                ],
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [Icon(Icons.download_outlined), SizedBox(width: 6), Text('Descargas')],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (_ocupado) const LinearProgressIndicator(),
-          const SizedBox(height: 12),
-          ActualizacionCarteraTesoreria(ctx: ctx),
-          const SizedBox(height: 12),
-          if (amplia && _vista == VistaCuentas.facturas) ...[
-            FilaKpi([
-              KpiTesoreria(
-                titulo: 'Pendiente de pago',
-                valor: copTesoreria(
-                  sumaCentavos(
-                    _cuentas.where((c) => c['estado'] == 'pendiente'),
-                    'saldoCentavos',
-                  ),
-                ),
-                icono: Icons.account_balance_wallet_outlined,
-              ),
-              KpiTesoreria(
-                titulo: 'Saldo vencido pendiente',
-                valor: copTesoreria(
-                  sumaCentavos(
-                    _cuentas.where(
-                      (c) =>
-                          c['estado'] == 'pendiente' &&
-                          diasVencidos(c['vencimiento'], ctx.hoy) > 0,
-                    ),
-                    'saldoCentavos',
-                  ),
-                ),
-                color: const Color(0xFFB45309),
-                icono: Icons.event_busy_outlined,
-              ),
-              KpiTesoreria(
-                titulo: 'Reservado en planillas',
-                valor: copTesoreria(
-                  sumaCentavos(
-                    _cuentas.where((c) => c['estado'] == 'reservada'),
-                    'saldoCentavos',
-                  ),
-                ),
-                color: const Color(0xFF047857),
-                icono: Icons.playlist_add_check,
-              ),
-            ]),
-            const SizedBox(height: 16),
-          ],
-          // En pantallas angostas las tres vistas se acomodan en varias filas.
-          if (amplia)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SegmentedButton<VistaCuentas>(
-                segments: [
-                  for (final v in VistaCuentas.values)
-                    ButtonSegment(value: v, icon: Icon(_iconoVista(v)), label: Text(_nombreVista(v))),
-                ],
-                selected: {_vista},
-                onSelectionChanged: (s) => setState(() => _vista = s.first),
-              ),
-            )
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final v in VistaCuentas.values)
-                  ChoiceChip(
-                    selected: _vista == v,
-                    showCheckmark: false,
-                    avatar: Icon(_iconoVista(v), size: 18),
-                    label: Text(_nombreVista(v)),
-                    onSelected: (_) => setState(() => _vista = v),
-                  ),
-              ],
+      final mostrarSeleccion =
+          ctx.puedeOperar &&
+          _vista == VistaCuentas.facturas &&
+          _seleccionadas.isNotEmpty;
+      final padding = EdgeInsets.symmetric(
+        horizontal: amplia ? 18 : 12,
+        vertical: 8,
+      );
+      final encabezado = EncabezadoTesoreria(
+        titulo: 'Cuentas por pagar',
+        ayuda:
+            'Carga el Excel de cuentas por pagar (plantilla o la hoja DATOS) '
+            'o registra una factura. El concepto se elige al preparar la '
+            'planilla. Las facturas en planilla o pagadas se ven en gris. '
+            'Edades: CORRIENTE = aún no vence; luego 1-10, 11-20, 21-30, '
+            '31-60 y más de 60 días vencida. Un pago parcial (abono) deja '
+            'la factura pendiente con su nuevo saldo. Anticipos: saldo a '
+            'favor del tercero (del Excel con saldo negativo, registrado o '
+            'pagado en planilla) que se cruza con sus facturas.',
+        acciones: [
+          if (ctx.puedeOperar)
+            FilledButton.icon(
+              onPressed: _ocupado ? null : _importar,
+              icon: const Icon(Icons.upload_file),
+              label: const Text('Cargar desde Excel'),
             ),
-          const SizedBox(height: 12),
-          ...switch (_vista) {
-            VistaCuentas.facturas => [
-              Align(alignment: Alignment.centerLeft, child: _filtroCategoria()),
-              const SizedBox(height: 12),
-              ..._vistaFacturas(amplia),
+          if (ctx.puedeOperar)
+            OutlinedButton.icon(
+              onPressed: _ocupado ? null : _manual,
+              icon: const Icon(Icons.add),
+              label: const Text('Registrar factura'),
+            ),
+          if (ctx.puedeOperar &&
+              _vista == VistaCuentas.facturas &&
+              !mostrarSeleccion)
+            OutlinedButton.icon(
+              onPressed: _ocupado ? null : () => _prepararPlanilla(),
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('Nueva planilla'),
+            ),
+          PopupMenuButton<String>(
+            tooltip: 'Descargas',
+            onSelected: (v) => v == 'plantilla'
+                ? _guardarArchivo(
+                    'plantilla_cuentas_por_pagar',
+                    plantillaCuentasTesoreria(ctx.empresaNombre),
+                  )
+                : _guardarArchivo(
+                    'cuentas_por_pagar_por_edades_${ctx.hoyIso}',
+                    informeCarteraTesoreria(
+                      _cuentasPorCategoria.where(_pasaEdad).toList(),
+                      hoy: ctx.hoy,
+                      categoriasPorNit: ctx.categoriasPorNit,
+                      categoria: _categoria,
+                    ),
+                  ),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'plantilla', child: Text('Plantilla Excel')),
+              PopupMenuItem(
+                value: 'edades',
+                child: Text('Informe por edades (Excel)'),
+              ),
             ],
-            VistaCuentas.edades => [_vistaEdades(amplia)],
-            VistaCuentas.anticipos => _vistaAnticipos(amplia),
-          },
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.download_outlined),
+                  SizedBox(width: 6),
+                  Text('Descargas'),
+                ],
+              ),
+            ),
+          ),
         ],
       );
+      final vistasAmplias = Align(
+        alignment: Alignment.centerLeft,
+        child: SegmentedButton<VistaCuentas>(
+          segments: [
+            for (final v in VistaCuentas.values)
+              ButtonSegment(
+                value: v,
+                icon: Icon(_iconoVista(v)),
+                label: Text(_nombreVista(v)),
+              ),
+          ],
+          selected: {_vista},
+          onSelectionChanged: (s) => setState(() => _vista = s.first),
+        ),
+      );
+      final navegacion = <Widget>[
+        if (!amplia) encabezado,
+        if (_ocupado) const LinearProgressIndicator(),
+        if (_vista == VistaCuentas.facturas) ...[
+          _fichasCartera(),
+          const SizedBox(height: 8),
+        ],
+        if (!amplia)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final v in VistaCuentas.values)
+                ChoiceChip(
+                  selected: _vista == v,
+                  showCheckmark: false,
+                  avatar: Icon(_iconoVista(v), size: 18),
+                  label: Text(_nombreVista(v)),
+                  onSelected: (_) => setState(() => _vista = v),
+                ),
+            ],
+          ),
+        const SizedBox(height: 8),
+      ];
+      final contenido = switch (_vista) {
+        VistaCuentas.facturas => _vistaFacturas(amplia, navegacion, padding),
+        VistaCuentas.edades => _vistaEdades(amplia, navegacion, padding),
+        VistaCuentas.anticipos => _vistaAnticipos(navegacion, padding),
+      };
       return Column(
         children: [
+          if (amplia)
+            Material(
+              color: Theme.of(context).colorScheme.surface,
+              child: Padding(
+                padding: padding,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [encabezado, vistasAmplias],
+                ),
+              ),
+            ),
           Expanded(child: contenido),
           if (mostrarSeleccion)
             SafeArea(
@@ -733,6 +821,53 @@ class _CuentasTabState extends State<CuentasTab> {
       );
     },
   );
+
+  Widget _fichasCartera() {
+    final pendientes = _cuentas.where((c) => c['estado'] == 'pendiente');
+    final vencidas = pendientes.where(
+      (c) => diasVencidos(c['vencimiento'], ctx.hoy) > 0,
+    );
+    final reservadas = _cuentas.where((c) => c['estado'] == 'reservada');
+    return FilaKpi([
+      KpiTesoreria(
+        titulo: 'Pendiente de pago',
+        compacto: true,
+        valor: copTesoreria(
+          sumaCentavos(pendientes, 'saldoCentavos'),
+          entero: true,
+        ),
+        icono: Icons.account_balance_wallet_outlined,
+      ),
+      KpiTesoreria(
+        titulo: 'Saldo vencido pendiente',
+        compacto: true,
+        valor: copTesoreria(
+          sumaCentavos(vencidas, 'saldoCentavos'),
+          entero: true,
+        ),
+        icono: Icons.event_busy_outlined,
+        color: const Color(0xFFB45309),
+      ),
+      KpiTesoreria(
+        titulo: 'Reservado en planillas',
+        compacto: true,
+        valor: copTesoreria(
+          sumaCentavos(reservadas, 'saldoCentavos'),
+          entero: true,
+        ),
+        icono: Icons.playlist_add_check,
+        color: const Color(0xFF047857),
+      ),
+      KpiTesoreria(
+        titulo: 'Última actualización',
+        compacto: true,
+        valor: fechaActualizacionCartera(
+          ctx.data['cuentasActualizadasEn'] as String?,
+        ),
+        icono: Icons.update,
+      ),
+    ], minimo: 180);
+  }
 
   Widget _barraSeleccion() {
     final seleccion = _seleccionadas;
@@ -754,7 +889,7 @@ class _CuentasTabState extends State<CuentasTab> {
           alignment: WrapAlignment.spaceBetween,
           children: [
             Text(
-              '${seleccion.length} factura${seleccion.length == 1 ? '' : 's'} · ${copTesoreria(sumaCentavos(seleccion, 'saldoCentavos'))}',
+              '${seleccion.length} factura${seleccion.length == 1 ? '' : 's'} · ${copTesoreria(sumaCentavos(seleccion, 'saldoCentavos'), entero: true)}',
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
             Wrap(
@@ -794,32 +929,44 @@ class _CuentasTabState extends State<CuentasTab> {
     );
   }
 
-  List<Widget> _vistaFacturas(bool amplia) {
+  Widget _vistaFacturas(
+    bool amplia,
+    List<Widget> navegacion,
+    EdgeInsets padding,
+  ) {
     final todas = _cuentasPorCategoria;
     final lista = todas.where(_pasa).toList()
-      ..sort((a, b) => '${a['vencimiento']}'.compareTo('${b['vencimiento']}'));
+      ..sort(
+        (a, b) => _ascFactura
+            ? _valorOrden(a).compareTo(_valorOrden(b))
+            : _valorOrden(b).compareTo(_valorOrden(a)),
+      );
     final conteo = {
       for (final f in FiltroCuentas.values)
-        f: todas.where((c) => switch (f) {
-          FiltroCuentas.pendientes => c['estado'] == 'pendiente',
-          FiltroCuentas.enPlanilla => c['estado'] == 'reservada',
-          FiltroCuentas.pagadas => c['estado'] == 'pagada',
-          FiltroCuentas.todas => true,
-        }).length,
+        f: todas
+            .where(
+              (c) => switch (f) {
+                FiltroCuentas.pendientes => c['estado'] == 'pendiente',
+                FiltroCuentas.enPlanilla => c['estado'] == 'reservada',
+                FiltroCuentas.pagadas => c['estado'] == 'pagada',
+                FiltroCuentas.todas => true,
+              },
+            )
+            .length,
     };
     final gris = Theme.of(context).colorScheme.outline;
 
-    Widget celda(TesoreriaDato c, String t, {bool negrita = false, double? ancho}) {
+    Widget celda(TesoreriaDato c, String t, {bool negrita = false}) {
       final txt = Text(
         t,
-        maxLines: 2,
+        maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: cuentaUsada(c) ? gris : null,
           fontWeight: negrita ? FontWeight.w700 : null,
         ),
       );
-      return ancho == null ? txt : SizedBox(width: ancho, child: txt);
+      return txt;
     }
 
     String dias(TesoreriaDato c) {
@@ -827,89 +974,161 @@ class _CuentasTabState extends State<CuentasTab> {
       return d > 0 ? '$d vencida' : (d == 0 ? 'Vence hoy' : 'Faltan ${-d}');
     }
 
-    return [
+    void ordenar(_OrdenFactura orden, bool asc) => setState(() {
+      _ordenFactura = orden;
+      _ascFactura = asc;
+    });
+    final controles = [
+      ...navegacion,
       Wrap(
         spacing: 8,
         runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _filtroCategoria(),
+          _filtroEdad(),
+          if (!amplia)
+            _ordenCompacto(
+              _ordenFactura,
+              {for (final o in _OrdenFactura.values) o: _tituloOrden(o)},
+              _ascFactura,
+              ordenar,
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
         children: [
           for (final f in FiltroCuentas.values)
             ChoiceChip(
               selected: _filtro == f,
               onSelected: (_) => setState(() => _filtro = f),
-              label: Text('${switch (f) {
-                FiltroCuentas.pendientes => 'Pendientes',
-                FiltroCuentas.enPlanilla => 'En planilla',
-                FiltroCuentas.pagadas => 'Pagadas',
-                FiltroCuentas.todas => 'Todas',
-              }} (${conteo[f]})'),
+              label: Text(
+                '${switch (f) {
+                  FiltroCuentas.pendientes => 'Pendientes',
+                  FiltroCuentas.enPlanilla => 'En planilla',
+                  FiltroCuentas.pagadas => 'Pagadas',
+                  FiltroCuentas.todas => 'Todas',
+                }} (${conteo[f]})',
+              ),
             ),
-          FilterChip(
-            selected: _soloVencidas,
-            onSelected: (v) => setState(() => _soloVencidas = v),
-            label: const Text('Solo vencidas'),
-          ),
         ],
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 6),
       TextField(
+        controller: _busqueda,
         decoration: const InputDecoration(
+          isDense: true,
           labelText: 'Buscar tercero, NIT o factura',
           prefixIcon: Icon(Icons.search),
         ),
-        onChanged: (v) => setState(() => _q = v),
+        onChanged: (_) => setState(() {}),
       ),
-      const SizedBox(height: 12),
-      if (lista.isEmpty)
-        const VacioTesoreria('No hay facturas con este filtro.', icono: Icons.receipt_long_outlined)
-      else if (amplia)
-        tablaHorizontal(
-          PagedDataTable(
-            etiqueta: 'facturas',
-            tabla: DataTable(
-              columnSpacing: 18,
-              showCheckboxColumn: ctx.puedeOperar,
-              columns: [
-                const DataColumn(label: Text('Tercero')),
-                const DataColumn(label: Text('Factura')),
-                const DataColumn(label: Text('Fecha factura')),
-                const DataColumn(label: Text('Vencimiento')),
-                const DataColumn(label: Text('Días')),
-                const DataColumn(label: Text('Valor factura'), numeric: true),
-                const DataColumn(label: Text('Saldo'), numeric: true),
+      const SizedBox(height: 8),
+    ];
+    return ListadoTesoreria(
+      key: const ValueKey('facturas'),
+      criterio: (
+        _filtro,
+        _edad,
+        _categoria,
+        _busqueda.text,
+        _ordenFactura,
+        _ascFactura,
+      ),
+      items: lista,
+      etiqueta: 'facturas',
+      padding: padding,
+      controles: controles,
+      vacio: const VacioTesoreria(
+        'No hay facturas con este filtro.',
+        icono: Icons.receipt_long_outlined,
+      ),
+      contenido: (pagina) => amplia
+          ? TablaTesoreriaFija(
+              anchos: [
+                210,
+                94,
+                96,
+                98,
+                97,
+                127,
+                127,
+                100,
+                90,
+                if (ctx.puedeEliminar) 48,
+              ],
+              seleccion: ctx.puedeOperar,
+              altoFila: 44,
+              columnaOrden: _ordenFactura.index,
+              ascendente: _ascFactura,
+              columnas: [
+                for (final orden in _OrdenFactura.values)
+                  DataColumn(
+                    label: Text(
+                      _tituloOrden(orden),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    tooltip: _tituloOrden(orden),
+                    numeric:
+                        orden == _OrdenFactura.valor ||
+                        orden == _OrdenFactura.saldo,
+                    onSort: (_, asc) => ordenar(orden, asc),
+                  ),
                 const DataColumn(label: Text('Estado')),
                 const DataColumn(label: Text('Observación')),
-                if (ctx.puedeEliminar) const DataColumn(label: Text('')),
+                if (ctx.puedeEliminar)
+                  const DataColumn(label: SizedBox.shrink()),
               ],
-              rows: [
-                for (final c in lista)
+              filas: [
+                for (final c in pagina)
                   DataRow(
                     selected: _sel.contains(c['id']),
                     onSelectChanged: !ctx.puedeOperar || cuentaUsada(c)
                         ? null
-                        : (v) => setState(() => v == true ? _sel.add('${c['id']}') : _sel.remove(c['id'])),
-                    cells: [
-                      DataCell(
-                        SizedBox(
-                          width: 240,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              celda(c, '${c['proveedorNombre']}', negrita: true),
-                              Text(
-                                '${c['nit']}${ctx.tercero(c['nit']) == null ? ' · sin datos de pago' : ''}',
-                                style: TextStyle(fontSize: 11, color: gris),
-                              ),
-                            ],
+                        : (v) => setState(
+                            () => v == true
+                                ? _sel.add('${c['id']}')
+                                : _sel.remove(c['id']),
                           ),
-                        ),
-                      ),
+                    cells: [
+                      DataCell(TextoCeldaTesoreria(
+                        '${c['proveedorNombre']} · ${c['nit']}'
+                        '${ctx.tercero(c['nit']) == null ? ' · sin datos de pago' : ''}',
+                        estilo: TextStyle(fontWeight: FontWeight.w700,
+                          color: cuentaUsada(c) ? gris : null),
+                      )),
                       DataCell(celda(c, '${c['factura']}')),
                       DataCell(celda(c, fechaCorta(c['fechaFactura']))),
                       DataCell(celda(c, fechaCorta(c['vencimiento']))),
-                      DataCell(celda(c, cuentaUsada(c) ? '' : dias(c))),
-                      DataCell(celda(c, copTesoreria(c['valorFacturaCentavos'] ?? c['saldoCentavos']))),
-                      DataCell(celda(c, copTesoreria(c['saldoCentavos']), negrita: true)),
+                      DataCell(
+                        Tooltip(
+                          message: dias(c),
+                          child: Text(
+                            edadCartera(c['vencimiento'], ctx.hoy),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        celda(
+                          c,
+                          copTesoreria(
+                            c['valorFacturaCentavos'] ?? c['saldoCentavos'],
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        celda(
+                          c,
+                          copTesoreria(c['saldoCentavos']),
+                          negrita: true,
+                        ),
+                      ),
                       DataCell(
                         Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -917,65 +1136,83 @@ class _CuentasTabState extends State<CuentasTab> {
                           children: [
                             EstadoTesoreriaChip('${c['estado']}'),
                             if (abonadoCuenta(c) > 0)
-                              Text('Abonado ${copTesoreria(abonadoCuenta(c))}', style: TextStyle(fontSize: 11, color: gris)),
+                              TextoCeldaTesoreria(
+                                'Abonado ${copTesoreria(abonadoCuenta(c))}',
+                                estilo: TextStyle(fontSize: 11, color: gris),
+                              ),
                           ],
                         ),
                       ),
                       DataCell(
-                        Tooltip(
-                          message: '${c['observacion'] ?? ''}',
-                          child: celda(c, '${c['observacion'] ?? ''}', ancho: 180),
-                        ),
+                        TextoCeldaTesoreria('${c['observacion'] ?? ''}'),
                       ),
                       if (ctx.puedeEliminar) DataCell(_borrarFactura(c)),
                     ],
                   ),
               ],
-            ),
-          ),
-        )
-      else
-        PagedListSection<TesoreriaDato>(
-          items: lista,
-          etiqueta: 'facturas',
-          itemBuilder: (context, c, _) {
-            final usada = cuentaUsada(c);
-            final cuerpo = Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            )
+          : ListView(
+              padding: EdgeInsets.zero,
               children: [
-                celda(c, '${c['proveedorNombre']}', negrita: true),
-                Text(
-                  '${c['factura']} · vence ${fechaCorta(c['vencimiento'])}${usada ? '' : ' · ${dias(c)}'}',
-                  style: TextStyle(fontSize: 12, color: usada ? gris : null),
-                ),
-                if ('${c['observacion'] ?? ''}'.isNotEmpty)
-                  Text('Observación · ${c['observacion']}'),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    celda(c, copTesoreria(c['saldoCentavos']), negrita: true),
-                    EstadoTesoreriaChip('${c['estado']}'),
-                    if (abonadoCuenta(c) > 0)
-                      Text('Abonado ${copTesoreria(abonadoCuenta(c))}', style: TextStyle(fontSize: 12, color: gris)),
-                    if (ctx.puedeEliminar) _borrarFactura(c),
-                  ],
-                ),
+                for (final c in pagina)
+                  Builder(
+                    builder: (context) {
+                      final usada = cuentaUsada(c);
+                      final cuerpo = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          celda(c, '${c['proveedorNombre']}', negrita: true),
+                          Text(
+                            '${c['factura']} · vence ${fechaCorta(c['vencimiento'])}${usada ? '' : ' · ${dias(c)}'}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: usada ? gris : null,
+                            ),
+                          ),
+                          if ('${c['observacion'] ?? ''}'.isNotEmpty)
+                            Text('Observación · ${c['observacion']}'),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              celda(
+                                c,
+                                copTesoreria(c['saldoCentavos']),
+                                negrita: true,
+                              ),
+                              EstadoTesoreriaChip('${c['estado']}'),
+                              if (abonadoCuenta(c) > 0)
+                                Text(
+                                  'Abonado ${copTesoreria(abonadoCuenta(c))}',
+                                  style: TextStyle(fontSize: 12, color: gris),
+                                ),
+                              if (ctx.puedeEliminar) _borrarFactura(c),
+                            ],
+                          ),
+                        ],
+                      );
+                      return Card(
+                        child: ctx.puedeOperar && !usada
+                            ? CheckboxListTile(
+                                value: _sel.contains(c['id']),
+                                onChanged: (v) => setState(
+                                  () => v == true
+                                      ? _sel.add('${c['id']}')
+                                      : _sel.remove(c['id']),
+                                ),
+                                title: cuerpo,
+                              )
+                            : Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: cuerpo,
+                              ),
+                      );
+                    },
+                  ),
               ],
-            );
-            return Card(
-              child: ctx.puedeOperar && !usada
-                  ? CheckboxListTile(
-                      value: _sel.contains(c['id']),
-                      onChanged: (v) => setState(() => v == true ? _sel.add('${c['id']}') : _sel.remove(c['id'])),
-                      title: cuerpo,
-                    )
-                  : Padding(padding: const EdgeInsets.all(12), child: cuerpo),
-            );
-          },
-        ),
-    ];
+            ),
+    );
   }
 
   static String _nombreVista(VistaCuentas v) => switch (v) {
@@ -1002,13 +1239,18 @@ class _CuentasTabState extends State<CuentasTab> {
           ),
   );
 
-  List<Widget> _vistaAnticipos(bool amplia) {
+  Widget _vistaAnticipos(List<Widget> navegacion, EdgeInsets padding) {
     final todos = ctx.anticipos.toList()
       ..sort((a, b) => '${b['fecha']}'.compareTo('${a['fecha']}'));
-    final lista = todos.where((a) => !_anticiposConSaldo || ((a['saldoCentavos'] as num?) ?? 0) > 0).toList();
+    final lista = todos
+        .where(
+          (a) => !_anticiposConSaldo || ((a['saldoCentavos'] as num?) ?? 0) > 0,
+        )
+        .toList();
     final saldo = sumaCentavos(todos, 'saldoCentavos');
     final disponible = sumaCentavos(todos, 'disponibleCentavos');
-    return [
+    final controles = [
+      ...navegacion,
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -1017,7 +1259,9 @@ class _CuentasTabState extends State<CuentasTab> {
           ChoiceChip(
             selected: _anticiposConSaldo,
             onSelected: (_) => setState(() => _anticiposConSaldo = true),
-            label: Text('Con saldo (${todos.where((a) => ((a['saldoCentavos'] as num?) ?? 0) > 0).length})'),
+            label: Text(
+              'Con saldo (${todos.where((a) => ((a['saldoCentavos'] as num?) ?? 0) > 0).length})',
+            ),
           ),
           ChoiceChip(
             selected: !_anticiposConSaldo,
@@ -1034,249 +1278,367 @@ class _CuentasTabState extends State<CuentasTab> {
       ),
       const SizedBox(height: 12),
       FilaKpi([
-        KpiTesoreria(titulo: 'Saldo a favor de terceros', valor: copTesoreria(saldo), icono: Icons.savings_outlined),
+        KpiTesoreria(
+          titulo: 'Saldo a favor de terceros',
+          valor: copTesoreria(saldo),
+          icono: Icons.savings_outlined,
+        ),
         KpiTesoreria(
           titulo: 'Disponible para cruzar',
           valor: copTesoreria(disponible),
-          detalle: saldo > disponible ? '${copTesoreria(saldo - disponible)} reservado en planillas' : null,
+          detalle: saldo > disponible
+              ? '${copTesoreria(saldo - disponible)} reservado en planillas'
+              : null,
           icono: Icons.compare_arrows,
           color: colorPresupuesto(context),
         ),
       ]),
       const SizedBox(height: 12),
-      if (lista.isEmpty)
-        const VacioTesoreria('No hay anticipos con este filtro.', icono: Icons.savings_outlined)
-      else
-        PagedListSection<TesoreriaDato>(
-          items: lista,
-          etiqueta: 'anticipos',
-          itemBuilder: (context, a, _) {
-            final libre = (a['disponibleCentavos'] as num?)?.toInt() ?? 0;
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text('${a['terceroNombre']}',
-                              style: const TextStyle(fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
-                        ),
-                        Text(copTesoreria(a['saldoCentavos']), style: const TextStyle(fontWeight: FontWeight.w900)),
-                      ],
-                    ),
-                    Text(
-                      '${a['nit']} · ${fechaCorta(a['fecha'])} · valor ${copTesoreria(a['valorCentavos'])}'
-                      '${'${a['descripcion'] ?? ''}'.isEmpty ? '' : ' · ${a['descripcion']}'}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        EstadoTesoreriaChip('${a['estado']}'),
-                        if (libre < ((a['saldoCentavos'] as num?) ?? 0))
-                          Text('Disponible ${copTesoreria(libre)}', style: Theme.of(context).textTheme.bodySmall),
-                        if (ctx.puedeOperar && libre > 0)
-                          TextButton.icon(
-                            onPressed: _ocupado ? null : () => _cruzar(a),
-                            icon: const Icon(Icons.compare_arrows, size: 18),
-                            label: const Text('Cruzar con factura'),
-                          ),
-                        if (ctx.puedeEliminar)
-                          BorrarTesoreria(
-                            onPressed: _ocupado
-                                ? null
-                                : () => eliminarTesoreria(
-                                    context,
-                                    ctx,
-                                    tipo: 'anticipo',
-                                    datos: {'id': a['id']},
-                                    que: 'el anticipo de ${a['terceroNombre']}',
-                                    detalle: 'Los cruces directos vuelven al saldo de sus facturas. ',
-                                  ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
     ];
-  }
-
-  Widget _vistaEdades(bool amplia) {
-    final porEdad = agruparCartera(_cuentasPorCategoria, hoy: ctx.hoy, por: AgrupacionCartera.edad);
-    final totales = totalesPorEdad(porEdad);
-    final total = totales.values.fold<int>(0, (a, b) => a + b);
-    final vencido = total - (totales[kEdadesCartera.first] ?? 0);
-    final filas = agruparCartera(
-      _cuentasPorCategoria,
-      hoy: ctx.hoy,
-      por: _agrupacion,
-      categoriasPorNit: ctx.categoriasPorNit,
-    ).where((f) =>
-        _agrupacion != AgrupacionCartera.categoria || _categoria == null || f.clave == _categoria
-    ).toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Align(alignment: Alignment.centerLeft, child: _filtroCategoria()),
-        const SizedBox(height: 12),
-        if (total == 0)
-          const VacioTesoreria('No hay cuentas por pagar abiertas con este filtro.', icono: Icons.bar_chart)
-        else ...[
-        FilaKpi([
-          KpiTesoreria(titulo: 'Total por pagar', valor: copTesoreria(total), icono: Icons.account_balance_wallet_outlined),
-          KpiTesoreria(
-            titulo: 'Corriente (sin vencer)',
-            valor: copTesoreria(totales[kEdadesCartera.first]),
-            icono: Icons.schedule,
-            color: colorPresupuesto(context),
-          ),
-          KpiTesoreria(
-            titulo: 'Vencido',
-            valor: copTesoreria(vencido),
-            detalle: total == 0 ? null : '${porcentajeTesoreria(vencido, total)} del total',
-            icono: Icons.warning_amber_outlined,
-            color: colorCritico(context),
-          ),
-          KpiTesoreria(
-            titulo: 'Más de 60 días',
-            valor: copTesoreria(totales[kEdadesCartera.last]),
-            icono: Icons.error_outline,
-            color: colorCritico(context),
-          ),
-        ]),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Cuentas por pagar por edades al ${fechaCorta(ctx.hoyIso)}',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 12),
-                GraficoEdades(totales),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: SegmentedButton<AgrupacionCartera>(
-            segments: const [
-              ButtonSegment(value: AgrupacionCartera.edad, label: Text('Por edad')),
-              ButtonSegment(value: AgrupacionCartera.categoria, label: Text('Por categoría')),
-              ButtonSegment(value: AgrupacionCartera.tercero, label: Text('Por tercero')),
-            ],
-            selected: {_agrupacion},
-            onSelectionChanged: (s) => setState(() => _agrupacion = s.first),
-          ),
-        ),
-        const SizedBox(height: 12),
-        if (_agrupacion == AgrupacionCartera.categoria && _categoria == null)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text('Una factura puede pertenecer a varias categorías. El total general cuenta cada factura una sola vez.'),
-          ),
-        if (_agrupacion == AgrupacionCartera.edad)
-          Card(
-            child: Column(
-              children: [
-                for (final f in porEdad)
-                  ListTile(
-                    dense: true,
-                    title: Text(f.clave, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: LinearProgressIndicator(
-                      value: total == 0 ? 0 : f.total / total,
-                      minHeight: 6,
-                      color: colorPresupuesto(context),
-                    ),
-                    trailing: Text(
-                      '${copTesoreria(f.total)} · ${porcentajeTesoreria(f.total, total)}',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+    return ListadoTesoreria(
+      key: const ValueKey('anticipos'),
+      criterio: _anticiposConSaldo,
+      items: lista,
+      etiqueta: 'anticipos',
+      padding: padding,
+      controles: controles,
+      vacio: const VacioTesoreria(
+        'No hay anticipos con este filtro.',
+        icono: Icons.savings_outlined,
+      ),
+      contenido: (pagina) => ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          for (final a in pagina)
+            Builder(
+              builder: (context) {
+                final libre = (a['disponibleCentavos'] as num?)?.toInt() ?? 0;
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${a['terceroNombre']}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Text(
+                              copTesoreria(a['saldoCentavos']),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          '${a['nit']} · ${fechaCorta(a['fecha'])} · valor ${copTesoreria(a['valorCentavos'])}'
+                          '${'${a['descripcion'] ?? ''}'.isEmpty ? '' : ' · ${a['descripcion']}'}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            EstadoTesoreriaChip('${a['estado']}'),
+                            if (libre < ((a['saldoCentavos'] as num?) ?? 0))
+                              Text(
+                                'Disponible ${copTesoreria(libre)}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            if (ctx.puedeOperar && libre > 0)
+                              TextButton.icon(
+                                onPressed: _ocupado ? null : () => _cruzar(a),
+                                icon: const Icon(
+                                  Icons.compare_arrows,
+                                  size: 18,
+                                ),
+                                label: const Text('Cruzar con factura'),
+                              ),
+                            if (ctx.puedeEliminar)
+                              BorrarTesoreria(
+                                onPressed: _ocupado
+                                    ? null
+                                    : () => eliminarTesoreria(
+                                        context,
+                                        ctx,
+                                        tipo: 'anticipo',
+                                        datos: {'id': a['id']},
+                                        que:
+                                            'el anticipo de ${a['terceroNombre']}',
+                                        detalle:
+                                            'Los cruces directos vuelven al saldo de sus facturas. ',
+                                      ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ListTile(
-                  dense: true,
-                  title: const Text('TOTAL', style: TextStyle(fontWeight: FontWeight.w900)),
-                  trailing: Text(copTesoreria(total), style: const TextStyle(fontWeight: FontWeight.w900)),
-                ),
-              ],
+                );
+              },
             ),
-          )
-        else if (amplia)
-          tablaHorizontal(
-            PagedDataTable(
-              etiqueta: _agrupacion == AgrupacionCartera.tercero ? 'terceros' : 'categorías',
-              tabla: DataTable(
-                columnSpacing: 16,
-                columns: [
-                  DataColumn(label: Text(_agrupacion == AgrupacionCartera.tercero ? 'Tercero' : 'Categoría')),
-                  if (_agrupacion == AgrupacionCartera.tercero) const DataColumn(label: Text('Categoría')),
-                  for (final e in kEdadesCartera) DataColumn(label: Text(e), numeric: true),
-                  const DataColumn(label: Text('TOTAL'), numeric: true),
-                ],
-                rows: [
-                  for (final f in filas)
-                    DataRow(
-                      cells: [
-                        DataCell(SizedBox(width: 220, child: Text(f.clave, maxLines: 2, overflow: TextOverflow.ellipsis))),
-                        if (_agrupacion == AgrupacionCartera.tercero) DataCell(Text(f.detalle)),
-                        for (final e in kEdadesCartera)
-                          DataCell(Text(f.porEdad[e] == 0 ? '' : copTesoreria(f.porEdad[e]))),
-                        DataCell(Text(copTesoreria(f.total), style: const TextStyle(fontWeight: FontWeight.w800))),
-                      ],
-                    ),
-                ],
-              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _vistaEdades(
+    bool amplia,
+    List<Widget> navegacion,
+    EdgeInsets padding,
+  ) {
+    final cuentas = _cuentasPorCategoria.where(_pasaEdad).toList();
+    final categorias = ctx.categoriasPorNit;
+    final porEdad = agruparCartera(
+      cuentas,
+      hoy: ctx.hoy,
+      por: AgrupacionCartera.edad,
+    );
+    final totales = totalesPorEdad(porEdad);
+    final total = totales.values.fold<int>(0, (a, b) => a + b);
+    final corriente = totales[kEdadesCartera.first] ?? 0;
+    final vencido = total - corriente;
+    final porTercero = _agrupacion == AgrupacionCartera.tercero;
+    final porTramo = _agrupacion == AgrupacionCartera.edad;
+    final encabezados = [
+      if (porTramo) 'Edad' else if (porTercero) 'Tercero' else 'Categoría',
+      if (porTercero) 'Categoría',
+      if (!porTramo) ...kEdadesCartera,
+      'Total',
+    ];
+    final filas =
+        (porTramo
+                ? porEdad
+                : agruparCartera(
+                    cuentas,
+                    hoy: ctx.hoy,
+                    por: _agrupacion,
+                    categoriasPorNit: categorias,
+                  ))
+            .where(
+              (f) =>
+                  _agrupacion != AgrupacionCartera.categoria ||
+                  _categoria == null ||
+                  f.clave == _categoria,
+            )
+            .toList();
+    final orden = encabezados.contains(_ordenEdades) ? _ordenEdades : 'Total';
+    Comparable<Object> valor(FilaCartera fila) {
+      if (orden == 'Total') return fila.total;
+      if (orden == 'Edad') return kEdadesCartera.indexOf(fila.clave);
+      if (orden == 'Tercero') return fila.clave.toUpperCase();
+      if (orden == 'Categoría') {
+        return porTercero
+            ? fila.detalle.toUpperCase()
+            : fila.clave.toUpperCase();
+      }
+      return fila.porEdad[orden] ?? 0;
+    }
+
+    filas.sort(
+      (a, b) => _ascEdades
+          ? valor(a).compareTo(valor(b))
+          : valor(b).compareTo(valor(a)),
+    );
+    void ordenar(String campo, bool asc) => setState(() {
+      _ordenEdades = campo;
+      _ascEdades = asc;
+    });
+
+    final controles = [
+      ...navegacion,
+      FilaKpi([
+        KpiTesoreria(
+          titulo: 'Total por pagar',
+          valor: copTesoreria(total, entero: true),
+          icono: Icons.account_balance_wallet_outlined,
+          compacto: true,
+        ),
+        KpiTesoreria(
+          titulo: 'Corriente',
+          valor: copTesoreria(corriente, entero: true),
+          icono: Icons.schedule,
+          compacto: true,
+        ),
+        KpiTesoreria(
+          titulo: 'Vencido',
+          valor: copTesoreria(vencido, entero: true),
+          icono: Icons.warning_amber_outlined,
+          color: colorCritico(context),
+          compacto: true,
+        ),
+        KpiTesoreria(
+          titulo: 'Más de 60 días',
+          valor: copTesoreria(totales[kEdadesCartera.last], entero: true),
+          icono: Icons.error_outline,
+          color: colorCritico(context),
+          compacto: true,
+        ),
+      ], minimo: 180),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _filtroCategoria(),
+          _filtroEdad(),
+          if (!amplia)
+            _ordenCompacto(
+              orden,
+              {for (final etiqueta in encabezados) etiqueta: etiqueta},
+              _ascEdades,
+              ordenar,
             ),
-          )
-        else
-          PagedListSection<FilaCartera>(
-            items: filas,
-            etiqueta: _agrupacion == AgrupacionCartera.tercero ? 'terceros' : 'categorías',
-            itemBuilder: (context, f, _) => Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: Text(f.clave, style: const TextStyle(fontWeight: FontWeight.w800))),
-                        Text(copTesoreria(f.total), style: const TextStyle(fontWeight: FontWeight.w900)),
-                      ],
-                    ),
-                    if (f.detalle.isNotEmpty) Text(f.detalle, style: Theme.of(context).textTheme.bodySmall),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 2,
-                      children: [
-                        for (final e in kEdadesCartera)
-                          if (f.porEdad[e]! > 0)
-                            Text('$e: ${copTesoreria(f.porEdad[e])}', style: Theme.of(context).textTheme.bodySmall),
-                      ],
+        ],
+      ),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (final grupo in AgrupacionCartera.values)
+            ChoiceChip(
+              label: Text(switch (grupo) {
+                AgrupacionCartera.edad => 'Por edad',
+                AgrupacionCartera.categoria => 'Por categoría',
+                AgrupacionCartera.tercero => 'Por tercero',
+              }),
+              selected: _agrupacion == grupo,
+              onSelected: (_) => setState(() {
+                _agrupacion = grupo;
+                _ordenEdades = grupo == AgrupacionCartera.edad
+                    ? 'Edad'
+                    : 'Total';
+                _ascEdades = grupo == AgrupacionCartera.edad;
+              }),
+            ),
+          if (total > 0)
+            TextButton.icon(
+              icon: const Icon(Icons.bar_chart_outlined),
+              label: const Text('Ver gráfico'),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Text('Cuentas por pagar por edades'),
+                  content: SizedBox(width: 560, child: GraficoEdades(totales)),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cerrar'),
                     ),
                   ],
                 ),
               ),
             ),
-          ),
         ],
-      ],
+      ),
+      if (_agrupacion == AgrupacionCartera.categoria && _categoria == null)
+        const Text(
+          'Una factura puede figurar en varias categorías. El total general la cuenta una vez.',
+        ),
+      const SizedBox(height: 8),
+    ];
+    return ListadoTesoreria(
+      key: const ValueKey('edades'),
+      criterio: (_agrupacion, _categoria, _edad, orden, _ascEdades),
+      items: filas,
+      etiqueta: switch (_agrupacion) {
+        AgrupacionCartera.edad => 'edades',
+        AgrupacionCartera.categoria => 'categorías',
+        AgrupacionCartera.tercero => 'terceros',
+      },
+      padding: padding,
+      controles: controles,
+      vacio: const VacioTesoreria(
+        'No hay cuentas por pagar abiertas con este filtro.',
+        icono: Icons.bar_chart,
+      ),
+      contenido: (pagina) => amplia
+          ? TablaTesoreriaFija(
+              anchos: [
+                porTramo ? 220 : 194,
+                if (porTercero) 130,
+                if (!porTramo) ...List.filled(kEdadesCartera.length, 103.0),
+                120,
+              ],
+              columnaOrden: encabezados.indexOf(orden),
+              ascendente: _ascEdades,
+              columnas: [
+                for (final e in encabezados)
+                  DataColumn(
+                    label: Text(
+                      e,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    tooltip: e,
+                    numeric: e == 'Total' || kEdadesCartera.contains(e),
+                    onSort: (_, asc) => ordenar(e, asc),
+                  ),
+              ],
+              filas: [
+                for (final f in pagina)
+                  DataRow(
+                    cells: [
+                      DataCell(TextoCeldaTesoreria(f.clave)),
+                      if (porTercero) DataCell(TextoCeldaTesoreria(f.detalle)),
+                      if (!porTramo)
+                        for (final e in kEdadesCartera)
+                          DataCell(
+                            TextoCeldaTesoreria(
+                              f.porEdad[e] == 0
+                                  ? ''
+                                  : copTesoreria(f.porEdad[e], entero: true),
+                            ),
+                          ),
+                      DataCell(
+                        TextoCeldaTesoreria(
+                          copTesoreria(f.total, entero: true),
+                          estilo: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            )
+          : ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                for (final f in pagina)
+                  Card(
+                    child: ListTile(
+                      dense: true,
+                      title: TextoCeldaTesoreria(
+                        f.clave,
+                        estilo: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      subtitle: Text(
+                        [
+                          copTesoreria(f.total, entero: true),
+                          if (f.detalle.isNotEmpty) f.detalle,
+                          if (!porTramo)
+                            for (final e in kEdadesCartera)
+                              if (f.porEdad[e]! > 0)
+                                '$e · ${copTesoreria(f.porEdad[e], entero: true)}',
+                        ].join('\n'),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 }

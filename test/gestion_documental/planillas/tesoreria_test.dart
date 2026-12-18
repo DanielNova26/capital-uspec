@@ -557,11 +557,10 @@ void main() {
       d['terceros'] = [for (var i = 0; i < cantidad; i++) tercero('90012345$i', 'PROVEEDOR $i')];
       await montar(tester, d, ancho: 1920);
       await abrirPestana(tester, 'Terceros');
-      final tabla = find.byType(DataTable);
+      final tabla = find.byType(DataTable).last;
       expect(tester.getSize(tabla).width, greaterThanOrEqualTo(1868));
       if (cantidad > 20) {
-        await Scrollable.ensureVisible(tester.element(find.byTooltip('Página siguiente')));
-        await tester.pumpAndSettle();
+        expect(find.byTooltip('Página siguiente').hitTestable(), findsOneWidget);
         await tester.tap(find.byTooltip('Página siguiente'));
         await tester.pumpAndSettle();
         expect(tester.getSize(tabla).width, greaterThanOrEqualTo(1868));
@@ -586,6 +585,7 @@ void main() {
     });
     await montar(tester, d);
     expect(find.text('Entradas del mes'), findsOneWidget);
+    expect(find.text('Egresos del mes'), findsOneWidget);
     expect(find.textContaining('% ejecutado'), findsNWidgets(2));
     expect(find.text('17/12/2026 · 21:15 (Colombia)'), findsOneWidget);
     await abrirPestana(tester, 'Cuentas por pagar');
@@ -601,6 +601,50 @@ void main() {
     await tester.tap(find.textContaining('Todos'));
     await tester.pumpAndSettle();
     expect(find.text('SIN BANCO'), findsOneWidget);
+  });
+
+  testWidgets('cartera filtra por edades, ordena saldos y mantiene la paginación visible', (tester) async {
+    final d = datos('tesoreria');
+    final base = (d['cuentas'] as List<TesoreriaDato>)[1];
+    d['cuentas'] = [
+      for (var i = 0; i < 21; i++) {
+        ...base, 'id': 'fv$i', 'factura': 'VENCIDA-$i', 'vencimiento': '2026-12-12',
+        'saldoCentavos': (i + 1) * 100 + 25,
+      },
+      {...base, 'id': 'fc', 'factura': 'CORRIENTE-1', 'vencimiento': '2026-12-20', 'saldoCentavos': 50050},
+    ];
+    await montar(tester, d, ancho: 1366, alto: 768, platform: TargetPlatform.windows);
+    await abrirPestana(tester, 'Cuentas por pagar');
+    final pagina = find.byTooltip('Página siguiente');
+    final centro = tester.getCenter(pagina);
+    expect(pagina.hitTestable(), findsOneWidget);
+    expect(find.text(r'$ 737'), findsOneWidget);
+    await tester.tap(find.text('Todas las edades'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1-10 DÍAS').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(find.text('CORRIENTE-1'), findsNothing);
+    expect(find.text('1-20 de 21 facturas'), findsOneWidget);
+    final saldo = find.text('Saldo').hitTestable();
+    await tester.tap(saldo);
+    await tester.pumpAndSettle();
+    expect(find.text('VENCIDA-20'), findsNothing);
+    await tester.tap(saldo);
+    await tester.pumpAndSettle();
+    expect(find.text('VENCIDA-20'), findsOneWidget);
+    await tester.drag(find.text('VENCIDA-20').hitTestable(), const Offset(0, -490));
+    await tester.pumpAndSettle();
+    expect(saldo, findsOneWidget);
+    expect(tester.getCenter(pagina), centro);
+    await tester.tap(pagina);
+    await tester.pumpAndSettle();
+    expect(find.text('VENCIDA-0'), findsOneWidget);
+    expect(find.text('21-21 de 21 facturas'), findsOneWidget);
+    await tester.tap(find.text('Por edades').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Total por pagar'), findsOneWidget);
+    expect(find.text(r'$ 236'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('presupuesto se edita en la celda con revisión', (tester) async {
@@ -957,7 +1001,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Abono · saldo'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextFormField, 'Nombre de la planilla'), 'semana 51');
-    await tester.tap(find.text('Concepto para todas las facturas'));
+    await tester.tap(find.text('Concepto de la factura'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('S01 · PROVEEDORES').last);
     await tester.pumpAndSettle();
@@ -983,6 +1027,10 @@ void main() {
       {...cuentas.first, 'estado': 'pendiente'},
       cuentas[1],
       {...cuentas[1], 'id': 'f4', 'factura': 'FAC-004', 'saldoCentavos': 4000},
+    ];
+    d['terceros'] = [
+      for (final t in d['terceros'] as List<TesoreriaDato>)
+        {...t, if (t['documento'] == '900123456') 'faltantesPago': ['Banco']},
     ];
     d['conceptos'] = [
       ...conceptos,
@@ -1010,6 +1058,9 @@ void main() {
     final posicionTitulo = tester.getTopLeft(titulo);
     final posicionTotal = tester.getTopLeft(total);
     expect(find.text(r'Total del proveedor $ 65'), findsOneWidget);
+    expect(find.text('Concepto para todas las facturas'), findsNothing);
+    expect(find.byTooltip('Datos de pago completos'), findsOneWidget);
+    expect(find.byTooltip('Falta: Banco'), findsOneWidget);
     final ultimaFactura = find.descendant(of: modal, matching: find.text('FAC-004'));
     await tester.ensureVisible(ultimaFactura);
     await tester.pumpAndSettle();
@@ -1028,9 +1079,24 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await elegir('Concepto para todas las facturas', 'S01 · PROVEEDORES');
+    final filtro = find.widgetWithText(TextField, 'Filtrar proveedor o factura');
+    await tester.enterText(filtro, 'FAC-001');
+    await tester.pumpAndSettle();
+    await elegir('Concepto de la factura', 'S01 · PROVEEDORES');
+    await tester.enterText(filtro, '');
+    await tester.pumpAndSettle();
     await elegir('Concepto para el proveedor', 'S02 · SERVICIOS');
-    await tester.enterText(find.widgetWithText(TextField, 'Filtrar proveedor o factura'), 'FAC-004');
+    final recoger = find.byTooltip('Recoger facturas de Proveedor local');
+    await tester.ensureVisible(recoger);
+    await tester.tap(recoger);
+    await tester.pumpAndSettle();
+    expect(ultimaFactura, findsNothing);
+    expect(find.text(r'Total del proveedor $ 65'), findsOneWidget);
+    final mostrar = find.byTooltip('Mostrar facturas de Proveedor local');
+    await tester.ensureVisible(mostrar);
+    await tester.tap(mostrar);
+    await tester.pumpAndSettle();
+    await tester.enterText(filtro, 'FAC-004');
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(total), posicionTotal);
     expect(find.text(r'Total del proveedor $ 65'), findsOneWidget);
