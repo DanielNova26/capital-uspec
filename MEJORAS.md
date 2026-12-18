@@ -1,5 +1,11 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-18 — Tesorería Web 2.8.56 (110) publicada (Codex)
+
+- Publicada la versión **2.8.56 (110)** en Firebase Hosting `to-do-gestion`, con los cambios de Tesorería del commit `4d82852`. Ambos dominios sirven la versión nueva. `version.json`, `index.html`, `flutter_bootstrap.js` y `main.dart.js` coinciden por SHA-256 con el build release. Pasaron los controles de archivos públicos, CSP y restricciones y cuotas de Maps.
+- En producción están activas `ppTesoreriaOperar` (revisión 4), `ppTesoreriaResumenDiario` (revisión 2) y `adminLimpiezaModulo` (revisión 13, catálogo de Tesorería). Los paquetes descargados coinciden con los candidatos validados. Se conservaron su configuración, identidad, permisos y disparadores. Los dos callables rechazaron la prueba sin sesión.
+- Las reglas compactadas de Firestore quedaron activas y se verificó su contenido. Antes del despliegue se comprobó que las reglas anteriores coincidían con la base de Git. Pasaron **47 pruebas unitarias** con los paquetes candidatos y **14 pruebas en emulador** con las reglas compactadas, incluida la aprobación de la planilla por Gerencia. Queda pendiente comprobar la actualización de la bandeja sin recargar con una firma real en producción. Evidencia local en `outputs/support/release-2.8.56/`.
+
 ## 2026-12-18 — Tesorería: firma, revisión de facturas y entradas (Codex)
 
 - El ejecutado de planillas se reconoce en la fecha de firma de Gerencia. «En planillas» reúne las que siguen en el circuito de firma. Tesorería escucha los PDF vinculados en trámite y actualiza la bandeja al aprobarse. El servidor comprueba que el PDF corresponda al detalle antes de vincularlo y las reglas exigen ese vínculo al firmar desde Gerencia. Confirmar el pago actualiza cartera y anticipos sin volver a imputar la erogación. Se conservan los ajustes manuales y la fecha de pago como referencia histórica cuando falta la fecha de firma.
