@@ -475,9 +475,18 @@ async function operarTesoreria(raw, context) {
                 const s = await tx.get(db.collection(tabla).where("empresaId", "==", empresaId));
                 return s.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
             };
-            const guardar = (tabla, id, datos) => tx.set(db.collection(tabla).doc(id), {
-                ...datos, empresaId, actualizadoPor: userId, updatedAt: ts(),
-            }, { merge: true });
+            let carteraActualizada = false;
+            const marcarCartera = () => {
+                if (carteraActualizada)
+                    return;
+                carteraActualizada = true;
+                tx.set(db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.config).doc(empresaId), { cuentasActualizadasEn: ts() }, { merge: true });
+            };
+            const guardar = (tabla, id, datos) => {
+                tx.set(db.collection(tabla).doc(id), { ...datos, empresaId, actualizadoPor: userId, updatedAt: ts() }, { merge: true });
+                if (tabla === pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas)
+                    marcarCartera();
+            };
             const auditar = (datos) => tx.create(db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.auditoria).doc(), {
                 empresaId, accion, actorId: userId, ...datos, createdAt: ts(),
             });
@@ -509,6 +518,7 @@ async function operarTesoreria(raw, context) {
                 const conceptos = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.conceptos);
                 const planillas = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores);
                 const cuentas = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas);
+                const ultimaActualizacionCuentas = cuentas.reduce((max, c) => Math.max(max, c.updatedAt?.toMillis?.() ?? 0, c.createdAt?.toMillis?.() ?? 0), config.cuentasActualizadasEn?.toMillis?.() ?? 0);
                 const cuentasPorId = new Map(cuentas.map((c) => [c.id, c]));
                 const firmaIds = [...new Set(planillas.map((p) => String(p.firmaPlanillaId ?? "")).filter(Boolean))];
                 const firmas = firmaIds.length
@@ -525,6 +535,7 @@ async function operarTesoreria(raw, context) {
                     verNumeroCuenta: verNumero,
                     nombresEmpresa: [empresaId, empresa.nombre, empresa.razonSocial, empresa.nombreCorto].filter(Boolean),
                     conceptos, presupuesto: await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.presupuesto), cuentas,
+                    cuentasActualizadasEn: ultimaActualizacionCuentas > 0 ? new Date(ultimaActualizacionCuentas).toISOString() : null,
                     entradas: await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.entradas),
                     anticipos: (await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.anticipos)).map((a) => ({ ...a, disponibleCentavos: (0, pp_tesoreria_policy_1.disponibleAnticipo)(a) })),
                     borradores: planillas.map((p) => proyectarPlanilla(completarBorradorHistorico(p, cuentasPorId), porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId)),
@@ -1149,6 +1160,7 @@ async function operarTesoreria(raw, context) {
                         (0, pp_tesoreria_policy_1.validarTesoreria)(!p || p.estado === "anulada", `La factura está en la planilla N.º ${p?.numero}. Libérala o elimina la planilla primero.`);
                     }
                     tx.delete(ref);
+                    marcarCartera();
                     auditar({ tipo, documentoId: ref.id, nit: c.nit, factura: c.factura, saldoCentavos: c.saldoCentavos });
                     return { eliminados: 1 };
                 }

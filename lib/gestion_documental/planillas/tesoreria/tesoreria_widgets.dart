@@ -371,6 +371,45 @@ class EncabezadoTesoreria extends StatelessWidget {
   );
 }
 
+class ActualizacionCarteraTesoreria extends StatelessWidget {
+  const ActualizacionCarteraTesoreria({super.key, required this.ctx});
+
+  final TesoreriaCtx ctx;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    return Card(
+      color: tema.colorScheme.primaryContainer,
+      elevation: 0,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Icon(Icons.update, color: tema.colorScheme.onPrimaryContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Última actualización de cuentas por pagar', style: tema.textTheme.titleSmall),
+                  Text(
+                    fechaActualizacionCartera(ctx.data['cuentasActualizadasEn'] as String?),
+                    style: tema.textTheme.titleLarge?.copyWith(
+                      color: tema.colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Indicador de cabecera: título pequeño y valor grande.
 class KpiTesoreria extends StatelessWidget {
   const KpiTesoreria({
@@ -379,6 +418,7 @@ class KpiTesoreria extends StatelessWidget {
     required this.valor,
     this.detalle,
     this.avance,
+    this.etiquetaAvance = 'ejecutado',
     this.color,
     this.icono,
     this.ancho = 220,
@@ -387,6 +427,7 @@ class KpiTesoreria extends StatelessWidget {
   final String valor;
   final String? detalle;
   final double? avance;
+  final String etiquetaAvance;
   final Color? color;
   final IconData? icono;
   final double ancho;
@@ -449,8 +490,8 @@ class KpiTesoreria extends StatelessWidget {
               if (avance case final porcentaje?) ...[
                 const SizedBox(height: 8),
                 Text(
-                  '${(porcentaje * 100).round()} % ejecutado',
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  '${porcentajeIndicadorTesoreria(porcentaje)} $etiquetaAvance',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     color: c,
                     fontWeight: FontWeight.w800,
                   ),
@@ -486,15 +527,7 @@ class FilaKpi extends StatelessWidget {
         spacing: 10,
         runSpacing: 10,
         children: [
-          for (final k in hijos)
-            KpiTesoreria(
-              titulo: k.titulo,
-              valor: k.valor,
-              detalle: k.detalle,
-              color: k.color,
-              icono: k.icono,
-              ancho: ancho,
-            ),
+          for (final k in hijos) SizedBox(width: ancho, child: k),
         ],
       );
     },
@@ -730,6 +763,74 @@ Future<T?> mostrarFormularioTesoreria<T>(
     ),
   );
 }
+
+Future<T?> mostrarDialogoTesoreriaFijo<T>(
+  BuildContext context, {
+  required String titulo,
+  required Widget Function(BuildContext context, StateSetter actualizar)
+  encabezado,
+  required Widget Function(BuildContext context, StateSetter actualizar)
+  contenido,
+  required Widget Function(BuildContext context, StateSetter actualizar) pie,
+  double ancho = 1100,
+}) => showDialog<T>(
+  context: context,
+  builder: (context) => StatefulBuilder(
+    builder: (context, actualizar) {
+      final compacta = MediaQuery.sizeOf(context).width < 720;
+      final cuerpo = Padding(
+        padding: EdgeInsets.all(compacta ? 12 : 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              titulo,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, c) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: c.maxHeight * 0.48,
+                      ),
+                      child: SingleChildScrollView(
+                        primary: false,
+                        child: encabezado(context, actualizar),
+                      ),
+                    ),
+                    const Divider(height: 12),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: contenido(context, actualizar),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const Divider(),
+            pie(context, actualizar),
+          ],
+        ),
+      );
+      return compacta
+          ? Dialog.fullscreen(child: SafeArea(child: cuerpo))
+          : Dialog(
+              insetPadding: const EdgeInsets.all(24),
+              constraints: BoxConstraints(maxWidth: ancho),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox.expand(child: cuerpo),
+            );
+    },
+  ),
+);
 
 Future<bool> confirmarTesoreria(
   BuildContext context, {

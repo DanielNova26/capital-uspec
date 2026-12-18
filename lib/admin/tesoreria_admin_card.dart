@@ -94,7 +94,7 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
               ),
               const SizedBox(height: 10),
               const Text(
-                'Se abre desde la app Tesorería (antes Planillas de Pago). Mientras la operación esté apagada, entran Desarrollo y el rol de Gerencia autorizado aquí; el nivel de firma de Planillas no concede edición del presupuesto.',
+                'Mientras la operación esté apagada, entran Desarrollo y el rol de Gerencia autorizado aquí. La edición del presupuesto requiere el rol de Gerencia seleccionado o acceso de Desarrollo.',
               ),
               const SizedBox(height: 8),
               const Text(

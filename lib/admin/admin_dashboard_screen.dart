@@ -6231,10 +6231,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           visible: visible,
         );
         _snack(
-          'Planillas: ${visible ? 'módulo activado; asigna un nivel para operar' : 'acceso y nivel retirados'}',
+          'Tesorería: ${visible ? 'módulo activado; asigna un nivel para operar' : 'acceso y nivel retirados'}',
         );
       } catch (error) {
-        _snack('No se pudo cambiar el acceso a Planillas: $error');
+        _snack('No se pudo cambiar el acceso a Tesorería: $error');
       } finally {
         await _reloadAccessMatrix();
       }
@@ -6263,7 +6263,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       message:
           '${visible ? 'Se activarán' : 'Se ocultarán'} $scope '
           'para ${users.length} usuario(s).\n\n'
-          'Esto cambia el acceso al módulo. En Planillas, Tokens DIAN, '
+          'Esto cambia el acceso al módulo. En Tesorería, Tokens DIAN, '
           'Talento Humano y Nutrición también se actualiza el nivel asignado.',
       confirmText: visible ? 'Dar acceso' : 'Quitar acceso',
     );
@@ -6517,7 +6517,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         userId: userDoc.id,
         level: hasRole ? cleanRole : '',
       );
-      _snack('Planillas: nivel individual actualizado.');
+      _snack('Tesorería: nivel individual actualizado.');
       await _reloadAccessMatrix();
       return;
     }
@@ -8656,7 +8656,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               try {
                 final count = await _paymentRolesRepo.ensureDefaults(empresaId);
                 _snack(
-                  '$count roles iniciales de Planillas creados. Asigna cada rol a sus personas.',
+                  '$count roles iniciales de Tesorería creados. Asigna cada rol a sus personas.',
                 );
               } finally {
                 await _reloadAccessMatrix();

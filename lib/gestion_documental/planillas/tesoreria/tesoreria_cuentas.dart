@@ -44,6 +44,9 @@ class _CuentasTabState extends State<CuentasTab> {
 
   TesoreriaCtx get ctx => widget.ctx;
   List<TesoreriaDato> get _cuentas => ctx.filas('cuentas');
+  List<TesoreriaDato> get _seleccionadas => _cuentas
+      .where((c) => c['estado'] == 'pendiente' && _sel.contains(c['id']))
+      .toList();
 
   Future<void> _ejecutar(Future<void> Function() accion) async {
     if (_ocupado) return;
@@ -521,7 +524,7 @@ class _CuentasTabState extends State<CuentasTab> {
   }
 
   Future<void> _prepararPlanilla({TesoreriaDato? existente}) async {
-    final seleccion = _cuentas.where((c) => _sel.contains(c['id'])).toList();
+    final seleccion = _seleccionadas;
     final r = await dialogoPlanillaTesoreria(context, ctx, existente: existente, cuentas: seleccion);
     if (r == null || !mounted) return;
     setState(_sel.clear);
@@ -568,7 +571,9 @@ class _CuentasTabState extends State<CuentasTab> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       final amplia = anchoAmplio(c, context);
-      return ListView(
+      final mostrarSeleccion = ctx.puedeOperar &&
+          _vista == VistaCuentas.facturas && _seleccionadas.isNotEmpty;
+      final contenido = ListView(
         padding: EdgeInsets.all(amplia ? 24 : 16),
         children: [
           EncabezadoTesoreria(
@@ -587,13 +592,19 @@ class _CuentasTabState extends State<CuentasTab> {
                 FilledButton.icon(
                   onPressed: _ocupado ? null : _importar,
                   icon: const Icon(Icons.upload_file),
-                  label: const Text('Revisar Excel'),
+                  label: const Text('Cargar desde Excel'),
                 ),
               if (ctx.puedeOperar)
                 OutlinedButton.icon(
                   onPressed: _ocupado ? null : _manual,
                   icon: const Icon(Icons.add),
                   label: const Text('Registrar factura'),
+                ),
+              if (ctx.puedeOperar && _vista == VistaCuentas.facturas && !mostrarSeleccion)
+                OutlinedButton.icon(
+                  onPressed: _ocupado ? null : () => _prepararPlanilla(),
+                  icon: const Icon(Icons.playlist_add),
+                  label: const Text('Nueva planilla'),
                 ),
               PopupMenuButton<String>(
                 tooltip: 'Descargas',
@@ -623,6 +634,8 @@ class _CuentasTabState extends State<CuentasTab> {
             ],
           ),
           if (_ocupado) const LinearProgressIndicator(),
+          const SizedBox(height: 12),
+          ActualizacionCarteraTesoreria(ctx: ctx),
           const SizedBox(height: 12),
           if (amplia && _vista == VistaCuentas.facturas) ...[
             FilaKpi([
@@ -705,8 +718,81 @@ class _CuentasTabState extends State<CuentasTab> {
           },
         ],
       );
+      return Column(
+        children: [
+          Expanded(child: contenido),
+          if (mostrarSeleccion)
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: amplia ? 24 : 12),
+                child: _barraSeleccion(),
+              ),
+            ),
+        ],
+      );
     },
   );
+
+  Widget _barraSeleccion() {
+    final seleccion = _seleccionadas;
+    final borradores =
+        ctx.planillas.where((p) => estadoPlanilla(p) == 'borrador').toList()
+          ..sort(
+            (a, b) => ((b['numero'] as num?) ?? 0).compareTo(
+              (a['numero'] as num?) ?? 0,
+            ),
+          );
+    return Card(
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            Text(
+              '${seleccion.length} factura${seleccion.length == 1 ? '' : 's'} · ${copTesoreria(sumaCentavos(seleccion, 'saldoCentavos'))}',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => _prepararPlanilla(),
+                  icon: const Icon(Icons.playlist_add),
+                  label: const Text('Nueva planilla'),
+                ),
+                if (borradores.isNotEmpty)
+                  PopupMenuButton<TesoreriaDato>(
+                    tooltip: 'Agregar a una planilla en borrador',
+                    onSelected: (p) => _prepararPlanilla(existente: p),
+                    itemBuilder: (_) => [
+                      for (final p in borradores.take(20))
+                        PopupMenuItem(
+                          value: p,
+                          child: Text('${folioPlanilla(p)} · ${p['nombre']}'),
+                        ),
+                    ],
+                    child: const Chip(
+                      avatar: Icon(Icons.playlist_add_check, size: 18),
+                      label: Text('Agregar a planilla N.º…'),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: () => setState(_sel.clear),
+                  child: const Text('Limpiar'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   List<Widget> _vistaFacturas(bool amplia) {
     final todas = _cuentasPorCategoria;
@@ -721,9 +807,6 @@ class _CuentasTabState extends State<CuentasTab> {
           FiltroCuentas.todas => true,
         }).length,
     };
-    final seleccion = todas.where((c) => _sel.contains(c['id'])).toList();
-    final borradores = ctx.planillas.where((p) => estadoPlanilla(p) == 'borrador').toList()
-      ..sort((a, b) => ((b['numero'] as num?) ?? 0).compareTo((a['numero'] as num?) ?? 0));
     final gris = Theme.of(context).colorScheme.outline;
 
     Widget celda(TesoreriaDato c, String t, {bool negrita = false, double? ancho}) {
@@ -776,53 +859,6 @@ class _CuentasTabState extends State<CuentasTab> {
         onChanged: (v) => setState(() => _q = v),
       ),
       const SizedBox(height: 12),
-      if (ctx.puedeOperar && seleccion.isNotEmpty)
-        Card(
-          color: Theme.of(context).colorScheme.primaryContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Text(
-                  '${seleccion.length} factura${seleccion.length == 1 ? '' : 's'} · ${copTesoreria(sumaCentavos(seleccion, 'saldoCentavos'))}',
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: () => _prepararPlanilla(),
-                      icon: const Icon(Icons.playlist_add),
-                      label: const Text('Nueva planilla'),
-                    ),
-                    if (borradores.isNotEmpty)
-                      PopupMenuButton<TesoreriaDato>(
-                        tooltip: 'Agregar a una planilla en borrador',
-                        onSelected: (p) => _prepararPlanilla(existente: p),
-                        itemBuilder: (_) => [
-                          for (final p in borradores.take(20))
-                            PopupMenuItem(
-                              value: p,
-                              child: Text('${folioPlanilla(p)} · ${p['nombre']}'),
-                            ),
-                        ],
-                        child: const Chip(
-                          avatar: Icon(Icons.playlist_add_check, size: 18),
-                          label: Text('Agregar a planilla N.º…'),
-                        ),
-                      ),
-                    TextButton(onPressed: () => setState(_sel.clear), child: const Text('Limpiar')),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
       if (lista.isEmpty)
         const VacioTesoreria('No hay facturas con este filtro.', icono: Icons.receipt_long_outlined)
       else if (amplia)

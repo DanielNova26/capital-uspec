@@ -55,6 +55,22 @@ test('acceso inicial, conceptos y presupuesto con revisión', async () => {
   assert.equal((await operar('dev', 'cargar')).puedeEliminar, true);
 });
 
+test('la última actualización de cartera persiste al borrar y no cambia por un duplicado', async () => {
+  const filas = [{empresaOrigen: 'Empresa A', nit: '900555333', tercero: 'Prueba de cartera',
+    factura: 'FECHA-CARTERA', vencimiento: '2026-12-01', saldoCentavos: 3000}];
+  assert.equal((await operar('tesoreria', 'cargar')).cuentasActualizadasEn, null);
+  await operar('tesoreria', 'importarCuentas', {filas});
+  const carga = await operar('tesoreria', 'cargar');
+  const actualizacion = Date.parse(carga.cuentasActualizadasEn);
+  assert.ok(Number.isFinite(actualizacion));
+  assert.deepEqual(await operar('tesoreria', 'importarCuentas', {filas}), {creadas: 0, omitidas: 1});
+  assert.equal((await operar('tesoreria', 'cargar')).cuentasActualizadasEn, carga.cuentasActualizadasEn);
+  await operar('dev', 'eliminar', {tipo: 'cuenta', id: carga.cuentas[0].id});
+  const despues = await operar('tesoreria', 'cargar');
+  assert.deepEqual(despues.cuentas, []);
+  assert.ok(Date.parse(despues.cuentasActualizadasEn) >= actualizacion);
+});
+
 test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', async () => {
   const {conceptos} = await operar('dev', 'cargar');
   const conceptoId = conceptos[0].id;

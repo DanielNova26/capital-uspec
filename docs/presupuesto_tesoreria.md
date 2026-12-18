@@ -9,10 +9,10 @@ Antecedente: primera entrega «Presupuesto y tesorería · En ejecución» del
 
 ## Entrada y pestañas
 
-Al abrir la app, el encabezado muestra el **nombre de la empresa activa** (no
-su código) y estas pestañas, en este orden:
+Tesorería abre en **Resumen**. El encabezado muestra el **nombre de la empresa
+activa** y estas pestañas, en este orden:
 
-1. **Terceros** (primera para quien opera; Auditoría y Gerencia abren Firmas).
+1. **Terceros**.
 2. **Conceptos**.
 3. **Presupuesto** mensual.
 4. **Nueva entrada** para registrar ingresos recibidos y consultar su historial.
@@ -103,10 +103,11 @@ propio. Los conceptos inactivos conservan su código e historial.
   concepto: el concepto se elige al preparar la planilla. Sigue aceptando la
   hoja histórica `DATOS`. Solo la empresa activa; duplicados y fechas
   inválidas se reportan. Lotes de 150 filas.
-- Antes de cargar, **Revisar Excel** compara el archivo con la cartera de
+- **Cargar desde Excel** abre la revisión y compara el archivo con la cartera de
   la empresa. Identifica facturas ya registradas y sus diferencias, y
   permite corregir el valor o saldo de facturas nuevas con una observación.
-  El usuario confirma cuáles facturas nuevas cargar.
+  El usuario confirma cuáles facturas nuevas cargar. Cuentas por pagar y
+  Resumen muestran la fecha y hora de la última modificación de la cartera.
 - Registro manual de una factura con fechas por calendario.
 - Facturas usadas en planilla o pagadas quedan **en gris**, visibles. Una
   factura con abono parcial vuelve a pendiente con su nuevo saldo y muestra lo
@@ -124,13 +125,18 @@ propio. Los conceptos inactivos conservan su código e historial.
   tercero y detalle. El filtro muestra cada categoría de Compras por
   separado en Cuentas por pagar y Terceros. Una factura puede estar en
   varias categorías y se cuenta una sola vez en el total general.
-- Desde la selección: nueva planilla o agregar a una planilla en borrador.
+- La selección muestra el número de facturas y el saldo total. Desde ahí se
+  crea una planilla o se agregan facturas a un borrador.
 
 ## Planillas
 
-- Crear: número consecutivo sugerido, fecha automática, banco emisor,
+- La creación inicia en **Cuentas por pagar › Nueva planilla**. Incluye número
+  consecutivo sugerido, fecha automática, banco emisor,
   nombre y líneas desde facturas o manuales (concepto, tercero, valor). Una
-  línea manual puede marcarse como **anticipo** al tercero.
+  línea manual puede marcarse como **anticipo** al tercero. Las facturas se
+  agrupan por proveedor, con subtotal y concepto asignable a todas, a un
+  proveedor o a una factura. El encabezado y el total se conservan al desplazar
+  el detalle.
 - Cada línea liquida **abono, retenciones y anticipo**: valor aplicado (todo
   el saldo o una parte), retenciones (fuente, IVA, ICA u otra, por valor o
   porcentaje) y anticipo a cruzar. Neto a transferir = aplicado − retenciones

@@ -685,9 +685,9 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
           onChanged: _enabled
               ? (value) => setState(() => _planillasEnabled = value)
               : null,
-          title: const Text('Tesorería · planillas de pago'),
+          title: const Text('Tesorería'),
           subtitle: const Text(
-            'Avisos de firma de Tesorería a Auditoría y de Auditoría a Gerencia.',
+            'Avisos de firma a Auditoría y Gerencia, y de aprobación a Tesorería.',
           ),
           secondary: const Icon(Icons.price_check_outlined),
           contentPadding: EdgeInsets.zero,
@@ -1354,7 +1354,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
                 _routeListSelector(
                   title: 'Planillas · Gerencia a Tesorería',
                   description:
-                      'Al firmar Gerencia, Tesorería recibe el aviso para descargar la planilla firmada y el archivo plano. Crea una lista con la persona de Tesorería, habilita Planillas de Pago y asigna esa lista aquí.',
+                      'Al firmar Gerencia, Tesorería recibe el aviso para descargar la planilla firmada y el archivo plano. Asigna aquí la lista de Tesorería de esta empresa.',
                   moduleId: 'planillas_pago',
                   routeId: 'planillas_gerencia_tesoreria',
                   icon: Icons.payments_outlined,

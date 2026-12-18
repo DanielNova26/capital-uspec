@@ -107,7 +107,7 @@ class PaymentModuleRolesRepository {
         'empresaId': empresaId,
         'type': 'module_role',
         'moduleId': paymentRolesAppId,
-        'moduleName': 'Planillas de Pago',
+        'moduleName': 'Tesorería',
         'moduleRole': normalizeRoleKey(role.name),
         'roleId': id,
         'nombre': role.name,

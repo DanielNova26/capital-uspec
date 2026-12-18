@@ -53,169 +53,302 @@ Future<List<TesoreriaDato>?> revisarFacturasTesoreria(
     return notas.join('\n');
   }
 
-  return mostrarFormularioTesoreria<List<TesoreriaDato>>(
-    context,
-    titulo: 'Revisar facturas',
-    ancho: 980,
-    cuerpo: (dctx, actualizar) {
-      final lista = seleccion();
-      final amplia =
-          MediaQuery.sizeOf(dctx).width >= 900 &&
-          MediaQuery.textScalerOf(dctx).scale(16) <= 21;
-      Widget acciones(TesoreriaDato f) => Wrap(
-        children: [
-          if (!registradas.containsKey(_clave(f))) ...[
-            IconButton(
-              tooltip: omitidas.contains(_clave(f))
-                  ? 'Incluir factura'
-                  : 'Omitir factura',
-              icon: Icon(
-                omitidas.contains(_clave(f))
-                    ? Icons.add_circle_outline
-                    : Icons.remove_circle_outline,
-              ),
-              onPressed: () => actualizar(() {
-                if (!omitidas.remove(_clave(f))) omitidas.add(_clave(f));
-              }),
-            ),
-            IconButton(
-              tooltip: 'Corregir valor y registrar observación',
-              icon: const Icon(Icons.edit_outlined),
-              onPressed: () async {
-                final correccion = await _corregir(dctx, f);
-                if (dctx.mounted && correccion != null) {
-                  actualizar(() => f.addAll(correccion));
-                }
-              },
-            ),
-          ],
-        ],
-      );
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            "${lista.length} facturas listas · ${copTesoreria(sumaCentavos(lista, 'saldoCentavos'))}",
-            style: Theme.of(dctx).textTheme.titleMedium,
-          ),
-          if (importacion.anticipos.isNotEmpty)
-            Text(
-              "${importacion.anticipos.length} saldos a favor · "
-              "${copTesoreria(sumaCentavos(importacion.anticipos))} para registrar como anticipos.",
-            ),
-          const SizedBox(height: 12),
-          if (filas.isNotEmpty && amplia)
-            tablaHorizontal(
-              PagedDataTable(
-                etiqueta: 'facturas',
-                tabla: DataTable(
-                  dataRowMaxHeight: double.infinity,
-                  columns: const [
-                    DataColumn(label: Text('Factura')),
-                    DataColumn(label: Text('Valor factura'), numeric: true),
-                    DataColumn(label: Text('Saldo'), numeric: true),
-                    DataColumn(label: Text('Observación')),
-                    DataColumn(label: Text('Revisión')),
-                  ],
-                  rows: [
-                    for (final f in filas)
-                      DataRow(
-                        cells: [
-                          DataCell(
-                            SizedBox(
-                              width: 200,
-                              child: Text(_identidad(f, porNit)),
-                            ),
-                          ),
-                          DataCell(Text(_importe(f['valorFacturaCentavos']))),
-                          DataCell(Text(_importe(f['saldoCentavos']))),
-                          DataCell(
-                            SizedBox(width: 280, child: Text(observacion(f))),
-                          ),
-                          DataCell(acciones(f)),
-                        ],
-                      ),
-                  ],
-                ),
-              ),
-            )
-          else if (filas.isNotEmpty)
-            PagedListSection<TesoreriaDato>(
-              items: filas,
-              etiqueta: 'facturas',
-              itemBuilder: (_, f, _) => Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _identidad(f, porNit),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        "Valor ${_importe(f['valorFacturaCentavos'])} · Saldo ${_importe(f['saldoCentavos'])}",
-                      ),
-                      if (observacion(f).isNotEmpty)
-                        Text('Observación\n${observacion(f)}'),
-                      acciones(f),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          if (importacion.incidencias.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: Text(
-                'Filas omitidas del Excel (${importacion.incidencias.length})',
-              ),
+  return showDialog<List<TesoreriaDato>>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dctx, actualizar) {
+        final tema = Theme.of(dctx);
+        final compacta = MediaQuery.sizeOf(dctx).width < 720;
+        final lista = seleccion();
+
+        Widget acciones(TesoreriaDato f, {required bool amplia}) {
+          final clave = _clave(f);
+          if (registradas.containsKey(clave)) return const SizedBox.shrink();
+          final omitida = omitidas.contains(clave);
+          final etiqueta = omitida ? 'Incluir factura' : 'Omitir factura';
+          void alternar() => actualizar(() {
+            if (!omitidas.remove(clave)) omitidas.add(clave);
+          });
+          Future<void> corregir() async {
+            final correccion = await _corregir(dctx, f);
+            if (dctx.mounted && correccion != null) {
+              actualizar(() => f.addAll(correccion));
+            }
+          }
+
+          final icono = Icon(
+            omitida ? Icons.add_circle_outline : Icons.remove_circle_outline,
+          );
+          const corregirAyuda = 'Corregir valor y registrar observación';
+          if (amplia) {
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                PagedListSection<String>(
-                  items: importacion.incidencias,
-                  etiqueta: 'incidencias',
-                  itemBuilder: (_, texto, _) => ListTile(title: Text(texto)),
+                IconButton(tooltip: etiqueta, icon: icono, onPressed: alternar),
+                IconButton(
+                  tooltip: corregirAyuda,
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: corregir,
                 ),
               ],
+            );
+          }
+          return Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: alternar,
+                icon: icono,
+                label: Text(etiqueta),
+              ),
+              Tooltip(
+                message: corregirAyuda,
+                child: TextButton.icon(
+                  onPressed: corregir,
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Corregir valor'),
+                ),
+              ),
+            ],
+          );
+        }
+
+        Widget etiquetaFactura(TesoreriaDato f) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${f['factura']} · fila ${f['filaExcel']}',
+              style: tema.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Text(_nombre(f, porNit)),
+            Text(
+              "${f['nit']} · Vence ${fechaCorta(f['vencimiento'])}",
+              style: tema.textTheme.bodySmall,
             ),
           ],
-        ],
-      );
-    },
-    acciones: (dctx, _) => [
-      if (importacion.incidencias.isNotEmpty)
-        TextButton(
-          onPressed: () => FileSaver.instance.saveFile(
-            name: 'incidencias_cuentas_por_pagar',
-            bytes: Uint8List.fromList(
-              utf8.encode(importacion.incidencias.join('\n')),
-            ),
-            fileExtension: 'txt',
-            mimeType: MimeType.text,
+        );
+
+        Widget importe(String campo, TesoreriaDato f) => FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: Text(_importe(f[campo]), style: tema.textTheme.bodyMedium),
+        );
+
+        final contenido = Padding(
+          padding: EdgeInsets.all(compacta ? 16 : 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Revisar facturas', style: tema.textTheme.headlineSmall),
+              const SizedBox(height: 4),
+              Text(
+                "${lista.length} facturas listas · ${copTesoreria(sumaCentavos(lista, 'saldoCentavos'))}",
+                style: tema.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, restricciones) {
+                    final amplia =
+                        restricciones.maxWidth >= 870 &&
+                        MediaQuery.textScalerOf(context).scale(16) <= 20;
+                    return Column(
+                      children: [
+                        if (amplia && filas.isNotEmpty)
+                          Material(
+                            color: tema.colorScheme.surfaceContainerHigh,
+                            child: const _FilaRevision(
+                              factura: Text('Factura y tercero'),
+                              valor: Text(
+                                'Valor factura',
+                                textAlign: TextAlign.end,
+                              ),
+                              saldo: Text('Saldo', textAlign: TextAlign.end),
+                              observacion: Text('Observación'),
+                              acciones: Text(
+                                'Revisión',
+                                textAlign: TextAlign.end,
+                              ),
+                            ),
+                          ),
+                        Expanded(
+                          child: Scrollbar(
+                            child: ListView(
+                              padding: EdgeInsets.zero,
+                              children: [
+                                if (filas.isNotEmpty)
+                                  PagedListSection<TesoreriaDato>(
+                                    items: filas,
+                                    etiqueta: 'facturas',
+                                    separator: const Divider(height: 1),
+                                    itemBuilder: (context, f, _) {
+                                      final nota = observacion(f);
+                                      if (amplia) {
+                                        return _FilaRevision(
+                                          factura: etiquetaFactura(f),
+                                          valor: importe(
+                                            'valorFacturaCentavos',
+                                            f,
+                                          ),
+                                          saldo: importe('saldoCentavos', f),
+                                          observacion: Text(nota),
+                                          acciones: acciones(f, amplia: true),
+                                        );
+                                      }
+                                      return Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            etiquetaFactura(f),
+                                            const SizedBox(height: 6),
+                                            Wrap(
+                                              spacing: 20,
+                                              runSpacing: 4,
+                                              children: [
+                                                Text(
+                                                  "Valor ${_importe(f['valorFacturaCentavos'])}",
+                                                ),
+                                                Text(
+                                                  "Saldo ${_importe(f['saldoCentavos'])}",
+                                                ),
+                                              ],
+                                            ),
+                                            if (nota.isNotEmpty) ...[
+                                              const SizedBox(height: 6),
+                                              Text('Observación\n$nota'),
+                                            ],
+                                            acciones(f, amplia: false),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                if (importacion.anticipos.isNotEmpty)
+                                  ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      "${importacion.anticipos.length} saldos a favor · "
+                                      "${copTesoreria(sumaCentavos(importacion.anticipos))}",
+                                    ),
+                                    subtitle: const Text(
+                                      'Se registrarán como anticipos.',
+                                    ),
+                                  ),
+                                if (importacion.incidencias.isNotEmpty)
+                                  ExpansionTile(
+                                    tilePadding: EdgeInsets.zero,
+                                    title: Text(
+                                      'Filas omitidas del Excel (${importacion.incidencias.length})',
+                                    ),
+                                    children: [
+                                      PagedListSection<String>(
+                                        items: importacion.incidencias,
+                                        etiqueta: 'incidencias',
+                                        itemBuilder: (_, texto, _) =>
+                                            ListTile(title: Text(texto)),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              const Divider(),
+              Wrap(
+                alignment: WrapAlignment.end,
+                runSpacing: 4,
+                spacing: 8,
+                children: [
+                  if (importacion.incidencias.isNotEmpty)
+                    TextButton(
+                      onPressed: () => FileSaver.instance.saveFile(
+                        name: 'incidencias_cuentas_por_pagar',
+                        bytes: Uint8List.fromList(
+                          utf8.encode(importacion.incidencias.join('\n')),
+                        ),
+                        fileExtension: 'txt',
+                        mimeType: MimeType.text,
+                      ),
+                      child: const Text('Informe de incidencias'),
+                    ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dctx),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed: lista.isEmpty && importacion.anticipos.isEmpty
+                        ? null
+                        : () => Navigator.pop(dctx, lista),
+                    child: const Text('Cargar revisadas'),
+                  ),
+                ],
+              ),
+            ],
           ),
-          child: const Text('Informe de incidencias'),
-        ),
-      TextButton(
-        onPressed: () => Navigator.pop(dctx),
-        child: const Text('Cancelar'),
-      ),
-      FilledButton(
-        onPressed: seleccion().isEmpty && importacion.anticipos.isEmpty
-            ? null
-            : () => Navigator.pop(dctx, seleccion()),
-        child: const Text('Cargar revisadas'),
-      ),
-    ],
+        );
+        return compacta
+            ? Dialog.fullscreen(child: SafeArea(child: contenido))
+            : Dialog(
+                insetPadding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 24,
+                ),
+                constraints: const BoxConstraints(maxWidth: 1280),
+                clipBehavior: Clip.antiAlias,
+                child: SizedBox.expand(child: contenido),
+              );
+      },
+    ),
+  );
+}
+
+class _FilaRevision extends StatelessWidget {
+  const _FilaRevision({
+    required this.factura,
+    required this.valor,
+    required this.saldo,
+    required this.observacion,
+    required this.acciones,
+  });
+
+  final Widget factura;
+  final Widget valor;
+  final Widget saldo;
+  final Widget observacion;
+  final Widget acciones;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    child: Row(
+      children: [
+        Expanded(flex: 4, child: factura),
+        const SizedBox(width: 12),
+        Expanded(flex: 2, child: valor),
+        const SizedBox(width: 12),
+        Expanded(flex: 2, child: saldo),
+        const SizedBox(width: 20),
+        Expanded(flex: 4, child: observacion),
+        const SizedBox(width: 12),
+        SizedBox(width: 104, child: acciones),
+      ],
+    ),
   );
 }
 
 String _nombre(TesoreriaDato f, Map<Object?, TesoreriaDato> terceros) =>
     "${terceros[f['nit']]?['razonSocial'] ?? f['tercero'] ?? ''}".trim();
-
-String _identidad(TesoreriaDato f, Map<Object?, TesoreriaDato> terceros) =>
-    "Fila ${f['filaExcel']} · ${f['factura']}\n"
-    "${_nombre(f, terceros)} · ${f['nit']}\nVence ${fechaCorta(f['vencimiento'])}";
 
 String _importe(Object? valor) =>
     valor == null ? 'Por corregir' : copTesoreria(valor);

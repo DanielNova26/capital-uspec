@@ -58,7 +58,7 @@ export type ModuloMaestros = {
 
 export const MODULOS_MAESTROS: ModuloMaestros[] = [
   {
-    id: "planillas_pago", nombre: "Planillas · Presupuesto y tesorería",
+    id: "planillas_pago", nombre: "Tesorería",
     maestros: [
       // Solo definiciones: nunca saldos, presupuestos, cuentas, reservas,
       // habilitación del piloto ni equivalencias de empresa del Excel.

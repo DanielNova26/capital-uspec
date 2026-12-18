@@ -380,20 +380,11 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
   late final TabController _tabs = TabController(
     length: _pestanas.length,
     vsync: this,
-    initialIndex: _inicial(),
+    initialIndex: _pestanas.indexWhere(
+      (p) => p.clave == (widget.abrirConceptos ? 'conceptos' : 'resumen'),
+    ),
   );
   var _recargando = false;
-
-  /// Quien opera empieza en Terceros; Auditoría y Gerencia en lo que firman.
-  int _inicial() {
-    if (widget.abrirConceptos) {
-      return _pestanas.indexWhere((p) => p.clave == 'conceptos');
-    }
-    final nivel = '${widget.data['nivel'] ?? ''}';
-    final firmas = _pestanas.indexWhere((p) => p.clave == 'firmas');
-    if (['auditoria', 'gerencia'].contains(nivel) && firmas >= 0) return firmas;
-    return 0;
-  }
 
   @override
   void dispose() {

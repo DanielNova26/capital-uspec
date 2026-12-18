@@ -59,7 +59,7 @@ const security_admin_1 = require("./security_admin");
 const acceso_1 = require("./acceso");
 exports.MODULOS_MAESTROS = [
     {
-        id: "planillas_pago", nombre: "Planillas · Presupuesto y tesorería",
+        id: "planillas_pago", nombre: "Tesorería",
         maestros: [
             // Solo definiciones: nunca saldos, presupuestos, cuentas, reservas,
             // habilitación del piloto ni equivalencias de empresa del Excel.

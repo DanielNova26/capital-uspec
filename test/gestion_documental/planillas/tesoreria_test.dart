@@ -246,6 +246,13 @@ Future<void> montar(
 typedef OperarTesoreriaPrueba =
     Future<TesoreriaDato> Function(String accion, [TesoreriaDato datos]);
 
+Future<void> abrirPestana(WidgetTester tester, String titulo) async {
+  final tab = find.descendant(of: find.byType(TabBar), matching: find.text(titulo));
+  await tester.ensureVisible(tab);
+  await tester.tap(tab);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   test(
     'formatos condicionales no remapean porcentajes y los IDs custom no colisionan',
@@ -549,6 +556,7 @@ void main() {
       final d = datos('tesoreria');
       d['terceros'] = [for (var i = 0; i < cantidad; i++) tercero('90012345$i', 'PROVEEDOR $i')];
       await montar(tester, d, ancho: 1920);
+      await abrirPestana(tester, 'Terceros');
       final tabla = find.byType(DataTable);
       expect(tester.getSize(tabla).width, greaterThanOrEqualTo(1868));
       if (cantidad > 20) {
@@ -568,14 +576,22 @@ void main() {
     });
   }
 
-  testWidgets('la primera pestaña es Terceros y solo lista los que tienen datos de pago', (tester) async {
+  testWidgets('Tesorería abre Resumen con porcentajes y fecha; Terceros conserva su filtro', (tester) async {
     final d = datos('tesoreria');
+    d['cuentasActualizadasEn'] = '2026-12-18T02:15:00Z';
     (d['terceros'] as List).add({
       ...tercero('800111222', 'SIN BANCO'),
       'conDatosPago': false,
       'bancoCodigo': '',
     });
     await montar(tester, d);
+    expect(find.text('Entradas del mes'), findsOneWidget);
+    expect(find.textContaining('% ejecutado'), findsNWidgets(2));
+    expect(find.text('17/12/2026 · 21:15 (Colombia)'), findsOneWidget);
+    await abrirPestana(tester, 'Cuentas por pagar');
+    expect(find.text('Cargar desde Excel'), findsOneWidget);
+    expect(find.text('17/12/2026 · 21:15 (Colombia)'), findsOneWidget);
+    await abrirPestana(tester, 'Terceros');
     expect(find.text('PROVEEDOR LOCAL'), findsOneWidget);
     expect(find.text('SIN BANCO'), findsNothing);
     await tester.tap(find.textContaining('Por completar'));
@@ -633,8 +649,7 @@ void main() {
         return {'id': 'x', 'codigo': 'S02'};
       },
     );
-    await tester.tap(find.descendant(of: find.byType(TabBar), matching: find.text('Conceptos')));
-    await tester.pumpAndSettle();
+    await abrirPestana(tester, 'Conceptos');
     await tester.tap(find.widgetWithText(FilledButton, 'Salida'));
     await tester.pumpAndSettle();
     expect(find.text('S02'), findsOneWidget);
@@ -801,6 +816,33 @@ void main() {
     expect(filas.single['observacion'], contains('Valor corregido contra soporte'));
   });
 
+  testWidgets('La revisión de Excel muestra ambas acciones completas en una ventana Web', (tester) async {
+    final d = datos('tesoreria');
+    await montar(tester, d, ancho: 1024, alto: 768, platform: TargetPlatform.windows);
+    final importacion = leerCuentasTesoreria(
+      libroCuentas([
+        ['UT PRUEBA', '900123456', 'Tercero Uno', 'FAC-NUEVA', '', '2026-12-20', '115000000', '115000000', ''],
+      ]),
+      nombresEmpresa: {'UT PRUEBA'},
+    );
+    final context = tester.element(find.byType(TesoreriaWorkspace));
+    final dialogo = revisarFacturasTesoreria(context, importacion, cuentas: [], terceros: []);
+    await tester.pumpAndSettle();
+    final editar = find.byTooltip('Corregir valor y registrar observación');
+    expect(editar.hitTestable(), findsOneWidget);
+    final omitir = find.byTooltip('Omitir factura');
+    expect(omitir.hitTestable(), findsOneWidget);
+    expect(find.text('Cargar revisadas').hitTestable(), findsOneWidget);
+    await tester.tap(omitir);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('0 facturas listas'), findsOneWidget);
+    expect(find.byTooltip('Incluir factura').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(await dialogo, isNull);
+  });
+
   group('abonos, retenciones, anticipos y archivo plano', () {
     test('neto de la línea, retención por porcentaje y abonos de la factura', () {
       expect(netoLinea(bruto: 100000, retenciones: 2500, anticipo: 10000), 87500);
@@ -913,9 +955,9 @@ void main() {
     expect(find.text(r'Neto a transferir $ 12'), findsOneWidget);
     await tester.tap(find.text('Aplicar'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('abono (saldo'), findsOneWidget);
+    expect(find.textContaining('Abono · saldo'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextFormField, 'Nombre de la planilla'), 'semana 51');
-    await tester.tap(find.text('Concepto para las facturas sin concepto'));
+    await tester.tap(find.text('Concepto para todas las facturas'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('S01 · PROVEEDORES').last);
     await tester.pumpAndSettle();
@@ -930,6 +972,98 @@ void main() {
       {'tipo': 'RETEFUENTE', 'valorCentavos': 100},
     ]);
     expect(linea['anticipoCentavos'], 200);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('las planillas se crean desde cartera, con selección y conceptos agrupados', (tester) async {
+    final llamadas = <(String, TesoreriaDato)>[];
+    final d = datos('tesoreria');
+    final cuentas = List<TesoreriaDato>.from(d['cuentas'] as List);
+    d['cuentas'] = [
+      {...cuentas.first, 'estado': 'pendiente'},
+      cuentas[1],
+      {...cuentas[1], 'id': 'f4', 'factura': 'FAC-004', 'saldoCentavos': 4000},
+    ];
+    d['conceptos'] = [
+      ...conceptos,
+      {'id': 'servicios', 'codigo': 'S02', 'nombre': 'SERVICIOS', 'tipo': 'salida', 'activo': true},
+    ];
+    await montar(tester, d, alto: 820, operar: (accion, [datos = const {}]) async {
+      llamadas.add((accion, datos));
+      return {'id': 'nueva', 'numero': 3};
+    });
+    await abrirPestana(tester, 'Planillas');
+    expect(find.text('Nueva planilla'), findsNothing);
+    await abrirPestana(tester, 'Cuentas por pagar');
+    for (final factura in ['FAC-001', 'FAC-002', 'FAC-004']) {
+      final fila = find.text(factura);
+      await tester.ensureVisible(fila);
+      await tester.tap(fila);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text(r'3 facturas · $ 190').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Nueva planilla').hitTestable());
+    await tester.pumpAndSettle();
+    final modal = find.byType(Dialog);
+    final titulo = find.text('Nueva planilla de pago');
+    final total = find.text(r'Total de la planilla $ 190');
+    final posicionTitulo = tester.getTopLeft(titulo);
+    final posicionTotal = tester.getTopLeft(total);
+    expect(find.text(r'Total del proveedor $ 65'), findsOneWidget);
+    final ultimaFactura = find.descendant(of: modal, matching: find.text('FAC-004'));
+    await tester.ensureVisible(ultimaFactura);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(titulo), posicionTitulo);
+    expect(tester.getTopLeft(total), posicionTotal);
+
+    Future<void> elegir(String campo, String opcion) async {
+      final control = find.ancestor(
+        of: find.text(campo),
+        matching: find.byWidgetPredicate((widget) => widget is DropdownButtonFormField<String>),
+      );
+      await tester.ensureVisible(control);
+      await tester.tap(control.hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(opcion).hitTestable().last);
+      await tester.pumpAndSettle();
+    }
+
+    await elegir('Concepto para todas las facturas', 'S01 · PROVEEDORES');
+    await elegir('Concepto para el proveedor', 'S02 · SERVICIOS');
+    await tester.enterText(find.widgetWithText(TextField, 'Filtrar proveedor o factura'), 'FAC-004');
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(total), posicionTotal);
+    expect(find.text(r'Total del proveedor $ 65'), findsOneWidget);
+    expect(find.descendant(of: modal, matching: find.text('FAC-002')), findsNothing);
+    await elegir('Concepto de la factura', 'S01 · PROVEEDORES');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Nombre de la planilla'), 'lote');
+    await tester.tap(find.text('Guardar planilla'));
+    await tester.pumpAndSettle();
+    final guardar = llamadas.singleWhere((l) => l.$1 == 'crearPlanilla').$2;
+    expect({
+      for (final linea in guardar['lineas'] as List) linea['cuentaId']: linea['conceptoId'],
+    }, {'f1': 'salida', 'f2': 'servicios', 'f4': 'salida'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('el encabezado de Nueva planilla sigue visible con teclado y texto ampliado', (tester) async {
+    await montar(tester, datos('tesoreria'), ancho: 390, alto: 844, escala: 2,
+      platform: TargetPlatform.iOS);
+    await abrirPestana(tester, 'Cuentas por pagar');
+    final crear = find.text('Nueva planilla');
+    await tester.ensureVisible(crear);
+    await tester.tap(crear);
+    await tester.pumpAndSettle();
+    final titulo = find.text('Nueva planilla de pago');
+    expect(titulo.hitTestable(), findsOneWidget);
+    final nombre = find.widgetWithText(TextFormField, 'Nombre de la planilla');
+    await tester.ensureVisible(nombre);
+    await tester.enterText(nombre, 'Texto de prueba');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(titulo.hitTestable(), findsOneWidget);
+    expect(find.text('Guardar planilla').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -974,6 +1108,7 @@ void main() {
         };
       },
     );
+    await abrirPestana(tester, 'Terceros');
     await tester.tap(find.textContaining('Traer datos de RUT (2)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Traer datos'));

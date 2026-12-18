@@ -1,5 +1,13 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-18 — Tesorería abre en Resumen y prepara las planillas desde cartera (Codex)
+
+- **Nueva planilla** está en Cuentas por pagar. La selección conserva visibles la cantidad y el saldo total. El formulario mantiene el título, los controles generales y el total mientras se recorre el detalle agrupado por proveedor. El filtro por proveedor, NIT o factura conserva los subtotales y el total completo. Se puede asignar el concepto a todas las facturas, a un proveedor o a una factura.
+- **Cargar desde Excel** abre una revisión con encabezados fijos, observaciones y acciones visibles. Cuentas por pagar y Resumen muestran la fecha y hora de la última modificación de facturas, en hora de Bogotá. El Resumen abre por defecto y muestra los porcentajes de ejecución de entradas y erogaciones. Admin presenta el módulo como Tesorería y conserva sus identificadores.
+- En Servir, Meta aceptó los avisos hacia Auditoría y Gerencia de la prueba revisada. El aviso de Gerencia a Tesorería se omitió por falta de lista asignada en Admin → WhatsApp, dentro de la configuración de Servir. Sigue pendiente identificar la lista autorizada y verificar la entrega tras la firma en producción.
+- Pasaron 109 pruebas Flutter, 42 unitarias de servidor y 16 del emulador de Firestore con las reglas activas. Se probaron 390, 768, 1024 y 1366 px, texto al 100 % y 200 %, temas Web, Android e iOS, y un teclado simulado al editar una planilla. Pendientes dispositivos Android/iPhone y el flujo con una sesión de producción.
+- Publicada la Web **2.8.58 (112)** y verificada por SHA-256 en ambos dominios. `ppTesoreriaOperar` (revisión 6) y `adminSincronizarMaestros` (revisión 19) están activas. Pasaron las comprobaciones de código, configuración, permisos y rechazo de llamadas sin sesión. El contenido de las reglas de Firestore activas coincide con el validado. Evidencia local en `outputs/support/release-2.8.58/`.
+
 ## 2026-12-18 — Tesorería: compatibilidad con borradores históricos (Codex)
 
 - La primera versión guardaba las facturas de un borrador con su reserva, pero sin número, fecha ni NIT por línea. Se confirmó el caso de Servir con una consulta de solo lectura. Al abrir la planilla se recuperan la fecha de creación y los terceros de las reservas de su misma empresa. Al guardar se asigna el número. La preparación del PDF valida los datos de pago antes de generar el documento y comprueba que el PDF vinculado conserve el número, el tercero, el importe y la cuenta.

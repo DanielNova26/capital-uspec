@@ -54,7 +54,7 @@ class ModuloMaestrosInfo {
 const kModulosMaestros = <ModuloMaestrosInfo>[
   ModuloMaestrosInfo(
     id: 'planillas_pago',
-    nombre: 'Planillas · Presupuesto y tesorería',
+    nombre: 'Tesorería',
     icono: Icons.account_balance_wallet_outlined,
     color: Color(0xFFB45309),
     panel: PanelAdminModulo.tesoreria,

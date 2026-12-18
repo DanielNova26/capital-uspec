@@ -371,7 +371,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
   List<TesoreriaDato> cuentas = const [],
 }) {
   final agregando = existente != null;
-  final lineas = [for (final c in cuentas) _Linea.deCuenta(c)];
+  final lineas = <_Linea>[];
   final numero = TextEditingController(
     text: '${existente?['numero'] ?? ctx.data['siguienteNumeroPlanilla'] ?? 1}',
   );
@@ -394,61 +394,136 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
   var anticipoManual = false;
   var verManual = cuentas.isEmpty;
 
-  return mostrarFormularioTesoreria<TesoreriaDato>(
+  var busqueda = '';
+  final conceptosValidos = conceptos.map((c) => '${c['id']}').toSet();
+
+  void agregarCuentas(Iterable<TesoreriaDato> filas) {
+    for (final c in filas) {
+      final linea = _Linea.deCuenta(c);
+      if (!conceptosValidos.contains(linea.conceptoId)) {
+        linea.conceptoId = conceptoGeneral;
+      }
+      lineas.add(linea);
+    }
+  }
+
+  agregarCuentas(cuentas);
+
+  Map<String, List<_Linea>> agrupar() {
+    final grupos = <String, List<_Linea>>{};
+    for (final l in lineas) {
+      grupos.putIfAbsent(l.nit, () => []).add(l);
+    }
+    return grupos;
+  }
+
+  String? conceptoComun(Iterable<_Linea> seleccion) {
+    final ids = seleccion.map((l) => l.conceptoId).toSet();
+    return ids.length == 1 ? ids.single : null;
+  }
+
+  void aplicarConcepto(Iterable<_Linea> seleccion, String? id) {
+    for (final l in seleccion) {
+      l.conceptoId = id;
+    }
+  }
+
+  Future<void> agregarFacturas(BuildContext dctx, StateSetter setLocal) async {
+    final r = await elegirCuentasPendientes(
+      dctx,
+      ctx,
+      excluir: lineas
+          .map((l) => l.cuentaId)
+          .where((id) => id.isNotEmpty)
+          .toSet(),
+    );
+    if (r != null && dctx.mounted) setLocal(() => agregarCuentas(r));
+  }
+
+  void agregarManual(StateSetter setLocal) {
+    final t = terceroManual;
+    final valor = centavosDesdeTexto(valorManual.text);
+    if (t == null || conceptoManual == null || valor == null || valor <= 0) {
+      setLocal(() => error = 'Para la línea elige concepto, tercero y valor.');
+      return;
+    }
+    setLocal(() {
+      lineas.add(
+        _Linea(
+          nit: '${t['documento']}',
+          tercero: '${t['razonSocial']}',
+          tipoDocumento: '${t['tipoDocumento'] ?? 'NIT'}',
+          factura: referenciaManual.text.trim().toUpperCase(),
+          conceptoId: conceptoManual,
+          valor: valor,
+          esAnticipo: anticipoManual,
+        ),
+      );
+      error = null;
+      valorManual.clear();
+      referenciaManual.clear();
+      terceroManual = null;
+      anticipoManual = false;
+      verManual = false;
+    });
+  }
+
+  Future<void> ajustar(
+    BuildContext dctx,
+    StateSetter setLocal,
+    _Linea l,
+  ) async {
+    final usado = lineas
+        .where((o) => o != l && o.nit == l.nit)
+        .fold<int>(0, (s, o) => s + o.anticipo);
+    final ok = await _ajustarLinea(
+      dctx,
+      l,
+      disponible: ctx.anticipoDisponible(l.nit) - usado,
+    );
+    if (ok && dctx.mounted) setLocal(() {});
+  }
+
+  Future<void> guardar(BuildContext dctx, StateSetter setLocal) async {
+    if (form.currentState?.validate() != true) return;
+    if (lineas.any((l) => l.conceptoId == null)) {
+      setLocal(() => error = 'Asigna un concepto a cada línea.');
+      return;
+    }
+    setLocal(() {
+      guardando = true;
+      error = null;
+    });
+    try {
+      final datos = [for (final l in lineas) l.datos];
+      final r = agregando
+          ? await ctx.operar('editarPlanilla', {
+              'id': existente['id'],
+              'agregar': datos,
+            })
+          : await ctx.operar('crearPlanilla', {
+              'numero': int.parse(numero.text),
+              'nombre': nombre.text.trim().toUpperCase(),
+              'banco': banco,
+              'fecha': fecha,
+              'lineas': datos,
+            });
+      await ctx.recargar();
+      if (dctx.mounted) Navigator.pop(dctx, r);
+    } catch (e) {
+      error = mensajeErrorTesoreria(e);
+    } finally {
+      if (dctx.mounted) setLocal(() => guardando = false);
+    }
+  }
+
+  return mostrarDialogoTesoreriaFijo<TesoreriaDato>(
     context,
     titulo: agregando
         ? 'Agregar a la planilla ${folioPlanilla(existente)}'
         : 'Nueva planilla de pago',
-    ancho: 720,
-    cuerpo: (dctx, setLocal) {
-      final total = lineas.fold<int>(0, (s, l) => s + l.neto);
-      final nits = lineas.map((l) => l.nit).toSet();
-      final incompletos = [
-        for (final n in nits)
-          if (((ctx.tercero(n)?['faltantesPago'] as List?) ?? ['Datos de pago'])
-              .isNotEmpty)
-            n,
-      ];
-      final sinConcepto = lineas
-          .where((l) => (l.conceptoId ?? conceptoGeneral) == null)
-          .length;
-
-      Future<void> agregarFacturas() async {
-        final r = await elegirCuentasPendientes(
-          dctx,
-          ctx,
-          excluir: lineas.map((l) => l.cuentaId).where((e) => e.isNotEmpty).toSet(),
-        );
-        if (r != null) setLocal(() => lineas.addAll(r.map(_Linea.deCuenta)));
-      }
-
-      void agregarManual() {
-        final t = terceroManual;
-        final v = centavosDesdeTexto(valorManual.text);
-        if (t == null || conceptoManual == null || v == null || v <= 0) {
-          setLocal(() => error = 'Para la línea elige concepto, tercero y valor.');
-          return;
-        }
-        setLocal(() {
-          lineas.add(
-            _Linea(
-              nit: '${t['documento']}',
-              tercero: '${t['razonSocial']}',
-              tipoDocumento: '${t['tipoDocumento'] ?? 'NIT'}',
-              factura: referenciaManual.text.trim().toUpperCase(),
-              conceptoId: conceptoManual,
-              valor: v,
-              esAnticipo: anticipoManual,
-            ),
-          );
-          error = null;
-          valorManual.clear();
-          referenciaManual.clear();
-          terceroManual = null;
-          anticipoManual = false;
-        });
-      }
-
+    encabezado: (dctx, setLocal) {
+      final facturas = lineas.where((l) => l.cuentaId.isNotEmpty).toList();
       return Form(
         key: form,
         child: Column(
@@ -468,7 +543,6 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       decoration: const InputDecoration(
                         labelText: 'N.º planilla',
-                        helperText: 'Sugerido',
                       ),
                       validator: (v) =>
                           (int.tryParse(v ?? '') ?? 0) > 0 ? null : 'Número',
@@ -497,7 +571,9 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                     child: DropdownButtonFormField<String>(
                       initialValue: banco,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Banco emisor'),
+                      decoration: const InputDecoration(
+                        labelText: 'Banco emisor',
+                      ),
                       items: [
                         for (final b in ctx.bancosEmisores)
                           DropdownMenuItem(value: b, child: Text(b)),
@@ -515,57 +591,95 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                   labelText: 'Nombre de la planilla',
                   hintText: 'Ej.: PROVEEDORES SEMANA 50',
                 ),
-                validator: (v) => (v ?? '').trim().isEmpty ? 'Escribe el nombre' : null,
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? 'Escribe el nombre' : null,
               ),
               const SizedBox(height: 16),
             ],
-            if (lineas.any((l) => l.cuentaId.isNotEmpty && l.conceptoId == null))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: DropdownButtonFormField<String>(
-                  initialValue: conceptoGeneral,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Concepto para las facturas sin concepto',
-                  ),
-                  items: [
-                    for (final c in conceptos)
-                      DropdownMenuItem(
-                        value: '${c['id']}',
-                        child: Text('${c['codigo']} · ${c['nombre']}', overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: (v) => setLocal(() => conceptoGeneral = v),
-                ),
+            if (facturas.isNotEmpty) ...[
+              _selectorConcepto(
+                conceptos,
+                conceptoComun(facturas),
+                'Concepto para todas las facturas',
+                guardando
+                    ? null
+                    : (id) => setLocal(() {
+                        conceptoGeneral = id;
+                        aplicarConcepto(facturas, id);
+                      }),
               ),
-            Row(
+              const SizedBox(height: 12),
+            ],
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Text(
-                    'Líneas (${lineas.length})',
-                    style: Theme.of(dctx).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
-                  ),
+                Text(
+                  '${agrupar().length} proveedores · ${lineas.length} líneas de pago',
+                  style: Theme.of(dctx).textTheme.titleSmall,
                 ),
                 TextButton.icon(
-                  onPressed: agregarFacturas,
+                  onPressed: guardando
+                      ? null
+                      : () => agregarFacturas(dctx, setLocal),
                   icon: const Icon(Icons.receipt_long_outlined),
                   label: const Text('Facturas'),
                 ),
                 TextButton.icon(
-                  onPressed: () => setLocal(() => verManual = !verManual),
+                  onPressed: guardando
+                      ? null
+                      : () => setLocal(() => verManual = !verManual),
                   icon: Icon(verManual ? Icons.expand_less : Icons.add),
-                  label: const Text('Línea'),
+                  label: const Text('Línea manual'),
                 ),
               ],
             ),
-            if (verManual)
-              Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Theme.of(dctx).colorScheme.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(12),
+            if (lineas.isNotEmpty)
+              TextField(
+                onChanged: (v) =>
+                    setLocal(() => busqueda = v.trim().toLowerCase()),
+                decoration: const InputDecoration(
+                  labelText: 'Filtrar proveedor o factura',
+                  prefixIcon: Icon(Icons.search),
+                  isDense: true,
                 ),
+              ),
+          ],
+        ),
+      );
+    },
+    contenido: (dctx, setLocal) {
+      final grupos = agrupar();
+      final incompletos = grupos.keys
+          .where(
+            (n) =>
+                ((ctx.tercero(n)?['faltantesPago'] as List?) ??
+                        ['Datos de pago'])
+                    .isNotEmpty,
+          )
+          .toList();
+      final visibles = <String, List<_Linea>>{
+        for (final g in grupos.entries)
+          g.key: g.value
+              .where(
+                (l) => '${l.tercero} ${l.nit} ${l.factura}'
+                    .toLowerCase()
+                    .contains(busqueda),
+              )
+              .toList(),
+      }..removeWhere((_, filas) => filas.isEmpty);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (verManual)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              color: Theme.of(dctx).colorScheme.surfaceContainerLow,
+              elevation: 0,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -577,20 +691,31 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                         for (final c in conceptos)
                           DropdownMenuItem(
                             value: '${c['id']}',
-                            child: Text('${c['codigo']} · ${c['nombre']}', overflow: TextOverflow.ellipsis),
+                            child: Text(
+                              '${c['codigo']} · ${c['nombre']}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
                       onChanged: (v) => setLocal(() => conceptoManual = v),
                     ),
                     const SizedBox(height: 8),
                     Autocomplete<TesoreriaDato>(
-                      key: ValueKey(terceroManual?['documento'] ?? 'tercero_${lineas.length}'),
-                      displayStringForOption: (t) => '${t['razonSocial']} · ${t['documento']}',
+                      key: ValueKey(
+                        terceroManual?['documento'] ??
+                            'tercero_${lineas.length}',
+                      ),
+                      displayStringForOption: (t) =>
+                          '${t['razonSocial']} · ${t['documento']}',
                       optionsBuilder: (v) {
                         final q = v.text.trim().toLowerCase();
                         if (q.length < 2) return const Iterable.empty();
                         return ctx.terceros
-                            .where((t) => '${t['razonSocial']} ${t['documento']}'.toLowerCase().contains(q))
+                            .where(
+                              (t) => '${t['razonSocial']} ${t['documento']}'
+                                  .toLowerCase()
+                                  .contains(q),
+                            )
                             .take(30);
                       },
                       onSelected: (t) => setLocal(() => terceroManual = t),
@@ -610,9 +735,18 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                         Expanded(
                           child: TextField(
                             controller: valorManual,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-                            decoration: const InputDecoration(labelText: 'Valor', prefixText: r'$ '),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'[0-9.,]'),
+                              ),
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Valor',
+                              prefixText: r'$ ',
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -632,7 +766,8 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                       contentPadding: EdgeInsets.zero,
                       dense: true,
                       value: anticipoManual,
-                      onChanged: (v) => setLocal(() => anticipoManual = v == true),
+                      onChanged: (v) =>
+                          setLocal(() => anticipoManual = v == true),
                       title: const Text('Es un anticipo al tercero'),
                       subtitle: const Text(
                         'Al pagarse queda como saldo a favor para cruzar con sus facturas.',
@@ -641,7 +776,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                     Align(
                       alignment: Alignment.centerRight,
                       child: FilledButton.tonalIcon(
-                        onPressed: agregarManual,
+                        onPressed: () => agregarManual(setLocal),
                         icon: const Icon(Icons.add),
                         label: const Text('Agregar línea'),
                       ),
@@ -649,226 +784,293 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                   ],
                 ),
               ),
-            if (lineas.isEmpty)
-              const VacioTesoreria('Agrega facturas pendientes o líneas de pago.')
-            else
-              for (var i = 0; i < lineas.length; i++)
-                _LineaEditable(
-                  linea: lineas[i],
-                  conceptos: conceptos,
-                  conceptoGeneral: conceptoGeneral,
-                  onConcepto: (v) => setLocal(() => lineas[i].conceptoId = v),
-                  onQuitar: () => setLocal(() => lineas.removeAt(i)),
-                  onAjustar: () async {
-                    final l = lineas[i];
-                    final usadoOtras = lineas
-                        .where((o) => o != l && o.nit == l.nit)
-                        .fold<int>(0, (s, o) => s + o.anticipo);
-                    final ok = await _ajustarLinea(
-                      dctx,
-                      l,
-                      disponible: ctx.anticipoDisponible(l.nit) - usadoOtras,
-                    );
-                    if (ok) setLocal(() {});
-                  },
-                ),
-            const Divider(height: 24),
-            Row(
+            ),
+          if (incompletos.isNotEmpty) ...[
+            Text(
+              'Completa los datos de pago antes de guardar.',
+              style: TextStyle(color: Theme.of(dctx).colorScheme.error),
+            ),
+            Wrap(
+              spacing: 8,
               children: [
-                Expanded(
-                  child: Text(
-                    '${nits.length} tercero${nits.length == 1 ? '' : 's'}',
-                    style: Theme.of(dctx).textTheme.bodySmall,
+                for (final n in incompletos)
+                  ActionChip(
+                    avatar: const Icon(Icons.edit_outlined, size: 16),
+                    label: Text(
+                      '${ctx.tercero(n)?['razonSocial'] ?? grupos[n]!.first.tercero}',
+                    ),
+                    onPressed: guardando
+                        ? null
+                        : () async {
+                            await editarTerceroTesoreria(
+                              dctx,
+                              ctx,
+                              actual: ctx.tercero(n),
+                              documentoInicial: n,
+                            );
+                            if (dctx.mounted) setLocal(() {});
+                          },
                   ),
-                ),
-                Text(
-                  'Total ${copTesoreria(total)}',
-                  style: Theme.of(dctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
-                ),
               ],
             ),
-            if (incompletos.isNotEmpty) ...[
-              const SizedBox(height: 12),
+            const SizedBox(height: 8),
+          ],
+          if (lineas.isEmpty)
+            const VacioTesoreria('Agrega facturas pendientes o líneas de pago.')
+          else if (visibles.isEmpty)
+            const VacioTesoreria(
+              'No hay proveedores ni facturas con ese filtro.',
+            )
+          else
+            PagedListSection<MapEntry<String, List<_Linea>>>(
+              items: visibles.entries.toList(),
+              etiqueta: 'proveedores',
+              itemBuilder: (context, grupo, _) {
+                final todas = grupos[grupo.key]!;
+                final neto = todas.fold<int>(0, (s, l) => s + l.neto);
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          todas.first.tercero,
+                          style: Theme.of(dctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 16,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              'Documento ${grupo.key} · ${todas.length} líneas',
+                            ),
+                            Text(
+                              'Total del proveedor ${copTesoreria(neto)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            if (grupo.value.length != todas.length)
+                              Text(
+                                'Se muestran ${grupo.value.length} de ${todas.length}',
+                              ),
+                          ],
+                        ),
+                        if (todas.length > 1) ...[
+                          const SizedBox(height: 8),
+                          _selectorConcepto(
+                            conceptos,
+                            conceptoComun(todas),
+                            'Concepto para el proveedor',
+                            guardando
+                                ? null
+                                : (id) => setLocal(
+                                    () => aplicarConcepto(todas, id),
+                                  ),
+                          ),
+                        ],
+                        for (final l in grupo.value) ...[
+                          const Divider(height: 20),
+                          _LineaEditable(
+                            key: ObjectKey(l),
+                            linea: l,
+                            conceptos: conceptos,
+                            onConcepto: guardando
+                                ? null
+                                : (id) => setLocal(() => l.conceptoId = id),
+                            onQuitar: guardando
+                                ? null
+                                : () => setLocal(() => lineas.remove(l)),
+                            onAjustar: guardando
+                                ? null
+                                : () => ajustar(dctx, setLocal, l),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      );
+    },
+    pie: (dctx, setLocal) {
+      final total = lineas.fold<int>(0, (s, l) => s + l.neto);
+      final sinConcepto = lineas.where((l) => l.conceptoId == null).length;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (error != null)
+            Text(
+              error!,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: Theme.of(dctx).colorScheme.error),
+            )
+          else if (sinConcepto > 0)
+            Text(
+              '$sinConcepto líneas sin concepto.',
+              style: TextStyle(color: Colors.orange.shade800),
+            ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 6,
+            children: [
               Text(
-                'Completa los datos de pago de estos terceros antes de guardar:',
-                style: TextStyle(color: Theme.of(dctx).colorScheme.error),
+                '${MediaQuery.sizeOf(dctx).width < 600 ? 'Total' : 'Total de la planilla'} ${copTesoreria(total)}',
+                style: Theme.of(
+                  dctx,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
               ),
               Wrap(
-                spacing: 8,
+                spacing: 6,
                 children: [
-                  for (final n in incompletos)
-                    ActionChip(
-                      avatar: const Icon(Icons.edit_outlined, size: 16),
-                      label: Text(
-                        '${ctx.tercero(n)?['razonSocial'] ?? lineas.firstWhere((l) => l.nit == n).tercero}',
-                      ),
-                      onPressed: () async {
-                        await editarTerceroTesoreria(
-                          dctx,
-                          ctx,
-                          actual: ctx.tercero(n),
-                          documentoInicial: n,
-                        );
-                        setLocal(() {});
-                      },
-                    ),
+                  TextButton(
+                    onPressed: guardando ? null : () => Navigator.pop(dctx),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: guardando || lineas.isEmpty
+                        ? null
+                        : () => guardar(dctx, setLocal),
+                    icon: guardando
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined),
+                    label: Text(agregando ? 'Agregar' : 'Guardar planilla'),
+                  ),
                 ],
               ),
             ],
-            if (sinConcepto > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '$sinConcepto línea${sinConcepto == 1 ? '' : 's'} sin concepto.',
-                  style: TextStyle(color: Colors.orange.shade800),
-                ),
-              ),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(error!, style: TextStyle(color: Theme.of(dctx).colorScheme.error)),
-              ),
-          ],
-        ),
+          ),
+        ],
       );
     },
-    acciones: (dctx, setLocal) => [
-      TextButton(
-        onPressed: guardando ? null : () => Navigator.pop(dctx),
-        child: const Text('Cancelar'),
-      ),
-      FilledButton.icon(
-        onPressed: guardando || lineas.isEmpty
-            ? null
-            : () async {
-                if (!form.currentState!.validate()) return;
-                if (lineas.any((l) => (l.conceptoId ?? conceptoGeneral) == null)) {
-                  setLocal(() => error = 'Asigna un concepto a cada línea.');
-                  return;
-                }
-                setLocal(() {
-                  guardando = true;
-                  error = null;
-                });
-                try {
-                  for (final l in lineas) {
-                    l.conceptoId ??= conceptoGeneral;
-                  }
-                  final datos = [for (final l in lineas) l.datos];
-                  final r = agregando
-                      ? await ctx.operar('editarPlanilla', {
-                          'id': existente['id'],
-                          'agregar': datos,
-                        })
-                      : await ctx.operar('crearPlanilla', {
-                          'numero': int.parse(numero.text),
-                          'nombre': nombre.text.trim().toUpperCase(),
-                          'banco': banco,
-                          'fecha': fecha,
-                          'lineas': datos,
-                        });
-                  await ctx.recargar();
-                  if (dctx.mounted) Navigator.pop(dctx, r);
-                } catch (e) {
-                  error = mensajeErrorTesoreria(e);
-                } finally {
-                  if (dctx.mounted) setLocal(() => guardando = false);
-                }
-              },
-        icon: guardando
-            ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-            : const Icon(Icons.save_outlined),
-        label: Text(agregando ? 'Agregar' : 'Guardar planilla'),
-      ),
-    ],
   );
 }
 
+Widget _selectorConcepto(
+  List<TesoreriaDato> conceptos,
+  String? actual,
+  String etiqueta,
+  ValueChanged<String?>? onChanged,
+) => DropdownButtonFormField<String>(
+  key: ValueKey(actual),
+  initialValue: actual,
+  isExpanded: true,
+  isDense: true,
+  decoration: InputDecoration(labelText: etiqueta, isDense: true),
+  items: [
+    for (final c in conceptos)
+      DropdownMenuItem(
+        value: '${c['id']}',
+        child: Text(
+          '${c['codigo']} · ${c['nombre']}',
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+  ],
+  onChanged: onChanged,
+);
+
 class _LineaEditable extends StatelessWidget {
   const _LineaEditable({
+    super.key,
     required this.linea,
     required this.conceptos,
-    required this.conceptoGeneral,
     required this.onConcepto,
     required this.onQuitar,
     required this.onAjustar,
   });
+
   final _Linea linea;
   final List<TesoreriaDato> conceptos;
-  final String? conceptoGeneral;
-  final ValueChanged<String?> onConcepto;
-  final VoidCallback onQuitar;
-  final VoidCallback onAjustar;
+  final ValueChanged<String?>? onConcepto;
+  final VoidCallback? onQuitar;
+  final VoidCallback? onAjustar;
 
   @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.symmetric(vertical: 4),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, c) {
+      final amplia = anchoAmplio(c, context, 660);
+      final detalle = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
             children: [
-              Expanded(
-                child: Text(
-                  linea.tercero,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
+              Text(
+                linea.factura.isNotEmpty
+                    ? linea.factura
+                    : (linea.esAnticipo ? 'Anticipo' : 'Pago directo'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              Text(copTesoreria(linea.neto), style: const TextStyle(fontWeight: FontWeight.w800)),
-              IconButton(
-                tooltip: 'Quitar línea',
-                onPressed: onQuitar,
-                icon: const Icon(Icons.close, size: 18),
+              Text(
+                'Neto ${copTesoreria(linea.neto)}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
               ),
             ],
           ),
-          Text(
-            '${linea.nit} · ${linea.factura.isEmpty ? (linea.esAnticipo ? 'ANTICIPO' : 'PAGO DIRECTO') : linea.factura}'
-            '${linea.esAbono ? ' · abono (saldo ${copTesoreria(linea.saldo)})' : ''}'
-            '${linea.esAnticipo ? ' · anticipo' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          if (linea.ajustada && (linea.totalRetenciones > 0 || linea.anticipo > 0))
+          if (linea.esAbono) Text('Abono · saldo ${copTesoreria(linea.saldo)}'),
+          if (linea.totalRetenciones > 0 || linea.anticipo > 0)
             Text(
               'Aplicado ${copTesoreria(linea.valor)}'
-              '${linea.totalRetenciones > 0 ? ' − retenciones ${copTesoreria(linea.totalRetenciones)}' : ''}'
-              '${linea.anticipo > 0 ? ' − anticipo ${copTesoreria(linea.anticipo)}' : ''}',
+              '${linea.totalRetenciones > 0 ? ' · Retenciones ${copTesoreria(linea.totalRetenciones)}' : ''}'
+              '${linea.anticipo > 0 ? ' · Anticipo ${copTesoreria(linea.anticipo)}' : ''}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: onAjustar,
-              icon: const Icon(Icons.tune, size: 18),
-              label: const Text('Abono, retenciones y anticipo'),
-            ),
-          ),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            initialValue: linea.conceptoId,
-            isExpanded: true,
-            isDense: true,
-            decoration: InputDecoration(
-              labelText: 'Concepto',
-              hintText: conceptoGeneral == null ? null : 'El general',
-              isDense: true,
-            ),
-            items: [
-              for (final c in conceptos)
-                DropdownMenuItem(
-                  value: '${c['id']}',
-                  child: Text('${c['codigo']} · ${c['nombre']}', overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: onConcepto,
+          TextButton.icon(
+            onPressed: onAjustar,
+            icon: const Icon(Icons.tune, size: 18),
+            label: const Text('Abono, retenciones y anticipo'),
           ),
         ],
-      ),
-    ),
+      );
+      final concepto = _selectorConcepto(
+        conceptos,
+        linea.conceptoId,
+        'Concepto de la factura',
+        onConcepto,
+      );
+      final quitar = IconButton(
+        tooltip: 'Quitar línea',
+        onPressed: onQuitar,
+        icon: const Icon(Icons.close, size: 18),
+      );
+      return amplia
+          ? Row(
+              children: [
+                Expanded(child: detalle),
+                const SizedBox(width: 16),
+                Expanded(child: concepto),
+                quitar,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: detalle),
+                    quitar,
+                  ],
+                ),
+                const SizedBox(height: 6),
+                concepto,
+              ],
+            );
+    },
   );
 }
 
@@ -957,13 +1159,6 @@ class _PlanillasTabState extends State<PlanillasTab> {
       ),
     );
     return ok == true ? control.text.trim() : null;
-  }
-
-  Future<void> _nueva() async {
-    final r = await dialogoPlanillaTesoreria(context, ctx);
-    if (r != null && mounted) {
-      avisoTesoreria(context, 'Planilla N.º ${r['numero']} creada en borrador.');
-    }
   }
 
   Future<void> _agregar(TesoreriaDato p) async {
@@ -1141,21 +1336,14 @@ class _PlanillasTabState extends State<PlanillasTab> {
             EncabezadoTesoreria(
               titulo: 'Planillas',
               ayuda:
-                  'Borrador: se edita (agregar o liberar líneas). Generar PDF la '
+                  'Crea la planilla desde Cuentas por pagar. En borrador puedes '
+                  'agregar o liberar líneas. Generar PDF la '
                   'envía a Auditoría y firma de Gerencia (En firma). Firmada = '
-                  'Aprobada para pago: ya no se anula. Al confirmar el pago, las '
-                  'facturas quedan pagadas y suman al ejecutado. Después se '
+                  'Aprobada para pago y suma al ejecutado. Confirmar el pago '
+                  'actualiza los saldos de las facturas. Después se '
                   'envía el aviso de pago por correo a cada tercero. Si un número '
                   'de planilla tuvo un error, agrega las facturas a esa misma '
                   'planilla mientras esté en borrador.',
-              acciones: [
-                if (ctx.puedeOperar)
-                  FilledButton.icon(
-                    onPressed: _ocupado ? null : _nueva,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Nueva planilla'),
-                  ),
-              ],
             ),
             if (_ocupado) const LinearProgressIndicator(),
             const SizedBox(height: 12),

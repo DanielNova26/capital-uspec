@@ -19,6 +19,13 @@ String porcentajeTesoreria(num parte, num total, {bool espacio = true}) {
   return '${NumberFormat('#,##0.0', 'es_CO').format(p)}${espacio ? ' ' : ''}%';
 }
 
+String porcentajeIndicadorTesoreria(double proporcion) {
+  final porcentaje = proporcion * 100;
+  if (porcentaje > 0 && porcentaje < 0.0001) return '< 0,0001 %';
+  final formato = porcentaje < 1 ? '#,##0.####' : '#,##0.##';
+  return '${NumberFormat(formato, 'es_CO').format(porcentaje)} %';
+}
+
 String copTesoreria(Object? centavos, {bool compacto = false}) {
   final c = (centavos as num?)?.round() ?? 0;
   final negativo = c < 0;
@@ -88,6 +95,15 @@ String fechaCorta(Object? iso) {
   final s = '${iso ?? ''}';
   final p = s.split('-');
   return p.length == 3 ? '${p[2]}/${p[1]}/${p[0]}' : s;
+}
+
+String fechaActualizacionCartera(String? iso) {
+  final utc = DateTime.tryParse(iso ?? '')?.toUtc();
+  if (utc == null) return 'Sin actualizaciones registradas';
+  final bogota = utc.subtract(const Duration(hours: 5));
+  final hora = bogota.hour.toString().padLeft(2, '0');
+  final minuto = bogota.minute.toString().padLeft(2, '0');
+  return '${fechaCorta(fechaIsoDe(bogota))} · $hora:$minuto (Colombia)';
 }
 
 String periodoAnterior(String periodo, [int meses = 1]) {

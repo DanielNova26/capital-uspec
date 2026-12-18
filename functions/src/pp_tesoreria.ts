@@ -471,9 +471,16 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const s = await tx.get(db.collection(tabla).where("empresaId", "==", empresaId));
         return s.docs.map((doc) => ({...doc.data(), id: doc.id}));
       };
-      const guardar = (tabla: string, id: string, datos: Dato) => tx.set(db.collection(tabla).doc(id), {
-        ...datos, empresaId, actualizadoPor: userId, updatedAt: ts(),
-      }, {merge: true});
+      let carteraActualizada = false;
+      const marcarCartera = () => {
+        if (carteraActualizada) return;
+        carteraActualizada = true;
+        tx.set(db.collection(tablas.config).doc(empresaId), {cuentasActualizadasEn: ts()}, {merge: true});
+      };
+      const guardar = (tabla: string, id: string, datos: Dato) => {
+        tx.set(db.collection(tabla).doc(id), {...datos, empresaId, actualizadoPor: userId, updatedAt: ts()}, {merge: true});
+        if (tabla === tablas.cuentas) marcarCartera();
+      };
       const auditar = (datos: Dato) => tx.create(db.collection(tablas.auditoria).doc(), {
         empresaId, accion, actorId: userId, ...datos, createdAt: ts(),
       });
@@ -507,6 +514,9 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const conceptos = await listar(tablas.conceptos);
         const planillas = await listar(tablas.borradores);
         const cuentas = await listar(tablas.cuentas);
+        const ultimaActualizacionCuentas = cuentas.reduce((max, c) =>
+          Math.max(max, c.updatedAt?.toMillis?.() ?? 0, c.createdAt?.toMillis?.() ?? 0),
+        config.cuentasActualizadasEn?.toMillis?.() ?? 0);
         const cuentasPorId = new Map(cuentas.map((c) => [c.id, c]));
         const firmaIds = [...new Set(planillas.map((p) => String(p.firmaPlanillaId ?? "")).filter(Boolean))];
         const firmas = firmaIds.length
@@ -523,6 +533,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           verNumeroCuenta: verNumero,
           nombresEmpresa: [empresaId, empresa.nombre, empresa.razonSocial, empresa.nombreCorto].filter(Boolean),
           conceptos, presupuesto: await listar(tablas.presupuesto), cuentas,
+          cuentasActualizadasEn: ultimaActualizacionCuentas > 0 ? new Date(ultimaActualizacionCuentas).toISOString() : null,
           entradas: await listar(tablas.entradas),
           anticipos: (await listar(tablas.anticipos)).map((a) => ({...a, disponibleCentavos: disponibleAnticipo(a)})),
           borradores: planillas.map((p) => proyectarPlanilla(
@@ -1157,6 +1168,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
             exigir(!p || p.estado === "anulada", `La factura está en la planilla N.º ${p?.numero}. Libérala o elimina la planilla primero.`);
           }
           tx.delete(ref);
+          marcarCartera();
           auditar({tipo, documentoId: ref.id, nit: c.nit, factura: c.factura, saldoCentavos: c.saldoCentavos});
           return {eliminados: 1};
         }

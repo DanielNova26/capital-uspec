@@ -76,6 +76,8 @@ class ResumenTab extends StatelessWidget {
                   'completar. Toca "Ver detalle" para ir a cada pestaña.',
             ),
             const SizedBox(height: 12),
+            ActualizacionCarteraTesoreria(ctx: ctx),
+            const SizedBox(height: 12),
             FilaKpi([
               KpiTesoreria(
                 titulo: 'Entradas del mes',
@@ -96,6 +98,8 @@ class ResumenTab extends StatelessWidget {
               KpiTesoreria(
                 titulo: resultado >= 0 ? 'Superávit del mes' : 'Déficit del mes',
                 valor: copTesoreria(resultado.abs()),
+                avance: r.entradasPresupuesto > 0 ? resultado.abs() / r.entradasPresupuesto : null,
+                etiquetaAvance: 'del presupuesto de entradas',
                 icono: resultado >= 0 ? Icons.trending_up : Icons.trending_down,
                 color: resultado >= 0 ? colorBueno(context) : colorCritico(context),
               ),
@@ -103,6 +107,8 @@ class ResumenTab extends StatelessWidget {
                 titulo: 'Cuentas por pagar',
                 valor: copTesoreria(cartera),
                 detalle: 'Vencido ${copTesoreria(vencida)}',
+                avance: cartera > 0 ? vencida / cartera : null,
+                etiquetaAvance: 'vencido',
                 icono: Icons.receipt_long_outlined,
                 color: vencida > 0 ? colorCritico(context) : null,
               ),
