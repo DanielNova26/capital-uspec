@@ -194,7 +194,7 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
     }
     final nombreActor = '${user?['nombres'] ?? user?['nombre'] ?? ''}'.trim();
     final terceros = {
-      for (final t in filasTesoreria(data['terceros'])) '${t['documento']}': t,
+      for (final t in filasTesoreria(p['tercerosFirma'])) '${t['documento']}': t,
     };
     final conceptos = {
       for (final c in filasTesoreria(data['conceptos'])) '${c['id']}': c,
@@ -204,7 +204,10 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
       for (var i = 0; i < lineas.length; i++)
         () {
           final l = lineas[i];
-          final t = terceros['${l['nit']}'] ?? const <String, dynamic>{};
+          final t = terceros['${l['nit']}'];
+          if (t == null) {
+            throw StateError('Prepara los datos de pago del tercero antes de generar el PDF.');
+          }
           final tipo = kTiposCuentaTercero['${t['tipoCuenta']}'] ?? '';
           return PpExcelFila(
             rowIndex: i,

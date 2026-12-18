@@ -440,6 +440,11 @@ List<String> periodosConDatos(
 String estadoPlanilla(TesoreriaDato p) =>
     '${p['estadoVisible'] ?? p['estado'] ?? ''}';
 
+String folioPlanilla(TesoreriaDato p) {
+  final numero = p['numero'];
+  return numero == null ? 'Sin número' : 'N.º $numero';
+}
+
 String fechaPresupuestalPlanilla(TesoreriaDato p) {
   final estado = estadoPlanilla(p);
   if (estado == 'aprobada_pago' || estado == 'pagada') {
@@ -457,7 +462,7 @@ bool planillaAnulable(String estado) =>
 Map<String, List<TesoreriaDato>> lineasPorTercero(TesoreriaDato planilla) {
   final grupos = <String, List<TesoreriaDato>>{};
   for (final l in filasTesoreria(planilla['lineas'])) {
-    grupos.putIfAbsent('${l['nit']}', () => []).add(l);
+    grupos.putIfAbsent('${l['nit'] ?? ''}', () => []).add(l);
   }
   return grupos;
 }

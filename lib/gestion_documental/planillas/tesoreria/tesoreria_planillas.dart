@@ -397,7 +397,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
   return mostrarFormularioTesoreria<TesoreriaDato>(
     context,
     titulo: agregando
-        ? 'Agregar a la planilla N.º ${existente['numero']}'
+        ? 'Agregar a la planilla ${folioPlanilla(existente)}'
         : 'Nueva planilla de pago',
     ancho: 720,
     cuerpo: (dctx, setLocal) {
@@ -968,7 +968,7 @@ class _PlanillasTabState extends State<PlanillasTab> {
 
   Future<void> _agregar(TesoreriaDato p) async {
     final r = await dialogoPlanillaTesoreria(context, ctx, existente: p);
-    if (r != null && mounted) avisoTesoreria(context, 'Líneas agregadas a la planilla N.º ${p['numero']}.');
+    if (r != null && mounted) avisoTesoreria(context, 'Líneas agregadas a la planilla ${folioPlanilla(r)}.');
   }
 
   Future<void> _editar(TesoreriaDato p) async {
@@ -978,7 +978,7 @@ class _PlanillasTabState extends State<PlanillasTab> {
       context: context,
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, setLocal) => AlertDialog(
-          title: Text('Planilla N.º ${p['numero']}'),
+          title: Text('Planilla · ${folioPlanilla(p)}'),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -1049,15 +1049,20 @@ class _PlanillasTabState extends State<PlanillasTab> {
       context,
       titulo: 'Generar PDF para firma',
       mensaje:
-          'Se genera el PDF de la planilla N.º ${p['numero']} por '
-          '${copTesoreria(p['totalCentavos'])} y pasa a revisión de Auditoría '
+          'La planilla ${folioPlanilla(p)} por ${copTesoreria(p['totalCentavos'])} '
+          'pasa a revisión de Auditoría '
           'y firma de Gerencia. Mientras esté en firma no se edita.',
       aceptar: 'Generar y enviar',
     );
     if (!ok) return;
     await _ejecutar('PDF generado: la planilla está en firma.', () async {
-      final firmaId = await generar(p);
-      await ctx.operar('vincularFirma', {'id': p['id'], 'planillaFirmaId': firmaId});
+      final respuesta = await ctx.operar('prepararFirma', {'id': p['id']});
+      final listaParaFirma = Map<String, dynamic>.from(respuesta['planilla'] as Map);
+      final firmaId = await generar({
+        ...listaParaFirma,
+        'tercerosFirma': respuesta['terceros'],
+      });
+      await ctx.operar('vincularFirma', {'id': listaParaFirma['id'], 'planillaFirmaId': firmaId});
       await ctx.recargar();
     });
   }
@@ -1077,7 +1082,7 @@ class _PlanillasTabState extends State<PlanillasTab> {
 
   Future<void> _anular(TesoreriaDato p) async {
     final motivo = await _motivo(
-      'Anular planilla N.º ${p['numero']}',
+      'Anular planilla · ${folioPlanilla(p)}',
       'Las facturas quedan pendientes de nuevo y, si había PDF en firma, se anula.',
       'Anular',
     );
@@ -1266,7 +1271,7 @@ class _TarjetaPlanillaTesoreriaState extends State<TarjetaPlanillaTesoreria> {
     final estiloTenue = anulada ? const TextStyle(color: Colors.grey) : null;
 
     final titulo = Text(
-      'N.º ${p['numero']} · ${p['nombre']}',
+      '${folioPlanilla(p)} · ${p['nombre']}',
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(fontWeight: FontWeight.w800).merge(estiloTenue),
@@ -1401,7 +1406,7 @@ class _TarjetaPlanillaTesoreriaState extends State<TarjetaPlanillaTesoreria> {
                           ctx,
                           tipo: 'planilla',
                           datos: {'id': p['id']},
-                          que: 'la planilla N.º ${p['numero']}',
+                          que: 'la planilla ${folioPlanilla(p)}',
                           detalle: estado == 'pagada'
                               ? 'Sus facturas recuperan el saldo pagado y los anticipos cruzados vuelven. '
                               : 'Sus facturas vuelven a pendientes. ',
@@ -1439,7 +1444,7 @@ class _Tercero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = ctx.tercero(nit);
-    final nombre = '${lineas.first['terceroNombre'] ?? t?['razonSocial'] ?? nit}';
+    final nombre = '${lineas.first['terceroNombre'] ?? lineas.first['proveedorNombre'] ?? t?['razonSocial'] ?? nit}';
     return Container(
       margin: const EdgeInsets.only(top: 8),
       decoration: BoxDecoration(
@@ -1458,8 +1463,9 @@ class _Tercero extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(nombre, style: const TextStyle(fontWeight: FontWeight.w800)),
-                      Text(
+                      Text(nombre.isEmpty ? 'Tercero por verificar' : nombre,
+                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                      if (nit.isNotEmpty) Text(
                         '$nit${t == null ? '' : ' · ${bancoTercero(t['bancoCodigo'])} · ${kTiposCuentaTercero['${t['tipoCuenta']}'] ?? ''} ${t['numeroCuenta'] ?? ''}'}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),

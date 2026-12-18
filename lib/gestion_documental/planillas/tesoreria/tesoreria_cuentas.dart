@@ -529,7 +529,7 @@ class _CuentasTabState extends State<CuentasTab> {
       context,
       existente == null
           ? 'Planilla N.º ${r['numero']} creada en borrador.'
-          : 'Facturas agregadas a la planilla N.º ${existente['numero']}.',
+          : 'Facturas agregadas a la planilla ${folioPlanilla(r)}.',
     );
     widget.onIrPlanillas?.call();
   }
@@ -808,7 +808,7 @@ class _CuentasTabState extends State<CuentasTab> {
                           for (final p in borradores.take(20))
                             PopupMenuItem(
                               value: p,
-                              child: Text('N.º ${p['numero']} · ${p['nombre']}'),
+                              child: Text('${folioPlanilla(p)} · ${p['nombre']}'),
                             ),
                         ],
                         child: const Chip(

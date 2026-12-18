@@ -91,7 +91,7 @@ function gerenciaPresupuestoVigente(u, empresaId, config, rol) {
 // Acciones operativas de Tesorería: terceros, cartera, planillas, pagos y avisos.
 exports.ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
     "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
-    "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
+    "prepararFirma", "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
     "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut"];
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
 exports.TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];

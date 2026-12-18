@@ -218,6 +218,7 @@ Future<void> montar(
   double escala = 1,
   TargetPlatform platform = TargetPlatform.android,
   OperarTesoreriaPrueba? operar,
+  Future<String> Function(TesoreriaDato)? generarPdfFirma,
 }) async {
   tester.view.physicalSize = Size(ancho, alto);
   tester.view.devicePixelRatio = 1;
@@ -235,6 +236,7 @@ Future<void> montar(
         data: data,
         onOperate: operar ?? (_, [d = const {}]) async => {},
         onReload: () async {},
+        generarPdfFirma: generarPdfFirma,
       ),
     ),
   );
@@ -687,6 +689,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Confirmar pago'), findsOneWidget);
     expect(find.text('Enviar avisos para pago'), findsOneWidget);
+  });
+
+  testWidgets('Planillas prepara un borrador histórico antes de crear el PDF', (tester) async {
+    final d = datos('tesoreria');
+    final inicial = filasTesoreria(d['borradores']).first;
+    final historico = {...inicial}..remove('numero');
+    d['borradores'] = [historico];
+    final llamadas = <String>[];
+    TesoreriaDato? enviado;
+    var datosCompletos = false;
+    await montar(
+      tester,
+      d,
+      operar: (accion, [datos = const {}]) async {
+        llamadas.add(accion);
+        if (accion == 'prepararFirma') {
+          if (!datosCompletos) throw StateError('Completa los datos de pago.');
+          return {
+            'planilla': {...historico, 'numero': 7},
+            'terceros': d['terceros'],
+          };
+        }
+        expect(datos['planillaFirmaId'], 'pdf-prueba');
+        return {};
+      },
+      generarPdfFirma: (p) async {
+        enviado = p;
+        return 'pdf-prueba';
+      },
+    );
+    final tab = find.descendant(of: find.byType(TabBar), matching: find.text('Planillas'));
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sin número · SEMANA 50'));
+    await tester.pumpAndSettle();
+    Future<void> generar() async {
+      await tester.tap(find.text('Generar PDF para firma'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Generar y enviar'));
+      await tester.pumpAndSettle();
+    }
+    await generar();
+    expect(llamadas, ['prepararFirma']);
+    expect(enviado, isNull);
+    expect(find.textContaining('Completa los datos de pago'), findsOneWidget);
+    datosCompletos = true;
+    await generar();
+    expect(llamadas, ['prepararFirma', 'prepararFirma', 'vincularFirma']);
+    expect(enviado?['numero'], 7);
+    expect(enviado?['tercerosFirma'], d['terceros']);
   });
 
   testWidgets('Nueva entrada registra concepto, valor y observación del ingreso', (tester) async {

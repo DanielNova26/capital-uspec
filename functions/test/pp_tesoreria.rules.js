@@ -118,11 +118,13 @@ test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', a
 
   const pActual = (await operar('tesoreria', 'cargar')).borradores.find((x) => x.id === p.id);
   const filas = pActual.lineas.map((l) => ({valor: l.valorCentavos / 100,
-    extras: {nit: l.nit, no_factura_orden_de_compra: l.factura + (l.esAbono ? ' (ABONO)' : '')}}));
-  const datosFirma = {empresaId, estado: 'pendiente_firma_gerencia', tesoreriaPlanillaId: p.id, loteId: 'L1'};
+    extras: {nit: l.nit, no_factura_orden_de_compra: l.factura + (l.esAbono ? ' (ABONO)' : ''),
+      no_cuenta: '3001234567', codigo_banco: '0007'}}));
+  const datosFirma = {empresaId, estado: 'pendiente_firma_gerencia', tesoreriaPlanillaId: p.id, loteId: 'L1',
+    nombrePlanillaDetectado: String(pActual.numero)};
   const firma = db.doc('TBL_PP_PLANILLAS/firma1');
   await firma.set({...datosFirma, datosExcel: {filas_rows: [{...filas[0], valor: 7}, ...filas.slice(1)]}});
-  await assert.rejects(operar('tesoreria', 'vincularFirma', {id: p.id, planillaFirmaId: 'firma1'}), /cambió/);
+  await assert.rejects(operar('tesoreria', 'vincularFirma', {id: p.id, planillaFirmaId: 'firma1'}), /cambiaron/);
   await firma.update({datosExcel: {filas_rows: filas}});
   const sesion = (rol) => env.authenticatedContext(contexto(rol).auth.uid, contexto(rol).auth.token).firestore();
   const gerencia = doc(sesion('gerencia'), firma.path);
@@ -345,4 +347,65 @@ test('RUT del expediente: bucket explícito, completar vacíos, errores por PDF 
     await assert.rejects(operar('auditoria', 'completarDesdeRut', {documentos: ['900123456']}), /no permite/);
     await assert.rejects(operar('tesoreria', 'leerRut', {documento: '900123456'}, 'B'), /no permite/);
   } finally { storage.bucket = original; }
+});
+
+test('un borrador histórico conserva sus facturas y puede entrar al circuito de firma', async () => {
+  const id = 'borrador-historico';
+  const cuentaId = 'reserva-historica';
+  const nit = '900123440';
+  const linea = {cuentaId, proveedorId: 'proveedor-historico', proveedorNombre: 'PROVEEDOR HISTÓRICO',
+    factura: 'HIST-1', conceptoId: 'concepto-historico', valorCentavos: 400000};
+  const ref = db.doc(`TBL_PP_BORRADORES/${id}`);
+  const cuenta = db.doc(`TBL_PP_CXP/${cuentaId}`);
+  await ref.set({empresaId, estado: 'borrador', nombre: 'Borrador histórico', banco: 'BBVA', periodo: '2026-12',
+    createdAt: admin.firestore.Timestamp.fromDate(new Date('2026-12-15T02:00:00Z')),
+    lineas: [linea], cuentaIds: [cuentaId], totalCentavos: 400000});
+  await cuenta.set({empresaId, nit, proveedorId: linea.proveedorId, proveedorNombre: linea.proveedorNombre,
+    conceptoId: linea.conceptoId, factura: linea.factura, saldoCentavos: 400000, estado: 'reservada', borradorId: id});
+  const antes = (await operar('tesoreria', 'cargar')).borradores.find((p) => p.id === id);
+  assert.equal(antes.fecha, '2026-12-14');
+  assert.equal(antes.lineas[0].nit, nit);
+  assert.deepEqual((await ref.get()).get('lineas'), [linea]);
+  assert.equal((await ref.get()).get('numero'), undefined);
+  await assert.rejects(operar('auditoria', 'prepararFirma', {id}), /no permite/);
+  await assert.rejects(operar('tesoreria', 'prepararFirma', {id}), /Completa en Terceros.*Número de cuenta/);
+  assert.equal((await ref.get()).get('numero'), undefined);
+
+  const editada = await operar('tesoreria', 'editarPlanilla', {id, nombre: 'Borrador recuperado', banco: 'BBVA'});
+  const numero = editada.numero;
+  assert.ok(Number.isSafeInteger(numero) && numero > 0);
+  assert.equal((await ref.get()).get('fecha'), '2026-12-14');
+  assert.equal((await cuenta.get()).get('saldoCentavos'), 400000);
+  assert.equal((await cuenta.get()).get('borradorId'), id);
+  await db.doc(`TBL_PAGOS_BENEFICIARIOS/A_${nit}`).set({empresaId, nombre: linea.proveedorNombre,
+    email: 'tesoreria@example.com', bancoCodigo: '0007', tipoCuenta: '2'});
+  await db.doc(`TBL_PAGOS_BENEFICIARIOS_CUENTA/A_${nit}`).set({empresaId: 'B', numeroCuenta: '123456789'});
+  await assert.rejects(operar('tesoreria', 'prepararFirma', {id}), /Número de cuenta/);
+  await db.doc(`TBL_PAGOS_BENEFICIARIOS_CUENTA/A_${nit}`).update({empresaId});
+  const preparada = await operar('tesoreria', 'prepararFirma', {id});
+  assert.equal(preparada.planilla.numero, numero);
+  assert.equal(preparada.planilla.lineas[0].valorCentavos, 400000);
+  assert.equal(preparada.terceros[0].numeroCuenta, '123456789');
+  const pdf = db.doc('TBL_PP_PLANILLAS/pdf-historico');
+  const filas = [{valor: 4000, extras: {
+    nit, no_factura_orden_de_compra: linea.factura, codigo_banco: '0007', no_cuenta: '123456789',
+  }}];
+  await pdf.set({empresaId, estado: 'pendiente_firma_gerencia', tesoreriaPlanillaId: id, loteId: 'HIST',
+    nombrePlanillaDetectado: 'null', datosExcel: {filas_rows: filas}});
+  await assert.rejects(operar('tesoreria', 'vincularFirma', {id, planillaFirmaId: pdf.id}), /número del PDF/);
+  await pdf.update({nombrePlanillaDetectado: String(numero), datosExcel: {
+    filas_rows: [{...filas[0], extras: {...filas[0].extras, no_cuenta: ''}}],
+  }});
+  await assert.rejects(operar('tesoreria', 'vincularFirma', {id, planillaFirmaId: pdf.id}), /datos de pago cambiaron/);
+  await pdf.update({datosExcel: {filas_rows: filas}});
+  await operar('tesoreria', 'vincularFirma', {id, planillaFirmaId: pdf.id});
+  const actor = contexto('gerencia').auth;
+  const cliente = env.authenticatedContext(actor.uid, actor.token).firestore();
+  await assertSucceeds(updateDoc(doc(cliente, pdf.path), {
+    estado: 'firmada', firmadoPor: 'gerencia', firmadoEn: Timestamp.fromDate(new Date('2026-12-16T15:00:00Z')),
+  }));
+  const aprobada = (await operar('tesoreria', 'cargar')).borradores.find((p) => p.id === id);
+  assert.equal(aprobada.estadoVisible, 'aprobada_pago');
+  assert.equal(aprobada.fechaFirmaGerencia, '2026-12-16');
+  assert.equal(aprobada.totalCentavos, 400000);
 });

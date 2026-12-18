@@ -60,7 +60,7 @@ export function gerenciaPresupuestoVigente(u: TesoreriaDato, empresaId: string,
 // Acciones operativas de Tesorería: terceros, cartera, planillas, pagos y avisos.
 export const ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
   "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
-  "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
+  "prepararFirma", "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
   "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut"];
 
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.

@@ -1,5 +1,11 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-18 — Tesorería: compatibilidad con borradores históricos (Codex)
+
+- La primera versión guardaba las facturas de un borrador con su reserva, pero sin número, fecha ni NIT por línea. Se confirmó el caso de Servir con una consulta de solo lectura. Al abrir la planilla se recuperan la fecha de creación y los terceros de las reservas de su misma empresa. Al guardar se asigna el número. La preparación del PDF valida los datos de pago antes de generar el documento y comprueba que el PDF vinculado conserve el número, el tercero, el importe y la cuenta.
+- Pasaron 106 pruebas Flutter, 24 unitarias de servidor y 15 en el emulador con las reglas publicadas. Se verificaron la edición de un borrador histórico, el aviso por datos de pago pendientes y el paso a «Aprobadas para pago» después de la firma de Gerencia. Las facturas del caso siguen en su borrador. Falta completar los datos de pago de los terceros y probar la firma con una sesión real. Android y iPhone físicos siguen pendientes.
+- Publicada la Web **2.8.57 (111)** y verificada por SHA-256 en ambos dominios. `ppTesoreriaOperar` quedó activa en la revisión 5 con el paquete probado y la misma configuración e IAM. El endpoint rechazó la llamada sin sesión. Se verificaron las reglas de Firestore ya activas. Evidencia local en `outputs/support/release-2.8.57/`.
+
 ## 2026-12-18 — Tesorería Web 2.8.56 (110) publicada (Codex)
 
 - Publicada la versión **2.8.56 (110)** en Firebase Hosting `to-do-gestion`, con los cambios de Tesorería del commit `4d82852`. Ambos dominios sirven la versión nueva. `version.json`, `index.html`, `flutter_bootstrap.js` y `main.dart.js` coinciden por SHA-256 con el build release. Pasaron los controles de archivos públicos, CSP y restricciones y cuotas de Maps.

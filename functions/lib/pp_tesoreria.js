@@ -316,6 +316,24 @@ function proyectarPlanilla(p, firma, empresaId) {
     return { ...p, firmaEstado, estadoVisible: (0, pp_tesoreria_policy_1.estadoPlanilla)(p, firmaEstado),
         fechaFirmaGerencia: firmadoEn ? (0, pp_tesoreria_policy_1.hoyBogota)(firmadoEn) : p.fechaFirmaGerencia ?? "" };
 }
+const numeroPlanillaValido = (v) => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < 1e7;
+// La primera versión guardaba la reserva sin fecha, número ni NIT en las líneas.
+function completarBorradorHistorico(p, cuentas) {
+    if (p.estado !== "borrador")
+        return p;
+    const creada = p.createdAt?.toDate?.();
+    const lineas = (Array.isArray(p.lineas) ? p.lineas : []).map((l) => {
+        if (l.id && l.nit)
+            return l;
+        const c = cuentas.get(String(l.cuentaId ?? ""));
+        if (c?.empresaId !== p.empresaId || c?.borradorId !== p.id || c?.estado !== "reservada" ||
+            c.factura !== l.factura || c.proveedorId !== l.proveedorId || c.saldoCentavos !== l.valorCentavos ||
+            typeof c.nit !== "string" || !c.nit.trim())
+            return l;
+        return { ...l, id: l.cuentaId, nit: c.nit, terceroNombre: l.terceroNombre || l.proveedorNombre || c.proveedorNombre || c.nit };
+    });
+    return { ...p, fecha: p.fecha || (creada ? (0, pp_tesoreria_policy_1.hoyBogota)(creada) : ""), lineas };
+}
 // Aviso de pago al tercero, con el mismo detalle que el Excel que usa hoy Tesorería.
 function correoAvisoPago(input) {
     const total = (0, pp_tesoreria_policy_1.sumarCentavos)(input.lineas.map((l) => l.valorCentavos));
@@ -490,6 +508,8 @@ async function operarTesoreria(raw, context) {
                 const verNumero = ROLES_BANCARIOS.includes(nivel);
                 const conceptos = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.conceptos);
                 const planillas = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores);
+                const cuentas = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas);
+                const cuentasPorId = new Map(cuentas.map((c) => [c.id, c]));
                 const firmaIds = [...new Set(planillas.map((p) => String(p.firmaPlanillaId ?? "")).filter(Boolean))];
                 const firmas = firmaIds.length
                     ? await tx.getAll(...firmaIds.map((id) => db.collection(PLANILLAS_FIRMA).doc(id))) : [];
@@ -504,10 +524,10 @@ async function operarTesoreria(raw, context) {
                     puedeEliminar: nivel === "desarrollador",
                     verNumeroCuenta: verNumero,
                     nombresEmpresa: [empresaId, empresa.nombre, empresa.razonSocial, empresa.nombreCorto].filter(Boolean),
-                    conceptos, presupuesto: await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.presupuesto), cuentas: await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas),
+                    conceptos, presupuesto: await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.presupuesto), cuentas,
                     entradas: await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.entradas),
                     anticipos: (await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.anticipos)).map((a) => ({ ...a, disponibleCentavos: (0, pp_tesoreria_policy_1.disponibleAnticipo)(a) })),
-                    borradores: planillas.map((p) => proyectarPlanilla(p, porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId)),
+                    borradores: planillas.map((p) => proyectarPlanilla(completarBorradorHistorico(p, cuentasPorId), porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId)),
                     siguienteNumeroPlanilla: (0, pp_tesoreria_policy_1.siguienteNumeroPlanilla)(planillas),
                     siguientesCodigos: { entrada: (0, pp_tesoreria_policy_1.siguienteCodigoConcepto)("entrada", conceptos.map((c) => c.codigo)),
                         salida: (0, pp_tesoreria_policy_1.siguienteCodigoConcepto)("salida", conceptos.map((c) => c.codigo)) },
@@ -715,8 +735,21 @@ async function operarTesoreria(raw, context) {
                     firmaRef = db.collection(PLANILLAS_FIRMA).doc(identificador(p.firmaPlanillaId));
                     firma = (await tx.get(firmaRef)).data();
                 }
-                const proyectada = proyectarPlanilla({ ...p, id: ref.id }, firma, empresaId);
-                return { ref, p: proyectada, firmaEstado: proyectada.firmaEstado, firmaRef, estado: proyectada.estadoVisible };
+                const lineas = Array.isArray(p.lineas) ? p.lineas : [];
+                const idsHistoricos = [...new Set(lineas.filter((l) => l.cuentaId && (!l.id || !l.nit))
+                        .map((l) => String(l.cuentaId)))];
+                const cuentas = p.estado === "borrador" && idsHistoricos.length
+                    ? await tx.getAll(...idsHistoricos.map((i) => db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas).doc(identificador(i)))) : [];
+                const cuentasPorId = new Map(cuentas.map((c) => [c.id, c.data() ?? {}]));
+                const completa = completarBorradorHistorico({ ...p, id: ref.id }, cuentasPorId);
+                const proyectada = proyectarPlanilla(completa, firma, empresaId);
+                return { ref, p: proyectada, firmaEstado: proyectada.firmaEstado, firmaRef, estado: proyectada.estadoVisible,
+                    datosHistoricos: !numeroPlanillaValido(p.numero) || !p.fecha || idsHistoricos.length > 0 };
+            };
+            const numeroDelBorrador = async (p) => {
+                const numero = numeroPlanillaValido(p.numero) ? p.numero : (0, pp_tesoreria_policy_1.siguienteNumeroPlanilla)(await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores));
+                (0, pp_tesoreria_policy_1.validarTesoreria)(numeroPlanillaValido(numero), "No hay un número de planilla válido para asignar.");
+                return numero;
             };
             const anularFirma = (firmaRef, firmaEstado, motivo, planilla) => {
                 if (!firmaRef || ["anulada", "rechazada", ""].includes(firmaEstado))
@@ -740,6 +773,30 @@ async function operarTesoreria(raw, context) {
             };
             const leerAnticipos = async (ids) => ids.length
                 ? (await tx.getAll(...ids.map(antRef))).filter((x) => x.exists && x.data()?.empresaId === empresaId) : [];
+            const validarDatosPago = async (lineas) => {
+                const nits = [...new Set(lineas.map((l) => l.nit))];
+                if (!nits.length)
+                    return [];
+                const refs = nits.map((n) => db.collection(BENEFICIARIOS).doc(`${empresaId}_${n}`));
+                const nrefs = nits.map((n) => db.collection(NUMEROS).doc(`${empresaId}_${n}`));
+                const [beneficiarios, numeros] = await Promise.all([tx.getAll(...refs), tx.getAll(...nrefs)]);
+                return nits.map((nit, i) => {
+                    const benef = beneficiarios[i].data();
+                    const numero = numeros[i].data();
+                    const b = benef?.empresaId === empresaId ? benef : undefined;
+                    const susLineas = lineas.filter((l) => l.nit === nit);
+                    const falta = (0, pp_tesoreria_policy_1.faltantesTercero)({ documento: nit, razonSocial: b?.nombre, correoPagos: b?.email,
+                        bancoCodigo: b?.bancoCodigo, tipoCuenta: b?.tipoCuenta,
+                        numeroCuenta: numero?.empresaId === empresaId ? numero?.numeroCuenta : undefined }, { paraPago: true });
+                    const nombre = b?.nombre || susLineas[0]?.terceroNombre || nit;
+                    (0, pp_tesoreria_policy_1.validarTesoreria)(!falta.length, `Completa en Terceros → Todos los datos de pago de ${nombre}: ${falta.join(", ")}.`);
+                    for (const l of susLineas)
+                        l.terceroNombre || (l.terceroNombre = String(b?.nombre ?? nit));
+                    return { documento: nit, razonSocial: String(b.nombre), bancoCodigo: String(b.bancoCodigo),
+                        tipoCuenta: String(b.tipoCuenta).replace(/^0+/, ""), numeroCuenta: String(numero.numeroCuenta),
+                        tipoDocumento: (0, pp_tesoreria_policy_1.tipoDocumentoDe)(b), dv: String(b.digitoVerificacion ?? "") };
+                });
+            };
             // Lee y valida las líneas nuevas: facturas de cartera o pagos manuales.
             // Cada línea liquida su abono, retenciones y anticipo cruzado (neto > 0).
             const prepararLineas = async (entrada, planillaId, actuales = []) => {
@@ -752,7 +809,6 @@ async function operarTesoreria(raw, context) {
                 (0, pp_tesoreria_policy_1.validarTesoreria)(new Set(cuentaIds).size === cuentaIds.length, "Hay facturas repetidas en la planilla.");
                 const cuentas = cuentaIds.length
                     ? await tx.getAll(...cuentaIds.map((id) => db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas).doc(identificador(id)))) : [];
-                const nits = new Set();
                 const nuevas = [];
                 for (const l of lineas) {
                     const concepto = conceptos.find((c) => c.id === l.conceptoId && c.tipo === "salida" && c.activo !== false);
@@ -783,22 +839,9 @@ async function operarTesoreria(raw, context) {
                     }
                     linea.anticipos = linea.anticipoCentavos > 0
                         ? (0, pp_tesoreria_policy_1.asignarAnticipos)(anticipos, linea.nit, linea.anticipoCentavos, reservas) : [];
-                    nits.add(linea.nit);
                     nuevas.push(linea);
                 }
-                // Todo tercero de la planilla debe tener sus datos de pago completos.
-                const refs = [...nits].map((n) => db.collection(BENEFICIARIOS).doc(`${empresaId}_${n}`));
-                const nrefs = [...nits].map((n) => db.collection(NUMEROS).doc(`${empresaId}_${n}`));
-                const [benefs, numeros] = refs.length ? await Promise.all([tx.getAll(...refs), tx.getAll(...nrefs)]) : [[], []];
-                for (const n of nits) {
-                    const b = benefs.find((s) => s.id === `${empresaId}_${n}`)?.data();
-                    const num = numeros.find((s) => s.id === `${empresaId}_${n}`)?.data();
-                    const falta = (0, pp_tesoreria_policy_1.faltantesTercero)({ documento: n, razonSocial: b?.nombre, correoPagos: b?.email,
-                        bancoCodigo: b?.bancoCodigo, tipoCuenta: b?.tipoCuenta, numeroCuenta: num?.numeroCuenta }, { paraPago: true });
-                    (0, pp_tesoreria_policy_1.validarTesoreria)(!falta.length, `Completa en Terceros los datos de pago de ${b?.nombre || n}: ${falta.join(", ")}.`);
-                    for (const l of nuevas.filter((x) => x.nit === n))
-                        l.terceroNombre || (l.terceroNombre = String(b?.nombre ?? n));
-                }
+                await validarDatosPago(nuevas);
                 return { lineas: nuevas, cuentas: cuentas.filter((s) => cuentaIds.includes(s.id)), reservas };
             };
             const reservarAnticipos = (planillaId, reservas) => {
@@ -817,7 +860,7 @@ async function operarTesoreria(raw, context) {
                 const todas = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores);
                 const numero = d.numero === undefined || d.numero === null || d.numero === ""
                     ? (0, pp_tesoreria_policy_1.siguienteNumeroPlanilla)(todas) : Number(d.numero);
-                (0, pp_tesoreria_policy_1.validarTesoreria)(Number.isSafeInteger(numero) && numero > 0 && numero < 1e7, "Número de planilla inválido.");
+                (0, pp_tesoreria_policy_1.validarTesoreria)(numeroPlanillaValido(numero), "Número de planilla inválido.");
                 (0, pp_tesoreria_policy_1.validarTesoreria)(!todas.some((p) => p.numero === numero && p.estado !== "anulada"), `La planilla N.º ${numero} ya existe. Usa la sugerida (${(0, pp_tesoreria_policy_1.siguienteNumeroPlanilla)(todas)}) o agrega las facturas a esa planilla.`);
                 const ref = db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores).doc();
                 const { lineas, cuentas, reservas } = await prepararLineas(entrada, ref.id);
@@ -835,6 +878,7 @@ async function operarTesoreria(raw, context) {
             if (accion === "editarPlanilla") {
                 const { ref, p, estado } = await leerPlanilla(d.id);
                 (0, pp_tesoreria_policy_1.validarTesoreria)(estado === "borrador", "Solo se edita una planilla en borrador. Devuélvela a borrador si ya está en firma.");
+                const numero = await numeroDelBorrador(p);
                 const actuales = Array.isArray(p.lineas) ? p.lineas : [];
                 const liberar = new Set(Array.isArray(d.liberar) ? d.liberar.map(String) : []);
                 const agregar = Array.isArray(d.agregar) && d.agregar.length
@@ -844,13 +888,18 @@ async function operarTesoreria(raw, context) {
                 (0, pp_tesoreria_policy_1.validarTesoreria)(lineas.length > 0 && lineas.length <= 100, "La planilla debe quedar con 1 a 100 líneas. Para quitarlas todas, anúlala.");
                 const sueltas = actuales.filter((l) => liberar.has(String(l.id)));
                 const liberadas = sueltas.filter((l) => l.cuentaId);
+                const refsLiberadas = liberadas.map((l) => db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas).doc(identificador(l.cuentaId)));
+                const reservasLiberadas = refsLiberadas.length ? await tx.getAll(...refsLiberadas) : [];
+                (0, pp_tesoreria_policy_1.validarTesoreria)(reservasLiberadas.every((s) => s.data()?.empresaId === empresaId && s.data()?.borradorId === ref.id &&
+                    s.data()?.estado === "reservada"), "La reserva de una factura cambió. Actualiza antes de quitarla.");
                 const anticiposSueltos = anticiposDeLineas(sueltas);
                 const vivos = new Set((await leerAnticipos([...anticiposSueltos.keys()])).map((x) => x.id));
                 const nombre = d.nombre ? texto(d.nombre) : p.nombre;
                 const banco = d.banco ?? p.banco;
                 (0, pp_tesoreria_policy_1.validarTesoreria)(pp_tesoreria_policy_1.BANCOS_EMISORES.includes(banco), "Selecciona el banco emisor.");
                 const totalCentavos = (0, pp_tesoreria_policy_1.sumarCentavos)(lineas.map((l) => l.valorCentavos));
-                tx.set(ref, { nombre, banco, lineas, totalCentavos, cuentaIds: lineas.map((l) => l.cuentaId).filter(Boolean),
+                tx.set(ref, { numero, ...(p.fecha ? { fecha: p.fecha } : {}), nombre, banco, lineas, totalCentavos,
+                    cuentaIds: lineas.map((l) => l.cuentaId).filter(Boolean),
                     actualizadoPor: userId, updatedAt: ts() }, { merge: true });
                 for (const s of agregar.cuentas)
                     guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.cuentas, s.id, { estado: "reservada", borradorId: ref.id });
@@ -861,8 +910,23 @@ async function operarTesoreria(raw, context) {
                     if (vivos.has(id))
                         tx.update(antRef(id), { [`reservas.${ref.id}`]: admin.firestore.FieldValue.increment(-v), updatedAt: ts() });
                 }
-                auditar({ documentoId: ref.id, numero: p.numero, agregadas: agregar.lineas.length, liberadas: liberar.size, totalCentavos });
-                return { id: ref.id, totalCentavos };
+                auditar({ documentoId: ref.id, numero, agregadas: agregar.lineas.length, liberadas: liberar.size, totalCentavos });
+                return { id: ref.id, numero, totalCentavos };
+            }
+            if (accion === "prepararFirma") {
+                const { ref, p, estado, datosHistoricos } = await leerPlanilla(d.id);
+                (0, pp_tesoreria_policy_1.validarTesoreria)(estado === "borrador", "Solo se prepara el PDF de una planilla en borrador. Actualiza la bandeja.");
+                const numero = await numeroDelBorrador(p);
+                (0, pp_tesoreria_policy_1.validarTesoreria)(p.fecha, "El borrador no tiene fecha de creación verificable. Solicita revisar su historial antes de enviarlo a firma.");
+                const dia = (0, planeacion_policy_1.fecha)(p.fecha);
+                const lineas = p.lineas;
+                (0, pp_tesoreria_policy_1.validarTesoreria)(Array.isArray(lineas) && lineas.length && lineas.every((l) => l.id && l.nit), "Hay facturas históricas cuya reserva o tercero ya no coincide. Revisa las líneas antes de generar el PDF.");
+                const terceros = await validarDatosPago(lineas);
+                if (datosHistoricos) {
+                    guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores, ref.id, { numero, fecha: dia, lineas });
+                    auditar({ documentoId: ref.id, numero, fecha: dia, lineas: lineas.length });
+                }
+                return { planilla: { id: ref.id, numero, fecha: dia, nombre: p.nombre, banco: p.banco, lineas }, terceros };
             }
             if (accion === "anularPlanilla" || accion === "anularBorrador") {
                 const { ref, p, estado, firmaRef, firmaEstado } = await leerPlanilla(d.id);
@@ -882,7 +946,7 @@ async function operarTesoreria(raw, context) {
                     tx.update(a.ref, { [`reservas.${ref.id}`]: admin.firestore.FieldValue.delete(), updatedAt: ts() });
                 }
                 tx.set(ref, { estado: "anulada", motivoAnulacion: motivo, anuladaPor: userId, anuladaEn: ts(), updatedAt: ts() }, { merge: true });
-                auditar({ documentoId: ref.id, numero: p.numero, motivo });
+                auditar({ documentoId: ref.id, numero: p.numero ?? null, motivo });
                 return { id: ref.id };
             }
             if (accion === "devolverBorrador") {
@@ -892,7 +956,7 @@ async function operarTesoreria(raw, context) {
                 anularFirma(firmaRef, firmaEstado, motivo, p);
                 tx.set(ref, { estado: "borrador", firmaPlanillaId: "", firmaAnteriores: admin.firestore.FieldValue.arrayUnion(String(p.firmaPlanillaId ?? "")),
                     updatedAt: ts() }, { merge: true });
-                auditar({ documentoId: ref.id, numero: p.numero, motivo });
+                auditar({ documentoId: ref.id, numero: p.numero ?? null, motivo });
                 return { id: ref.id };
             }
             if (accion === "vincularFirma") {
@@ -902,16 +966,22 @@ async function operarTesoreria(raw, context) {
                     return { id: ref.id };
                 }
                 (0, pp_tesoreria_policy_1.validarTesoreria)(estado === "borrador", "La planilla ya está en firma o cerrada.");
+                (0, pp_tesoreria_policy_1.validarTesoreria)(numeroPlanillaValido(p.numero) && p.fecha, "Actualiza la aplicación y prepara el borrador antes de vincular el PDF.");
                 const f = (await tx.get(firmaRef)).data();
                 (0, pp_tesoreria_policy_1.validarTesoreria)(f?.empresaId === empresaId && f.tesoreriaPlanillaId === ref.id && f.estado !== "anulada", "El PDF de firma no corresponde a esta planilla.");
+                (0, pp_tesoreria_policy_1.validarTesoreria)(f.nombrePlanillaDetectado === String(p.numero), "El número del PDF no coincide con la planilla. Genera un documento actualizado.");
+                (0, pp_tesoreria_policy_1.validarTesoreria)(Array.isArray(p.lineas) && p.lineas.length && p.lineas.every((l) => l.nit && l.id), "Prepara las facturas y sus terceros antes de vincular el PDF.");
+                const datosPago = new Map((await validarDatosPago(p.lineas)).map((t) => [t.documento, t]));
                 const filasExcel = f.datosExcel?.filas_rows;
                 (0, pp_tesoreria_policy_1.validarTesoreria)(Array.isArray(filasExcel) && filasExcel.length === p.lineas.length &&
                     p.lineas.every((l, i) => {
                         const fila = filasExcel[i];
+                        const tercero = datosPago.get(l.nit);
                         return fila?.extras?.nit === l.nit &&
                             fila.extras.no_factura_orden_de_compra === `${l.factura ?? ""}${l.esAbono === true ? " (ABONO)" : ""}` &&
+                            fila.extras.no_cuenta === tercero?.numeroCuenta && fila.extras.codigo_banco === tercero?.bancoCodigo &&
                             Math.round(fila.valor * 100) === l.valorCentavos;
-                    }), "La planilla cambió mientras se generaba el PDF. Actualiza y genera un nuevo documento.");
+                    }), "Las facturas o los datos de pago cambiaron mientras se generaba el PDF. Actualiza y genera un documento nuevo.");
                 tx.set(ref, { estado: "en_firma", firmaPlanillaId: firmaRef.id, firmaLoteId: String(f.loteId ?? ""),
                     enviadaFirmaPor: userId, enviadaFirmaEn: ts(), updatedAt: ts() }, { merge: true });
                 auditar({ documentoId: ref.id, numero: p.numero, planillaFirmaId: firmaRef.id });
@@ -960,7 +1030,7 @@ async function operarTesoreria(raw, context) {
                 }
                 tx.set(ref, { estado: "pagada", fechaPago, fechaFirmaGerencia: p.fechaFirmaGerencia,
                     pagadaPor: userId, pagadaRegistradaEn: ts(), updatedAt: ts() }, { merge: true });
-                auditar({ documentoId: ref.id, numero: p.numero, fechaPago, totalCentavos: p.totalCentavos });
+                auditar({ documentoId: ref.id, numero: p.numero ?? null, fechaPago, totalCentavos: p.totalCentavos });
                 return { id: ref.id };
             }
             // ── Anticipos ──────────────────────────────────────────────────────────
@@ -1121,7 +1191,7 @@ async function operarTesoreria(raw, context) {
                     for (const a of creados)
                         tx.delete(antRef(a.id));
                     tx.delete(ref);
-                    auditar({ tipo, documentoId: ref.id, numero: p.numero, estado, totalCentavos: p.totalCentavos });
+                    auditar({ tipo, documentoId: ref.id, numero: p.numero ?? null, estado, totalCentavos: p.totalCentavos });
                     return { eliminados: 1 };
                 }
                 if (tipo === "anticipo") {
