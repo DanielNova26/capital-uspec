@@ -6,6 +6,7 @@
 - Resumen muestra los egresos ejecutados del mes por concepto. Las fichas y los totales de selección y proveedor presentan pesos enteros. La liquidación, el archivo plano y los informes conservan la precisión de los importes guardados.
 - Nueva planilla permite plegar cada proveedor y consultar sus datos de pago. El indicador verde muestra que están completos y el signo de interrogación abre la ficha cuando faltan datos. El concepto se asigna por proveedor o por factura.
 - Pasaron 110 pruebas de Planillas, Tesorería y maestros. Tras compactar la última fila se repitieron las 42 de Tesorería y la compilación Web de producción. Se validaron 390, 768, 1024 y 1366 px, texto al 100 % y 200 %, temas Web/Android/iOS y la paginación con scroll. La revisión en dispositivos Android e iPhone queda pendiente.
+- Publicada la Web **2.8.59 (113)** con los cambios de `9034e0d`. Los archivos de versión, HTML, arranque y JavaScript coinciden por SHA-256 con la compilación en ambos dominios. Pasaron los controles de CSP, archivos públicos y Maps. Evidencia local en `outputs/support/release-2.8.59/`.
 
 ## 2026-12-18 — Tesorería abre en Resumen y prepara las planillas desde cartera (Codex)
 
