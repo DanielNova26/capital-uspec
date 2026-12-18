@@ -1,5 +1,13 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-18 — Tesorería: firma, revisión de facturas y entradas (Codex)
+
+- El ejecutado de planillas se reconoce en la fecha de firma de Gerencia. «En planillas» reúne las que siguen en el circuito de firma. Tesorería escucha los PDF vinculados en trámite y actualiza la bandeja al aprobarse. El servidor comprueba que el PDF corresponda al detalle antes de vincularlo y las reglas exigen ese vínculo al firmar desde Gerencia. Confirmar el pago actualiza cartera y anticipos sin volver a imputar la erogación. Se conservan los ajustes manuales y la fecha de pago como referencia histórica cuando falta la fecha de firma.
+- La revisión Excel muestra diferencias frente a la cartera, permite corregir valores de facturas nuevas y guarda el motivo en Observación. Las facturas existentes conservan su saldo. Cuentas por pagar y Terceros usan cada categoría de Compras por separado. Una factura puede aparecer en varias categorías y cuenta una sola vez en los totales globales.
+- El PDF en Firmas › Firmadas muestra el detalle y total por tercero y el estado del correo. El aviso distingue la aprobación de la transferencia confirmada y usa el buzón y los destinatarios verificados de la empresa activa. Las planillas externas con filas Excel consultables admiten avisos para pago. El registro de la transferencia se hace en las planillas vinculadas a Tesorería.
+- Nueva entrada registra ingresos por fecha y concepto, con referencia, observación e historial. Las entradas suman al ejecutado y forman parte de la limpieza operativa de Tesorería. Admin abre la edición y copia de conceptos de la empresa activa. Los códigos eliminados se reutilizan con identificadores nuevos, y los conceptos con entradas registradas conservan su historia. Resumen muestra entradas primero, porcentajes de ejecución y barras horizontales por estado.
+- Validación con 105 pruebas de Flutter, 386 unitarias de Functions, 14 en el emulador de Firestore y compilación Web release. Incluye vista a 390, 768, 1024 y 1366 px con texto al 100 % y al 200 %, temas Android e iOS probados por separado, roles, empresa activa y envío con correo simulado. La prueba automatizada de Chrome quedó detenida durante la carga. Pendientes navegador autenticado, Android/iPhone físicos, envío con un buzón real y despliegue de Web, funciones y reglas.
+
 ## 2026-12-16 — Visita 00188 de Ramiriquí recuperada (Codex)
 
 - Con autorización del usuario, la visita de Calidad de `EMPRESA_002` volvió a **Programada** para el 16 de diciembre. Se liberó el formato de estación de policía y se limpiaron el inicio y el encabezado del intento. Conserva el consecutivo, la fecha, la asignación y los datos de programación.

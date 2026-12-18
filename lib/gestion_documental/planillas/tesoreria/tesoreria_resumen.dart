@@ -22,6 +22,7 @@ class ResumenTab extends StatelessWidget {
       conceptos: ctx.conceptos,
       presupuesto: ctx.filas('presupuesto'),
       planillas: ctx.planillas,
+      entradas: ctx.entradas,
       corte: ctx.hoyIso,
     );
     final cuentas = ctx.filas('cuentas');
@@ -33,13 +34,15 @@ class ResumenTab extends StatelessWidget {
       cuentas,
       hoy: ctx.hoy,
       por: AgrupacionCartera.tercero,
-      categoriaPorNit: ctx.categoriaPorNit,
+      categoriasPorNit: ctx.categoriasPorNit,
     ).take(5).toList();
     final planillas = ctx.planillas;
     int contar(String e) => planillas.where((p) => estadoPlanilla(p) == e).length;
     int sumar(String e) => planillas
         .where((p) => estadoPlanilla(p) == e)
         .fold(0, (s, p) => s + ((p['totalCentavos'] as num?)?.toInt() ?? 0));
+    const estados = ['borrador', 'en_firma', 'rechazada', 'aprobada_pago', 'pagada'];
+    final mayor = estados.map(contar).reduce((a, b) => a > b ? a : b);
     final porCompletar = ctx.terceros
         .where((t) => t['conDatosPago'] == true && ((t['faltantes'] as List?) ?? const []).isNotEmpty)
         .length;
@@ -75,18 +78,20 @@ class ResumenTab extends StatelessWidget {
             const SizedBox(height: 12),
             FilaKpi([
               KpiTesoreria(
-                titulo: 'Erogaciones del mes',
-                valor: copTesoreria(r.salidasEjecutado),
-                detalle: 'de ${copTesoreria(r.salidasPresupuesto)} presupuestado',
-                icono: Icons.north_east,
-                color: colorEjecutado(context),
-              ),
-              KpiTesoreria(
                 titulo: 'Entradas del mes',
                 valor: copTesoreria(r.entradasEjecutado),
                 detalle: 'de ${copTesoreria(r.entradasPresupuesto)} presupuestado',
+                avance: r.entradasPresupuesto > 0 ? r.entradasEjecutado / r.entradasPresupuesto : null,
                 icono: Icons.south_west,
                 color: colorPresupuesto(context),
+              ),
+              KpiTesoreria(
+                titulo: 'Erogaciones del mes',
+                valor: copTesoreria(r.salidasEjecutado),
+                detalle: 'de ${copTesoreria(r.salidasPresupuesto)} presupuestado',
+                avance: r.salidasPresupuesto > 0 ? r.salidasEjecutado / r.salidasPresupuesto : null,
+                icono: Icons.north_east,
+                color: colorEjecutado(context),
               ),
               KpiTesoreria(
                 titulo: resultado >= 0 ? 'Superávit del mes' : 'Déficit del mes',
@@ -129,27 +134,29 @@ class ResumenTab extends StatelessWidget {
                     accion: TextButton(onPressed: () => irA('planillas'), child: const Text('Abrir')),
                     child: Column(
                       children: [
-                        // Filas que se acomodan en dos líneas con texto grande.
-                        for (final e in const ['borrador', 'en_firma', 'rechazada', 'aprobada_pago', 'pagada'])
+                        for (final e in estados)
                           Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Wrap(
-                              alignment: WrapAlignment.spaceBetween,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 12,
-                              runSpacing: 4,
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Wrap(
-                                  spacing: 8,
                                   crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: 4,
                                   children: [
                                     EstadoTesoreriaChip(e),
-                                    Text('${contar(e)} planilla${contar(e) == 1 ? '' : 's'}'),
+                                    Text('${contar(e)} · ${copTesoreria(sumar(e))}'),
                                   ],
                                 ),
-                                Text(
-                                  copTesoreria(sumar(e)),
-                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                const SizedBox(height: 6),
+                                ExcludeSemantics(
+                                  child: LinearProgressIndicator(
+                                    value: mayor == 0 ? 0 : contar(e) / mayor,
+                                    minHeight: 9,
+                                    borderRadius: BorderRadius.circular(8),
+                                    color: colorEstadoTesoreria(context, e),
+                                  ),
                                 ),
                               ],
                             ),

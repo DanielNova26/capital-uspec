@@ -215,8 +215,9 @@ ImportacionTesoreria leerCuentasTesoreria(
   final incidencias = <String>[];
   final repetidas = <String>{};
   final empresas = nombresEmpresa.map(normalizarTesoreria).toSet();
-  for (var i = cabecera + 1; i < sheet.rows.length; i++) {
-    final row = sheet.rows[i];
+  final rows = sheet.rows;
+  for (var i = cabecera + 1; i < rows.length; i++) {
+    final row = rows[i];
     if (row.every((c) => c?.value == null)) continue;
     CellValue? cell(List<String> keys) {
       final j = headers.indexWhere(keys.contains);
@@ -233,13 +234,19 @@ ImportacionTesoreria leerCuentasTesoreria(
         );
         continue;
       }
-      final valorFactura = _centavos(
-        cell(['valorfactura', 'valordocumento', 'valortotal']),
-      );
-      final saldo =
-          _centavos(cell(['saldo', 'saldocop', 'deudaporpagar'])) ??
-          valorFactura;
-      if (saldo == null || saldo == 0) {
+      int? valorFactura;
+      int? saldo;
+      String? errorValor;
+      try {
+        valorFactura = _centavos(cell(['valorfactura', 'valordocumento', 'valortotal']));
+        saldo = _centavos(cell(['saldo', 'saldocop', 'deudaporpagar'])) ?? valorFactura;
+        if (saldo == null || (valorFactura != null && valorFactura <= 0 && saldo > 0)) {
+          errorValor = 'Corrige el valor de la factura o el saldo.';
+        }
+      } on FormatException catch (e) {
+        errorValor = e.message;
+      }
+      if (saldo == 0 && errorValor == null) {
         incidencias.add('Fila ${i + 1}: saldo cero; omitida.');
         continue;
       }
@@ -253,7 +260,7 @@ ImportacionTesoreria leerCuentasTesoreria(
       final tercero = _texto(
         cell(['tercero', 'nombreproveedor', 'proveedor', 'razonsocial']),
       ).trim().replaceAll(RegExp(r'\s+'), ' ');
-      if (saldo < 0) {
+      if (saldo != null && saldo < 0 && errorValor == null) {
         final fecha = _fecha(
           cell(['fechafactura', 'fechadocumento', 'fechaemision', 'fechavencimiento', 'vencimiento']),
           'Fecha',
@@ -278,10 +285,8 @@ ImportacionTesoreria leerCuentasTesoreria(
       if (factura.isEmpty) {
         throw const FormatException('Falta número de factura.');
       }
-      if (!repetidas.add('$nit|$factura')) {
-        throw const FormatException('Factura duplicada en el archivo.');
-      }
-      filas.add({
+      final fila = <String, dynamic>{
+        'filaExcel': i + 1,
         'empresaOrigen': empresa,
         'nit': nit,
         'tercero': tercero,
@@ -297,8 +302,14 @@ ImportacionTesoreria leerCuentasTesoreria(
         ),
         'valorFacturaCentavos': valorFactura ?? saldo,
         'saldoCentavos': saldo,
+        'errorValor': ?errorValor,
         'centroCosto': _texto(cell(['centrodecosto', 'centrocosto'])).trim(),
-      });
+        'observacion': _texto(cell(['observacion', 'observaciones'])).trim(),
+      };
+      if (!repetidas.add('$nit|$factura')) {
+        throw const FormatException('Factura duplicada en el archivo.');
+      }
+      filas.add(fila);
     } catch (e) {
       incidencias.add(
         'Fila ${i + 1}: ${e is FormatException ? e.message : e}',
@@ -320,25 +331,26 @@ List<String> _filaEdades(FilaCartera f) => [
 Uint8List informeCarteraTesoreria(
   List<TesoreriaDato> cuentas, {
   required DateTime hoy,
-  required Map<String, String> categoriaPorNit,
+  required Map<String, List<String>> categoriasPorNit,
+  String? categoria,
 }) {
   final porEdad = agruparCartera(
     cuentas,
     hoy: hoy,
     por: AgrupacionCartera.edad,
-    categoriaPorNit: categoriaPorNit,
+    categoriasPorNit: categoriasPorNit,
   );
   final porCategoria = agruparCartera(
     cuentas,
     hoy: hoy,
     por: AgrupacionCartera.categoria,
-    categoriaPorNit: categoriaPorNit,
+    categoriasPorNit: categoriasPorNit,
   );
   final porTercero = agruparCartera(
     cuentas,
     hoy: hoy,
     por: AgrupacionCartera.tercero,
-    categoriaPorNit: categoriaPorNit,
+    categoriasPorNit: categoriasPorNit,
   );
   final abiertas =
       cuentas
@@ -366,9 +378,12 @@ Uint8List informeCarteraTesoreria(
     ),
     HojaExcelConsulta(
       nombre: 'POR CATEGORIA',
-      columnas: const ['CATEGORÍA', ...kEdadesCartera, 'TOTAL'],
+      columnas: const ['CATEGORÍA', ...kEdadesCartera, 'TOTAL DE LA CATEGORÍA'],
       filas: [
-        for (final f in porCategoria) [f.clave, ..._filaEdades(f)],
+        for (final f in porCategoria)
+          if (categoria == null || f.clave == categoria) [f.clave, ..._filaEdades(f)],
+        if (categoria == null)
+          ['Una factura puede aparecer en varias categorías. Total sin duplicados en POR EDAD.'],
       ],
     ),
     HojaExcelConsulta(

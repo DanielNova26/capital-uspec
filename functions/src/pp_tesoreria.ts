@@ -218,7 +218,7 @@ function proyectarTerceros(proveedores: Dato[], beneficiarios: Dato[], numeros: 
       razonSocial: String(p.razonSocial ?? ""), direccion: String(p.direccion ?? ""),
       telefono: String(p.telefono ?? ""), ciudad: String(p.ciudad ?? ""),
       correoCompras: String(p.email ?? ""), contacto: String(p.contacto ?? ""),
-      categoria: categorias.join(", "), pendienteCategoria: categorias.length === 0,
+      categorias, categoria: categorias.join(", "), pendienteCategoria: categorias.length === 0,
       tieneRut: !!(rut && (rut.url || rut.path)),
       activo: p.activo !== false && p.estado !== "inactivo", origen: String(p.origen ?? "compras"),
     });
@@ -229,7 +229,7 @@ function proyectarTerceros(proveedores: Dato[], beneficiarios: Dato[], numeros: 
     const t = porDoc.get(doc) ?? {id: doc, documento: doc, enCompras: false, proveedorId: "",
       razonSocial: String(b.nombre ?? ""), direccion: String(b.direccion ?? ""),
       telefono: String(b.telefono ?? ""), ciudad: "", correoCompras: "", contacto: "",
-      categoria: "", pendienteCategoria: false, tieneRut: false, activo: true, origen: "beneficiarios"};
+      categorias: [], categoria: "", pendienteCategoria: false, tieneRut: false, activo: true, origen: "beneficiarios"};
     const numero = String(numeros.find((n) => n.id === b.id)?.numeroCuenta ?? "");
     Object.assign(t, {
       beneficiarioId: b.id, tipoDocumento: tipoDocumentoDe(b),
@@ -285,11 +285,23 @@ async function avisarCategoriaCompras(db: FirebaseFirestore.Firestore, empresaId
   return destinos.length;
 }
 
-const pesos = (centavos: number) => `$ ${Math.round(centavos / 100).toLocaleString("es-CO")}`;
+const pesos = (centavos: number) => `$ ${(centavos / 100).toLocaleString("es-CO", {
+  minimumFractionDigits: centavos % 100 ? 2 : 0, maximumFractionDigits: 2,
+})}`;
 const html = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[c] as string));
+
+function proyectarPlanilla(p: Dato, firma: Dato | undefined, empresaId: string): Dato {
+  const vigente = firma?.empresaId === empresaId &&
+    (!firma.tesoreriaPlanillaId || firma.tesoreriaPlanillaId === p.id);
+  const firmaEstado = vigente ? String(firma!.estado ?? "") : p.firmaPlanillaId ? "anulada" : "";
+  const firmadoEn = vigente && firmaEstado === "firmada" ? firma!.firmadoEn?.toDate?.() : null;
+  return {...p, firmaEstado, estadoVisible: estadoPlanilla(p, firmaEstado),
+    fechaFirmaGerencia: firmadoEn ? hoyBogota(firmadoEn) : p.fechaFirmaGerencia ?? ""};
+}
 
 // Aviso de pago al tercero, con el mismo detalle que el Excel que usa hoy Tesorería.
 export function correoAvisoPago(input: {deudor: string; nit: string; tercero: string;
+  porPagar?: boolean;
   lineas: Array<{factura: string; valorCentavos: number; brutoCentavos?: number;
     retencionesCentavos?: number; anticipoCentavos?: number; esAbono?: boolean}>}): {asunto: string; html: string; texto: string} {
   const total = sumarCentavos(input.lineas.map((l) => l.valorCentavos));
@@ -307,31 +319,84 @@ export function correoAvisoPago(input: {deudor: string; nit: string; tercero: st
       `<td style="${td};text-align:right">${pesos(Number(l.anticipoCentavos ?? 0))}</td>` : "") +
     `<td style="${td};text-align:right">${pesos(l.valorCentavos)}</td></tr>`).join("");
   const th = (t: string, derecha = false) => `<th style="padding:6px 8px;text-align:${derecha ? "right" : "left"}">${t}</th>`;
-  const frase = abonos
+  const frase = input.porPagar
+    ? "Gerencia aprobó para pago los documentos relacionados a continuación. La transferencia está pendiente de confirmación."
+    : abonos
     ? "Informamos que hemos realizado el pago de las facturas relacionadas a continuación; los abonos parciales se indican en el detalle."
     : "Informamos que hemos realizado el pago total de las facturas relacionadas a continuación.";
+  const etiquetaValor = input.porPagar ? "Valor aprobado para pago" : "Valor transferido";
+  const etiquetaDetalle = input.porPagar ? "Detalle de la aprobación" : "Detalle de la transferencia";
+  const solicitud = input.porPagar ? "" : "Solicitamos verificar estos pagos y emitir estado de cuenta actualizado.";
+  const nota = input.porPagar ? "Los valores corresponden al neto aprobado por documento."
+    : "Tenga en cuenta que este reporte incluye exclusivamente el valor neto transferido por cada documento.";
   const cuerpo = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827">
 <p>Estimado,<br><strong>${html(input.tercero)}</strong><br>NIT: ${html(input.nit)}</p>
 <p>${frase}<br>
-Solicitamos verificar estos pagos y emitir estado de cuenta actualizado.</p>
-<p style="font-size:18px">Valor transferido: <strong>${pesos(total)}</strong></p>
-<p><strong>Detalle de la transferencia:</strong></p>
+${solicitud}</p>
+<p style="font-size:18px">${etiquetaValor}: <strong>${pesos(total)}</strong></p>
+<p><strong>${etiquetaDetalle}:</strong></p>
 <table style="border-collapse:collapse;min-width:560px"><thead><tr style="background:#f3f4f6">
-${th("Deudor")}${th("Identificación", true)}${th("Nombre tercero")}${th("No documento")}${detalle ? th("Valor aplicado", true) + th("Retenciones", true) + th("Anticipo", true) : ""}${th("Valor pagado", true)}</tr></thead><tbody>${filas}</tbody>
+${th("Deudor")}${th("Identificación", true)}${th("Nombre tercero")}${th("No documento")}${detalle ? th("Valor aplicado", true) + th("Retenciones", true) + th("Anticipo", true) : ""}${th(input.porPagar ? "Neto aprobado" : "Valor pagado", true)}</tr></thead><tbody>${filas}</tbody>
 <tfoot><tr style="background:#f3f4f6;font-weight:bold"><td colspan="${detalle ? 7 : 4}" style="padding:6px 8px">Total general</td>
 <td style="padding:6px 8px;text-align:right">${pesos(total)}</td></tr></tfoot></table>
-<p style="color:#4b5563">Tenga en cuenta que este reporte incluye exclusivamente el valor neto transferido por cada documento.</p>
+<p style="color:#4b5563">${nota}</p>
 <p>Cordialmente,<br>Tesorería · ${html(input.deudor)}</p></div>`;
   const plano = [`Estimado,`, input.tercero, `NIT: ${input.nit}`, "", frase,
-    "Solicitamos verificar estos pagos y emitir estado de cuenta actualizado.", "",
-    `Valor transferido: ${pesos(total)}`, "", "Detalle de la transferencia:",
+    solicitud, "", `${etiquetaValor}: ${pesos(total)}`, "", `${etiquetaDetalle}:`,
     ...input.lineas.map((l) => `${input.deudor} | ${input.nit} | ${documento(l)} | ` +
       (detalle ? `aplicado ${pesos(Number(l.brutoCentavos ?? l.valorCentavos))} - retenciones ` +
         `${pesos(Number(l.retencionesCentavos ?? 0))} - anticipo ${pesos(Number(l.anticipoCentavos ?? 0))} = ` : "") +
       pesos(l.valorCentavos)),
     `Total general: ${pesos(total)}`, "",
-    "Tenga en cuenta que este reporte incluye exclusivamente el valor neto transferido por cada documento."].join("\n");
-  return {asunto: `Aviso de pago · ${input.deudor} · ${pesos(total)}`, html: cuerpo, texto: plano};
+    nota].join("\n");
+  return {asunto: `${input.porPagar ? "Aviso para pago" : "Aviso de pago"} · ${input.deudor} · ${pesos(total)}`, html: cuerpo, texto: plano};
+}
+
+// El PDF y el plano se generaron con estas filas. No se acepta ninguna fila
+// ni destinatario suministrado por la petición de correo.
+export function lineasPagoExcel(firma: Dato): {lineas: Dato[]; filasIncompletas: number} {
+  const datos = firma.datosExcel ?? {};
+  const filas = Array.isArray(datos.filas_rows) && datos.filas_rows.length
+    ? datos.filas_rows : datos.fila_row ? [datos.fila_row]
+      : Object.keys(datos).length ? [{valor: firma.valorDetectado, extras: datos}] : [];
+  const lineas: Dato[] = [];
+  let filasIncompletas = 0;
+  for (const row of filas) {
+    const campos = new Map(Object.entries(row?.extras ?? {}).map(([k, v]) =>
+      [normalizarEmpresaExcel(k).replace(/[^a-z0-9]/g, ""), String(v ?? "").trim()]));
+    const extra = (...claves: string[]) => claves.map((k) => campos.get(k)).find(Boolean) ?? "";
+    const nit = extra("nit", "identificacion", "documento", "cedula").replace(/[.\s]/g, "").split("-")[0];
+    const valorCentavos = typeof row?.valor === "number" ? Math.round(row.valor * 100) : 0;
+    if (!/^\d{5,15}$/.test(nit) || !Number.isSafeInteger(valorCentavos) || valorCentavos <= 0) {
+      filasIncompletas++;
+      continue;
+    }
+    lineas.push({nit, valorCentavos,
+      terceroNombre: extra("proveedor", "beneficiario", "apellidosynombres", "nombre"),
+      factura: extra("nofacturaordendecompra", "factura", "nodocumento", "referencia")});
+  }
+  return {lineas, filasIncompletas};
+}
+
+async function leerPagoFirma(tx: FirebaseFirestore.Transaction, db: FirebaseFirestore.Firestore,
+  empresaId: string, firmaId: unknown) {
+  const id = identificador(firmaId);
+  const firma = (await tx.get(db.collection(PLANILLAS_FIRMA).doc(id))).data();
+  exigir(firma?.empresaId === empresaId && firma.estado === "firmada", "La planilla debe estar firmada por Gerencia en esta empresa.");
+  if (firma.tesoreriaPlanillaId) {
+    const ref = db.collection(tablas.borradores).doc(identificador(firma.tesoreriaPlanillaId));
+    const p = (await tx.get(ref)).data();
+    exigir(p?.empresaId === empresaId && p.firmaPlanillaId === id && p.estado !== "anulada",
+      "El PDF aún no está vinculado a una planilla vigente de Tesorería.");
+    return {ref, p: proyectarPlanilla({...p, id: ref.id}, firma, empresaId),
+      solicitud: {id: ref.id}, filasIncompletas: 0, excel: false};
+  }
+  const ref = db.collection(ENVIOS).doc(idDe("firma-excel", empresaId, id));
+  const registro = (await tx.get(ref)).data();
+  const {lineas, filasIncompletas} = lineasPagoExcel(firma);
+  return {ref, p: {numero: firma.nombrePlanillaDetectado ?? firma.nombreArchivoOriginal ?? "",
+    estadoVisible: "aprobada_pago", lineas, avisos: registro?.avisos ?? {}},
+  solicitud: {firmaId: id}, filasIncompletas, excel: true};
 }
 
 interface Acceso {
@@ -426,7 +491,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const firmaIds = [...new Set(planillas.map((p) => String(p.firmaPlanillaId ?? "")).filter(Boolean))];
         const firmas = firmaIds.length
           ? await tx.getAll(...firmaIds.map((id) => db.collection(PLANILLAS_FIRMA).doc(id))) : [];
-        const estadoFirma = new Map(firmas.map((s) => [s.id, s.data()?.empresaId === empresaId ? String(s.data()?.estado ?? "") : "anulada"]));
+        const porFirma = new Map(firmas.map((s) => [s.id, s.data()]));
         const salida: Dato = {
           nivel, empresaNombre,
           config: {operacionHabilitada: config.operacionHabilitada === true, empresaExcel: config.empresaExcel ?? "",
@@ -438,9 +503,9 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           verNumeroCuenta: verNumero,
           nombresEmpresa: [empresaId, empresa.nombre, empresa.razonSocial, empresa.nombreCorto].filter(Boolean),
           conceptos, presupuesto: await listar(tablas.presupuesto), cuentas: await listar(tablas.cuentas),
+          entradas: await listar(tablas.entradas),
           anticipos: (await listar(tablas.anticipos)).map((a) => ({...a, disponibleCentavos: disponibleAnticipo(a)})),
-          borradores: planillas.map((p) => ({...p, firmaEstado: estadoFirma.get(String(p.firmaPlanillaId ?? "")) ?? "",
-            estadoVisible: estadoPlanilla(p, estadoFirma.get(String(p.firmaPlanillaId ?? "")) ?? "")})),
+          borradores: planillas.map((p) => proyectarPlanilla(p, porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId)),
           siguienteNumeroPlanilla: siguienteNumeroPlanilla(planillas),
           siguientesCodigos: {entrada: siguienteCodigoConcepto("entrada", conceptos.map((c) => c.codigo)),
             salida: siguienteCodigoConcepto("salida", conceptos.map((c) => c.codigo))},
@@ -449,6 +514,20 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         salida.terceros = proyectarTerceros(await listar(PROVEEDORES), await listar(BENEFICIARIOS),
           verNumero ? await listar(NUMEROS) : [], verNumero);
         return JSON.parse(JSON.stringify(salida));
+      }
+
+      if (accion === "detalleAvisosFirma") {
+        const {p, solicitud, filasIncompletas} = await leerPagoFirma(tx, db, empresaId, d.firmaId);
+        const nits = [...new Set<string>((p.lineas ?? []).map((l: Dato) => String(l.nit)))];
+        const beneficiarios = nits.length
+          ? await tx.getAll(...nits.map((nit) => db.collection(BENEFICIARIOS).doc(`${empresaId}_${nit}`))) : [];
+        const correos = Object.fromEntries(nits.map((nit, i) => [nit, String(beneficiarios[i].get("email") ?? "")]));
+        return JSON.parse(JSON.stringify({
+          numero: p.numero ?? "", estadoVisible: p.estadoVisible, lineas: p.lineas ?? [],
+          avisos: p.avisos ?? {}, solicitud, filasIncompletas, correos,
+          correoConfigurado: !!config.correoCuentaId,
+          puedeEnviar: permisoTesoreria(nivel, "enviarAvisosPago", config.operacionHabilitada === true, gerenciaAutorizada),
+        }));
       }
 
       if (accion === "guardarTercero") {
@@ -536,7 +615,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           "Ya existe un concepto activo con ese nombre.");
         // El consecutivo se asigna al guardar: lo que no se guarda no lo consume.
         const codigo = siguienteCodigoConcepto(d.tipo, conceptos.map((c) => c.codigo));
-        const id = idDe(empresaId, codigo);
+        const id = db.collection(tablas.conceptos).doc().id;
         tx.create(db.collection(tablas.conceptos).doc(id), {codigo, nombre, tipo: d.tipo, activo: true,
           consecutivo: Number(codigo.slice(1)), empresaId, actualizadoPor: userId, createdAt: ts(), updatedAt: ts()});
         auditar({documentoId: id, codigo, nombre, tipo: d.tipo});
@@ -559,6 +638,31 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         auditar({documentoId: id, conceptoId, periodo, campo, anteriorCentavos: anterior?.[campo] ?? null,
           valorCentavos: valor, motivo, revision: (anterior?.revision ?? 0) + 1});
         return {id, revision: (anterior?.revision ?? 0) + 1};
+      }
+
+      if (accion === "registrarEntrada") {
+        const conceptoId = identificador(d.conceptoId);
+        const dia = fecha(d.fecha);
+        exigir(dia <= hoyBogota(), "La fecha de la entrada no puede ser futura.");
+        const valorCentavos = centavosTesoreria(d.valorCentavos);
+        const referencia = opcional(d.referencia, 120);
+        const observacion = opcional(d.observacion, 500);
+        const id = idDe(empresaId, userId, identificador(d.solicitudId));
+        const ref = db.collection(tablas.entradas).doc(id);
+        const anterior = (await tx.get(ref)).data();
+        if (anterior) {
+          exigir(anterior.conceptoId === conceptoId && anterior.fecha === dia &&
+            anterior.valorCentavos === valorCentavos && anterior.referencia === referencia &&
+            anterior.observacion === observacion, "La solicitud ya se guardó con otros datos. Actualiza la lista.");
+          return {id};
+        }
+        const concepto = (await tx.get(db.collection(tablas.conceptos).doc(conceptoId))).data();
+        exigir(concepto?.empresaId === empresaId && concepto.tipo === "entrada" && concepto.activo !== false,
+          "Selecciona un concepto de entrada activo de esta empresa.");
+        const entrada = {conceptoId, fecha: dia, valorCentavos, referencia, observacion};
+        guardar(tablas.entradas, id, {...entrada, createdAt: ts(), registradoPor: userId});
+        auditar({documentoId: id, ...entrada});
+        return {id};
       }
 
       if (accion === "importarCuentas") {
@@ -590,6 +694,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
             fechaFactura: f.fechaFactura ? fecha(f.fechaFactura) : "", vencimiento: fecha(f.vencimiento),
             valorFacturaCentavos: f.valorFacturaCentavos ? centavosTesoreria(f.valorFacturaCentavos) : saldo,
             saldoCentavos: saldo, conceptoId, centroCosto: String(f.centroCosto ?? "").trim().slice(0, 160),
+            observacion: opcional(f.observacion, 500),
             estado: "pendiente", borradorId: "", origen: d.origen === "excel" ? "excel" : "manual"});
         }
         const existentes = await tx.getAll(...[...documentos.keys()].map((id) => db.collection(tablas.cuentas).doc(id)));
@@ -607,14 +712,14 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const ref = db.collection(tablas.borradores).doc(identificador(id));
         const p = (await tx.get(ref)).data();
         exigir(p?.empresaId === empresaId, "La planilla no existe en esta empresa.");
-        let firmaEstado = "";
+        let firma: Dato | undefined;
         let firmaRef: FirebaseFirestore.DocumentReference | null = null;
         if (p.firmaPlanillaId) {
           firmaRef = db.collection(PLANILLAS_FIRMA).doc(identificador(p.firmaPlanillaId));
-          const f = (await tx.get(firmaRef)).data();
-          firmaEstado = f?.empresaId === empresaId ? String(f.estado ?? "") : "anulada";
+          firma = (await tx.get(firmaRef)).data();
         }
-        return {ref, p: {...p, id: ref.id} as Dato, firmaEstado, firmaRef, estado: estadoPlanilla(p, firmaEstado)};
+        const proyectada = proyectarPlanilla({...p, id: ref.id}, firma, empresaId);
+        return {ref, p: proyectada, firmaEstado: proyectada.firmaEstado, firmaRef, estado: proyectada.estadoVisible};
       };
       const anularFirma = (firmaRef: FirebaseFirestore.DocumentReference | null, firmaEstado: string, motivo: string, planilla: Dato) => {
         if (!firmaRef || ["anulada", "rechazada", ""].includes(firmaEstado)) return;
@@ -794,11 +899,22 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
 
       if (accion === "vincularFirma") {
         const {ref, p, estado} = await leerPlanilla(d.id);
-        exigir(estado === "borrador", "La planilla ya está en firma o cerrada.");
         const firmaRef = db.collection(PLANILLAS_FIRMA).doc(identificador(d.planillaFirmaId));
+        if (p.firmaPlanillaId === firmaRef.id && ["en_firma", "aprobada_pago", "pagada"].includes(estado)) {
+          return {id: ref.id};
+        }
+        exigir(estado === "borrador", "La planilla ya está en firma o cerrada.");
         const f = (await tx.get(firmaRef)).data();
         exigir(f?.empresaId === empresaId && f.tesoreriaPlanillaId === ref.id && f.estado !== "anulada",
           "El PDF de firma no corresponde a esta planilla.");
+        const filasExcel = f.datosExcel?.filas_rows;
+        exigir(Array.isArray(filasExcel) && filasExcel.length === p.lineas.length &&
+          p.lineas.every((l: Dato, i: number) => {
+            const fila = filasExcel[i];
+            return fila?.extras?.nit === l.nit &&
+              fila.extras.no_factura_orden_de_compra === `${l.factura ?? ""}${l.esAbono === true ? " (ABONO)" : ""}` &&
+              Math.round(fila.valor * 100) === l.valorCentavos;
+          }), "La planilla cambió mientras se generaba el PDF. Actualiza y genera un nuevo documento.");
         tx.set(ref, {estado: "en_firma", firmaPlanillaId: firmaRef.id, firmaLoteId: String(f.loteId ?? ""),
           enviadaFirmaPor: userId, enviadaFirmaEn: ts(), updatedAt: ts()}, {merge: true});
         auditar({documentoId: ref.id, numero: p.numero, planillaFirmaId: firmaRef.id});
@@ -845,7 +961,8 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
             reservas: {}, movimientos: [], estado: "abierto", origen: "planilla", planillaId: ref.id, numero: p.numero ?? null,
             descripcion: `Planilla N.º ${p.numero ?? ""} · ${l.factura ?? "ANTICIPO"}`, creadoPor: userId, createdAt: ts(), updatedAt: ts()});
         }
-        tx.set(ref, {estado: "pagada", fechaPago, pagadaPor: userId, pagadaRegistradaEn: ts(), updatedAt: ts()}, {merge: true});
+        tx.set(ref, {estado: "pagada", fechaPago, fechaFirmaGerencia: p.fechaFirmaGerencia,
+          pagadaPor: userId, pagadaRegistradaEn: ts(), updatedAt: ts()}, {merge: true});
         auditar({documentoId: ref.id, numero: p.numero, fechaPago, totalCentavos: p.totalCentavos});
         return {id: ref.id};
       }
@@ -939,6 +1056,8 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           const usada = (await listar(tablas.borradores)).find((p) => p.estado !== "anulada" &&
             (Array.isArray(p.lineas) ? p.lineas : []).some((l: Dato) => l.conceptoId === ref.id));
           exigir(!usada, `El concepto está en la planilla N.º ${usada?.numero}. Elimina o anula esa planilla primero.`);
+          exigir(!(await listar(tablas.entradas)).some((e) => e.conceptoId === ref.id),
+            "El concepto tiene entradas registradas. Puedes inactivarlo para conservar su historial.");
           const cuentas = (await listar(tablas.cuentas)).filter((x) => x.conceptoId === ref.id);
           const presupuesto = (await listar(tablas.presupuesto)).filter((x) => x.conceptoId === ref.id);
           for (const x of cuentas) guardar(tablas.cuentas, x.id, {conceptoId: ""});
@@ -1093,23 +1212,38 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
 // ella; el resultado queda en la planilla y permite reintentar los fallidos.
 async function enviarAvisos(db: FirebaseFirestore.Firestore, userId: string, empresaId: string, d: Dato) {
   exigir(Array.isArray(d.nits) && d.nits.length > 0 && d.nits.length <= 100, "Selecciona los terceros a notificar.");
-  const ref = db.collection(tablas.borradores).doc(identificador(d.id));
   const preparado = await db.runTransaction(async (tx) => {
     const {config, empresaNombre} = await verificarAcceso(tx, db, userId, empresaId, "enviarAvisosPago");
     exigir(config.correoCuentaId, "Desarrollo debe elegir en Admin el buzón que envía los avisos de pago.");
-    const p = (await tx.get(ref)).data();
-    exigir(p?.empresaId === empresaId, "La planilla no existe en esta empresa.");
-    let firmaEstado = "";
-    if (p.firmaPlanillaId) firmaEstado = String((await tx.get(db.collection(PLANILLAS_FIRMA).doc(identificador(p.firmaPlanillaId)))).data()?.estado ?? "");
-    const estado = estadoPlanilla(p, firmaEstado);
+    const pago = d.firmaId ? await leerPagoFirma(tx, db, empresaId, d.firmaId) : null;
+    const ref = pago?.ref ?? db.collection(tablas.borradores).doc(identificador(d.id));
+    let p: Dato;
+    if (pago) {
+      exigir(!pago.filasIncompletas, "Hay filas incompletas en el Excel de la planilla. Revisa el PDF antes de enviar.");
+      p = pago.p;
+    } else {
+      const actual = (await tx.get(ref)).data();
+      exigir(actual?.empresaId === empresaId, "La planilla no existe en esta empresa.");
+      const firma = actual.firmaPlanillaId
+        ? (await tx.get(db.collection(PLANILLAS_FIRMA).doc(identificador(actual.firmaPlanillaId)))).data()
+        : undefined;
+      p = proyectarPlanilla({...actual, id: ref.id}, firma, empresaId);
+    }
+    const estado = p.estadoVisible;
     exigir(["aprobada_pago", "pagada"].includes(estado), "Los avisos se envían cuando la planilla está aprobada para pago.");
+    exigir(!d.estadoEsperado || d.estadoEsperado === estado, "El estado de pago cambió. Actualiza la planilla antes de enviar.");
+    const porPagar = estado !== "pagada";
+    const tipo = porPagar ? "aprobacion" : "pago";
     const lineas: Dato[] = Array.isArray(p.lineas) ? p.lineas : [];
     const avisos: Dato = p.avisos ?? {};
     const envios: Dato[] = [];
+    const reenvios = new Set(Array.isArray(d.reenviarNits) ? d.reenviarNits.map(String) : []);
     for (const nit of new Set<string>(d.nits.map(String))) {
       const suyas = lineas.filter((l) => l.nit === nit);
       exigir(suyas.length, `El tercero ${nit} no está en la planilla.`);
-      if (["enviado", "enviando"].includes(avisos[nit]?.estado) && d.reenviar !== true) continue;
+      if (avisos[nit]?.estado === "enviando" ||
+        (avisos[nit]?.estado === "enviado" && (avisos[nit].tipo ?? "pago") === tipo &&
+          !reenvios.has(nit) && d.reenviar !== true)) continue;
       const b = (await tx.get(db.collection(BENEFICIARIOS).doc(`${empresaId}_${nit}`))).data();
       const correo = String(b?.email ?? "").trim();
       envios.push({nit, correo, tercero: String(suyas[0].terceroNombre || b?.nombre || nit),
@@ -1118,11 +1252,15 @@ async function enviarAvisos(db: FirebaseFirestore.Firestore, userId: string, emp
           anticipoCentavos: Number(l.anticipoCentavos ?? 0), esAbono: l.esAbono === true}))});
     }
     for (const e of envios) {
-      tx.update(ref, {[`avisos.${e.nit}`]: {estado: correoValido(e.correo) ? "enviando" : "sin_correo",
-        correo: e.correo, solicitadoPor: userId, solicitadoEn: ts()}});
+      tx.set(ref, {
+        ...(pago?.excel ? {empresaId, firmaId: d.firmaId} : {}),
+        avisos: {[e.nit]: {estado: correoValido(e.correo) ? "enviando" : "sin_correo",
+          tipo, correo: e.correo, solicitadoPor: userId, solicitadoEn: ts()}},
+      }, {merge: true});
     }
-    return {envios, cuentaId: String(config.correoCuentaId), empresaNombre};
+    return {ref, envios, cuentaId: String(config.correoCuentaId), empresaNombre, porPagar, tipo};
   });
+  const ref = preparado.ref;
   let enviados = 0;
   let fallidos = 0;
   for (const e of preparado.envios) {
@@ -1130,16 +1268,18 @@ async function enviarAvisos(db: FirebaseFirestore.Firestore, userId: string, emp
       fallidos++; continue;
     }
     try {
-      const msg = correoAvisoPago({deudor: preparado.empresaNombre, nit: e.nit, tercero: e.tercero, lineas: e.lineas});
+      const msg = correoAvisoPago({deudor: preparado.empresaNombre, nit: e.nit, tercero: e.tercero,
+        lineas: e.lineas, porPagar: preparado.porPagar});
       const r = await enviarCorreoDesdeCuenta({empresaId, cuentaId: preparado.cuentaId, to: e.correo,
         subject: msg.asunto, html: msg.html, texto: msg.texto});
       await ref.update({[`avisos.${e.nit}`]: {estado: "enviado", correo: e.correo, desde: r.desde,
-        messageId: r.messageId, enviadoPor: userId, enviadoEn: ts()}});
+        tipo: preparado.tipo, messageId: r.messageId, enviadoPor: userId, enviadoEn: ts()}});
       enviados++;
     } catch (error) {
       fallidos++;
       await ref.update({[`avisos.${e.nit}`]: {estado: "fallido", correo: e.correo,
-        error: (error instanceof Error ? error.message : String(error)).slice(0, 300), enviadoPor: userId, enviadoEn: ts()}});
+        tipo: preparado.tipo, error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+        enviadoPor: userId, enviadoEn: ts()}});
     }
   }
   await db.collection(tablas.auditoria).add({empresaId, accion: "enviarAvisosPago", actorId: userId,
@@ -1208,11 +1348,16 @@ export const ppTesoreriaResumenDiario = functions.region("us-central1").runWith(
         if (!nuevo) continue;
         const leer = async (tabla: string) => (await db.collection(tabla).where("empresaId", "==", empresaId).get())
           .docs.map((s) => ({...s.data(), id: s.id}) as Dato);
-        const [empresa, conceptos, presupuesto, planillas, cuentas] = await Promise.all([
+        const [empresa, conceptos, presupuesto, planillas, cuentas, entradas] = await Promise.all([
           db.collection("TBL_EMPRESAS").doc(empresaId).get(), leer(tablas.conceptos), leer(tablas.presupuesto),
-          leer(tablas.borradores), leer(tablas.cuentas)]);
+          leer(tablas.borradores), leer(tablas.cuentas), leer(tablas.entradas)]);
+        const firmaIds = [...new Set(planillas.map((p) => String(p.firmaPlanillaId ?? "")).filter(Boolean))];
+        const firmas = firmaIds.length
+          ? await db.getAll(...firmaIds.map((id) => db.collection(PLANILLAS_FIRMA).doc(id))) : [];
+        const porFirma = new Map(firmas.map((s) => [s.id, s.data()]));
         const nombre = String(empresa.get("nombre") || empresa.get("razonSocial") || empresaId);
-        const r = resumenPresupuesto({periodo: corte.slice(0, 7), corte, conceptos, presupuesto, planillas});
+        const r = resumenPresupuesto({periodo: corte.slice(0, 7), corte, conceptos, presupuesto, entradas,
+          planillas: planillas.map((p) => proyectarPlanilla(p, porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId))});
         const vencida = cuentas.filter((x) => ["pendiente", "reservada"].includes(x.estado) &&
           edadCartera(String(x.vencimiento), corte) !== "CORRIENTE").reduce((s, x) => s + Number(x.saldoCentavos ?? 0), 0);
         const mensaje = mensajePresupuestoDiario(nombre, corte, r, vencida);

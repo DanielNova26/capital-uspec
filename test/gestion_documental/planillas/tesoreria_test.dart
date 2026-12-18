@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_excel.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_logic.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_presupuesto.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_revision_cuentas.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_service.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_screen.dart';
 import 'package:todo/gestion_documental/planillas/pp_excel_parser.dart';
@@ -306,8 +307,8 @@ void main() {
     });
 
     test('conceptos: E/S consecutivo, nombre en mayúscula sin espacios sobrantes', () {
-      expect(siguienteCodigoConcepto('salida', ['S01', 'S07', 'E03', 'PROV']), 'S08');
-      expect(siguienteCodigoConcepto('entrada', ['S01', 'E03']), 'E04');
+      expect(siguienteCodigoConcepto('salida', ['S01', 'S07', 'E03', 'PROV']), 'S02');
+      expect(siguienteCodigoConcepto('entrada', ['S01', 'E03']), 'E01');
       expect(siguienteCodigoConcepto('entrada', []), 'E01');
       expect(nombreConceptoNormalizado('  pago   de nómina '), 'PAGO DE NÓMINA');
     });
@@ -354,7 +355,7 @@ void main() {
         cuentas,
         hoy: hoy,
         por: AgrupacionCartera.tercero,
-        categoriaPorNit: {'900123456': 'Abarrotes'},
+        categoriasPorNit: {'900123456': ['ABARROTES', 'LIMPIEZA']},
       );
       expect(porTercero.map((f) => f.clave).first, 'GRANDE');
       expect(porTercero.map((f) => f.total), [900000, 12500, 2500]);
@@ -362,9 +363,12 @@ void main() {
         cuentas,
         hoy: hoy,
         por: AgrupacionCartera.categoria,
-        categoriaPorNit: {'900123456': 'Abarrotes'},
+        categoriasPorNit: {'900123456': ['ABARROTES', 'LIMPIEZA']},
       );
       expect(porCategoria.first.clave, 'SIN CATEGORÍA');
+      expect(porCategoria.where((f) => f.clave != sinCategoriaCartera).map((f) => f.clave),
+          unorderedEquals(['ABARROTES', 'LIMPIEZA']));
+      expect(porCategoria.singleWhere((f) => f.clave == 'LIMPIEZA').total, 12500);
       final porEdad = agruparCartera(cuentas, hoy: hoy, por: AgrupacionCartera.edad);
       final totales = totalesPorEdad(porEdad);
       expect(totales['CORRIENTE'], 2500);
@@ -373,34 +377,55 @@ void main() {
       expect(totales.values.fold<int>(0, (a, b) => a + b), 915000);
     });
 
-    test('presupuesto: ejecutado manual + planillas pagadas; en trámite reserva', () {
+    test('presupuesto: entrada registrada, firma de Gerencia y pago histórico', () {
       final d = datos('gerencia');
-      final r = resumenPresupuestoMes(
-        periodo: '2026-12',
-        conceptos: conceptos,
-        presupuesto: filasTesoreria(d['presupuesto']),
-        planillas: filasTesoreria(d['borradores']),
-        corte: '2026-12-16',
-      );
+      final originales = filasTesoreria(d['borradores']);
+      final aprobada = {
+        ...originales.first,
+        'id': 'b3',
+        'fecha': '2026-11-28',
+        'estado': 'en_firma',
+        'estadoVisible': 'aprobada_pago',
+        'fechaFirmaGerencia': '2026-12-12',
+      };
+      final enFirma = {
+        ...originales.first,
+        'id': 'b4',
+        'estado': 'en_firma',
+        'estadoVisible': 'en_firma',
+      };
+      final planillas = [...originales, enFirma, aprobada, {
+        ...enFirma, 'id': 'b5', 'estadoVisible': 'rechazada',
+      }];
+      final entradas = [
+        {'conceptoId': 'entrada', 'fecha': '2026-12-13', 'valorCentavos': 24000},
+      ];
+      ResumenPresupuesto resumen(List<TesoreriaDato> planillas, String corte) =>
+          resumenPresupuestoMes(
+            periodo: '2026-12',
+            conceptos: conceptos,
+            presupuesto: filasTesoreria(d['presupuesto']),
+            planillas: planillas,
+            entradas: entradas,
+            corte: corte,
+          );
+      final r = resumen(planillas, '2026-12-16');
       expect(r.salidasPresupuesto, 2000000);
-      expect(r.salidasEjecutado, 100000 + 9900);
+      expect(r.salidasEjecutado, 100000 + 9900 + 12500);
       expect(r.salidasReservado, 12500);
       expect(r.entradasPresupuesto, 3000000);
+      expect(r.entradasEjecutado, 24000);
       expect(r.resultadoPresupuestado, 1000000);
-      expect(r.resultadoEjecutado, -109900);
-      final salida = r.salidas.single;
-      expect(salida.falta, 2000000 - 109900 - 12500);
-      // Con corte anterior al pago, la planilla pagada aún no cuenta.
-      final antes = resumenPresupuestoMes(
-        periodo: '2026-12',
-        conceptos: conceptos,
-        presupuesto: filasTesoreria(d['presupuesto']),
-        planillas: filasTesoreria(d['borradores']),
-        corte: '2026-12-10',
-      );
+      expect(r.resultadoEjecutado, 24000 - 122400);
+      expect(r.salidas.single.falta, 2000000 - 122400 - 12500);
+      final antes = resumen(planillas, '2026-12-10');
       expect(antes.salidasEjecutado, 100000);
+      expect(antes.entradasEjecutado, 0);
+      final pagada = {...aprobada, 'estadoVisible': 'pagada', 'fechaPago': '2027-01-02'};
+      expect(resumen([...originales, enFirma, pagada], '2026-12-16').salidasEjecutado,
+          r.salidasEjecutado);
       expect(
-        periodosConDatos(filasTesoreria(d['presupuesto']), filasTesoreria(d['borradores'])),
+        periodosConDatos(filasTesoreria(d['presupuesto']), planillas, entradas),
         ['2026-12', '2026-11'],
       );
       expect(tesoreriaEditaPresupuesto('gerencia'), isFalse);
@@ -462,7 +487,7 @@ void main() {
         informeCarteraTesoreria(
           filasTesoreria(d['cuentas']),
           hoy: DateTime(2026, 12, 16),
-          categoriaPorNit: const {},
+          categoriasPorNit: const {},
         ),
       );
       expect(libro.tables.keys, containsAll(['POR EDAD', 'POR CATEGORIA', 'POR TERCERO', 'DETALLE']));
@@ -492,6 +517,7 @@ void main() {
               'Terceros',
               'Conceptos',
               'Presupuesto',
+              'Nueva entrada',
               'Cuentas por pagar',
               'Planillas',
               'Resumen',
@@ -636,6 +662,91 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Enviar avisos de pago'), findsOneWidget);
     expect(find.text('Anular'), findsNothing);
+  });
+
+  testWidgets('Planillas abre aprobadas al recibir la firma de Gerencia', (tester) async {
+    final datosPrevios = datos('tesoreria');
+    final planillas = filasTesoreria(datosPrevios['borradores']);
+    datosPrevios['borradores'] = [
+      {...planillas.first, 'estado': 'en_firma', 'estadoVisible': 'en_firma'},
+      planillas.last,
+    ];
+    await montar(tester, datosPrevios);
+    final tab = find.descendant(of: find.byType(TabBar), matching: find.text('Planillas'));
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    await montar(tester, {
+      ...datosPrevios,
+      'borradores': [
+        {...planillas.first, 'estado': 'en_firma', 'estadoVisible': 'aprobada_pago'},
+        planillas.last,
+      ],
+    });
+    expect(find.textContaining('N.º 2 · SEMANA 50'), findsOneWidget);
+    await tester.tap(find.textContaining('N.º 2 · SEMANA 50'));
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmar pago'), findsOneWidget);
+    expect(find.text('Enviar avisos para pago'), findsOneWidget);
+  });
+
+  testWidgets('Nueva entrada registra concepto, valor y observación del ingreso', (tester) async {
+    final llamadas = <(String, TesoreriaDato)>[];
+    await montar(tester, datos('tesoreria'), ancho: 390, alto: 844, operar: (a, [d = const {}]) async {
+      llamadas.add((a, d));
+      return {'id': 'entrada-1'};
+    });
+    final tab = find.descendant(of: find.byType(TabBar), matching: find.text('Nueva entrada'));
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('E01 ·').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Valor recibido'), '1.234,56');
+    await tester.enterText(find.widgetWithText(TextField, 'Observación (opcional)'), 'Consignación de cliente');
+    await tester.ensureVisible(find.text('Registrar entrada'));
+    await tester.tap(find.text('Registrar entrada'));
+    await tester.pumpAndSettle();
+    expect(llamadas.single.$1, 'registrarEntrada');
+    expect(llamadas.single.$2['conceptoId'], 'entrada');
+    expect(llamadas.single.$2['valorCentavos'], 123456);
+    expect(llamadas.single.$2['observacion'], 'Consignación de cliente');
+  });
+
+  testWidgets('Revisar facturas permite corregir un importe con observación antes de guardar', (tester) async {
+    await montar(tester, datos('tesoreria'), ancho: 390, alto: 844);
+    final r = leerCuentasTesoreria(
+      libroCuentas([
+        ['UT PRUEBA', '900123456', 'UNO', 'F-1', '', '2026-12-20', 'concepto', '300', ''],
+        ['UT PRUEBA', '900123456', 'UNO', 'FAC-001', '', '2026-12-20', '200', '200', ''],
+      ]),
+      nombresEmpresa: {'UT PRUEBA'},
+    );
+    final ctx = tester.element(find.byType(TesoreriaWorkspace));
+    final revision = revisarFacturasTesoreria(
+      ctx,
+      r,
+      cuentas: filasTesoreria(datos('tesoreria')['cuentas']),
+      terceros: filasTesoreria(datos('tesoreria')['terceros']),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('0 facturas listas'), findsOneWidget);
+    expect(find.textContaining('Valor registrado'), findsOneWidget);
+    await tester.tap(find.byTooltip('Corregir valor y registrar observación'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Valor de la factura (COP)'), '400');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Saldo por pagar (COP)'), '300');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Observación del cambio'), 'Valor corregido contra soporte');
+    await tester.tap(find.text('Aplicar corrección'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 facturas listas'), findsOneWidget);
+    await tester.tap(find.text('Cargar revisadas'));
+    await tester.pumpAndSettle();
+    final filas = (await revision)!;
+    expect(filas.single['valorFacturaCentavos'], 40000);
+    expect(filas.single['saldoCentavos'], 30000);
+    expect(filas.single['observacion'], contains('Valor corregido contra soporte'));
   });
 
   group('abonos, retenciones, anticipos y archivo plano', () {

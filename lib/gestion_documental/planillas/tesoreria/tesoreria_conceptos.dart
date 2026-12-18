@@ -40,8 +40,8 @@ class _ConceptosTabState extends State<ConceptosTab> {
   var _verInactivos = false;
   TesoreriaCtx get ctx => widget.ctx;
 
-  Future<void> _concepto({TesoreriaDato? actual, String tipo = 'salida'}) async {
-    final r = await editarConceptoTesoreria(context, ctx, actual: actual, tipo: tipo);
+  Future<void> _concepto({TesoreriaDato? actual, TesoreriaDato? copia, String tipo = 'salida'}) async {
+    final r = await editarConceptoTesoreria(context, ctx, actual: actual, copia: copia, tipo: tipo);
     if (r != null && mounted) {
       avisoTesoreria(
         context,
@@ -124,6 +124,12 @@ class _ConceptosTabState extends State<ConceptosTab> {
                             children: [
                               if (ctx.editaPresupuesto)
                                 IconButton(
+                                  tooltip: 'Copiar concepto',
+                                  icon: const Icon(Icons.content_copy_outlined),
+                                  onPressed: () => _concepto(copia: c),
+                                ),
+                              if (ctx.editaPresupuesto)
+                                IconButton(
                                   tooltip: 'Editar concepto',
                                   icon: const Icon(Icons.edit_outlined),
                                   onPressed: () => _concepto(actual: c),
@@ -167,7 +173,7 @@ class _ConceptosTabState extends State<ConceptosTab> {
             titulo: 'Conceptos',
             ayuda:
                 'Entradas (E01, E02…) y salidas (S01, S02…). El código se '
-                'asigna al guardar y no se reutiliza. El nombre va en '
+                'asigna al guardar usando el primer código disponible. El nombre va en '
                 'mayúscula. Un concepto inactivo deja de ofrecerse en planillas '
                 'y presupuesto, pero conserva su historia. Solo Gerencia '
                 'autorizada y Desarrollo crean o editan conceptos.',
@@ -205,12 +211,18 @@ Future<TesoreriaDato?> editarConceptoTesoreria(
   BuildContext context,
   TesoreriaCtx ctx, {
   TesoreriaDato? actual,
+  TesoreriaDato? copia,
   String tipo = 'salida',
 }) {
   final editando = actual != null;
-  var tipoSel = editando ? '${actual['tipo']}' : tipo;
+  var tipoSel = '${actual?['tipo'] ?? copia?['tipo'] ?? tipo}';
   var activo = actual?['activo'] != false;
-  final nombre = TextEditingController(text: '${actual?['nombre'] ?? ''}');
+  final nombreCopia = '${copia?['nombre'] ?? ''}';
+  final nombre = TextEditingController(text: editando
+      ? '${actual['nombre']}'
+      : copia == null
+          ? ''
+          : '${nombreCopia.characters.take(70)} (COPIA)');
   final form = GlobalKey<FormState>();
   var guardando = false;
   String? error;
@@ -223,7 +235,7 @@ Future<TesoreriaDato?> editarConceptoTesoreria(
 
   return mostrarFormularioTesoreria<TesoreriaDato>(
     context,
-    titulo: editando ? 'Editar concepto' : 'Nuevo concepto',
+    titulo: editando ? 'Editar concepto' : copia != null ? 'Copiar concepto' : 'Nuevo concepto',
     ancho: 460,
     cuerpo: (dctx, setLocal) => Form(
       key: form,

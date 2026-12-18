@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const admin = require('firebase-admin');
-const {initializeTestEnvironment, assertFails} = require('@firebase/rules-unit-testing');
-const {doc, setDoc, getDoc} = require('firebase/firestore');
+const {initializeTestEnvironment, assertFails, assertSucceeds} = require('@firebase/rules-unit-testing');
+const {doc, setDoc, getDoc, updateDoc, Timestamp} = require('firebase/firestore');
 const {operarTesoreria} = require('../lib/pp_tesoreria');
 const {sha256} = require('../lib/security_policy');
 let env, db;
@@ -116,14 +116,41 @@ test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', a
   assert.equal(datos.cuentas.find((x) => x.id === f1.id).estado, 'pendiente');
   await operar('tesoreria', 'editarPlanilla', {id: p.id, agregar: [lineas[0]]});
 
-  // Firma simulada: el PDF se vincula y Gerencia firma.
-  await db.doc('TBL_PP_PLANILLAS/firma1').set({empresaId, estado: 'en_revision_auditoria', tesoreriaPlanillaId: p.id, loteId: 'L1'});
+  const pActual = (await operar('tesoreria', 'cargar')).borradores.find((x) => x.id === p.id);
+  const filas = pActual.lineas.map((l) => ({valor: l.valorCentavos / 100,
+    extras: {nit: l.nit, no_factura_orden_de_compra: l.factura + (l.esAbono ? ' (ABONO)' : '')}}));
+  const datosFirma = {empresaId, estado: 'pendiente_firma_gerencia', tesoreriaPlanillaId: p.id, loteId: 'L1'};
+  const firma = db.doc('TBL_PP_PLANILLAS/firma1');
+  await firma.set({...datosFirma, datosExcel: {filas_rows: [{...filas[0], valor: 7}, ...filas.slice(1)]}});
+  await assert.rejects(operar('tesoreria', 'vincularFirma', {id: p.id, planillaFirmaId: 'firma1'}), /cambió/);
+  await firma.update({datosExcel: {filas_rows: filas}});
+  const sesion = (rol) => env.authenticatedContext(contexto(rol).auth.uid, contexto(rol).auth.token).firestore();
+  const gerencia = doc(sesion('gerencia'), firma.path);
+  const firmar = {estado: 'firmada', firmadoPor: 'gerencia', firmadoEn: Timestamp.fromDate(new Date('2026-12-01T01:30:00Z'))};
+  await assertFails(updateDoc(gerencia, firmar));
   await operar('tesoreria', 'vincularFirma', {id: p.id, planillaFirmaId: 'firma1'});
+  await operar('tesoreria', 'vincularFirma', {id: p.id, planillaFirmaId: 'firma1'});
+  await firma.update({estado: 'observada'});
+  await assertFails(updateDoc(doc(sesion('tesoreria'), firma.path), {
+    estado: 'en_revision_auditoria', datosExcel: {filas_rows: []},
+  }));
+  await firma.update({estado: 'pendiente_firma_gerencia'});
   await assert.rejects(operar('tesoreria', 'editarPlanilla', {id: p.id, nombre: 'otro'}), /borrador/);
-  await db.doc('TBL_PP_PLANILLAS/firma1').update({estado: 'firmada'});
+  await assert.rejects(operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'firma1'}), /firmada por Gerencia/);
+  await assertFails(updateDoc(doc(sesion('auditoria'), firma.path), firmar));
+  await assertSucceeds(updateDoc(gerencia, firmar));
+  await assertFails(updateDoc(doc(sesion('tesoreria'), firma.path), {datosExcel: {filas_rows: []}}));
+  const aprobada = (await operar('tesoreria', 'cargar')).borradores.find((x) => x.id === p.id);
+  assert.equal(aprobada.estadoVisible, 'aprobada_pago');
+  assert.equal(aprobada.fechaFirmaGerencia, '2026-11-30');
+  const detalle = await operar('auditoria', 'detalleAvisosFirma', {firmaId: 'firma1'});
+  assert.equal(detalle.puedeEnviar, false);
+  assert.equal(detalle.lineas.length, 3);
+  assert.equal(detalle.correos['900123456'], 'pagos@example.com');
   await assert.rejects(operar('tesoreria', 'anularPlanilla', {id: p.id}), /aprobada para pago/);
   await assert.rejects(operar('tesoreria', 'confirmarPago', {id: p.id, fechaPago: '2099-01-01'}), /futura/);
   await operar('tesoreria', 'confirmarPago', {id: p.id, fechaPago: '2026-12-10'});
+  assert.equal((await operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'firma1'})).estadoVisible, 'pagada');
 
   const c1 = await leer(`TBL_PP_CXP/${f1.id}`);
   assert.equal(c1.saldoCentavos, 400000);
@@ -171,6 +198,74 @@ test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', a
   assert.ok(audit.size >= 7);
 });
 
+test('entradas idempotentes y códigos liberados por empresa', async () => {
+  const c = await operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Recaudo de clientes'});
+  const c2 = await operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Otro recaudo'});
+  assert.equal(c.codigo, 'E01');
+  assert.equal(c2.codigo, 'E02');
+  await operar('dev', 'eliminar', {tipo: 'concepto', id: c.id});
+  const nuevo = await operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Copia ajustada'});
+  assert.equal(nuevo.codigo, 'E01');
+  assert.notEqual(nuevo.id, c.id);
+  const conceptosConcurrentes = await Promise.all([
+    operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Recaudo concurrente uno'}),
+    operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Recaudo concurrente dos'}),
+  ]);
+  assert.deepEqual(conceptosConcurrentes.map((c) => c.codigo).sort(), ['E03', 'E04']);
+  const entrada = {conceptoId: nuevo.id, fecha: '2026-11-30', valorCentavos: 105012, solicitudId: 'reintento'};
+  await assert.rejects(operar('auditoria', 'registrarEntrada', entrada), /no permite/);
+  await assert.rejects(operar('tesoreria', 'registrarEntrada', entrada, 'B'), /no permite/);
+  const resultados = await Promise.all([
+    operar('tesoreria', 'registrarEntrada', entrada),
+    operar('tesoreria', 'registrarEntrada', entrada),
+  ]);
+  assert.equal(resultados[0].id, resultados[1].id);
+  const {entradas} = await operar('tesoreria', 'cargar');
+  assert.equal(entradas.filter((e) => e.conceptoId === nuevo.id).length, 1);
+  await assert.rejects(operar('dev', 'eliminar', {tipo: 'concepto', id: nuevo.id}), /entradas registradas/);
+});
+
+test('firma externa: detalle desde el Excel firmado y aislamiento de empresa', async () => {
+  const datos = {estado: 'firmada', datosExcel: {
+    filas_rows: [{valor: 500.12, extras: {'NIT': '900.123.456-8',
+      'Proveedor': 'UNO', 'No Factura / Orden de compra': 'F-01'}}],
+  }};
+  await db.doc('TBL_PP_PLANILLAS/excel-a').set({...datos, empresaId: 'A'});
+  await db.doc('TBL_PP_PLANILLAS/excel-b').set({...datos, empresaId: 'B'});
+  const r = await operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'excel-a'});
+  assert.equal(r.lineas[0].valorCentavos, 50012);
+  assert.equal(r.lineas[0].factura, 'F-01');
+  assert.equal(r.lineas[0].nit, '900123456');
+  assert.equal(r.solicitud.firmaId, 'excel-a');
+  await assert.rejects(operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'excel-b'}), /esta empresa/);
+  await db.doc('TBL_PAGOS_BENEFICIARIOS/A_900123456').set({empresaId, email: 'pagos@example.com'});
+  await db.doc('TBL_CORREO_CUENTAS/prueba').set({empresaId});
+  await operar('dev', 'configurar', {operacionHabilitada: true, correoCuentaId: 'prueba'});
+  const correo = require('../lib/correo');
+  const enviar = correo.enviarCorreoDesdeCuenta;
+  const mensajes = [];
+  correo.enviarCorreoDesdeCuenta = async (m) => {
+    mensajes.push(m);
+    return {desde: 'tesoreria@example.com', messageId: 'prueba-envio'};
+  };
+  try {
+    const solicitud = {...r.solicitud, nits: ['900123456'], estadoEsperado: 'aprobada_pago'};
+    await assert.rejects(operar('auditoria', 'enviarAvisosPago', solicitud), /no permite/);
+    assert.deepEqual(await operar('tesoreria', 'enviarAvisosPago', solicitud), {enviados: 1, fallidos: 0, omitidos: 0});
+    assert.deepEqual(await operar('tesoreria', 'enviarAvisosPago', solicitud), {enviados: 0, fallidos: 0, omitidos: 1});
+    assert.equal(mensajes.length, 1);
+    assert.equal(mensajes[0].to, 'pagos@example.com');
+    assert.match(mensajes[0].subject, /Aviso para pago/);
+    assert.match(mensajes[0].html, /500,12/);
+    const detalle = await operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'excel-a'});
+    assert.equal(detalle.avisos['900123456'].estado, 'enviado');
+  } finally {
+    correo.enviarCorreoDesdeCuenta = enviar;
+    await db.doc('TBL_PAGOS_BENEFICIARIOS/A_900123456').delete();
+    await operar('dev', 'configurar', {operacionHabilitada: true, correoCuentaId: ''});
+  }
+});
+
 test('un tercero que ya era de Compras conserva su ficha al borrarlo', async () => {
   await db.doc('TBL_COMPRAS_PROVEEDORES/compras1').set({empresaId, nit: '800197268', razonSocial: 'DE COMPRAS', activo: true, origen: 'compras'});
   await operar('tesoreria', 'guardarTercero', {tipoDocumento: 'NIT', documento: '800197268', razonSocial: 'otro nombre',
@@ -184,7 +279,7 @@ test('un tercero que ya era de Compras conserva su ficha al borrarlo', async () 
 test('los datos de Tesorería nunca se leen o escriben desde el cliente', async () => {
   const cliente = env.authenticatedContext('dev', {userDocId: 'dev', authVersion: 2}).firestore();
   for (const tabla of ['CONCEPTOS', 'PRESUPUESTO', 'CXP', 'BORRADORES', 'TESORERIA_AUDITORIA', 'TESORERIA_CONFIG',
-    'TESORERIA_ANTICIPOS', 'TESORERIA_ENVIOS']) {
+    'TESORERIA_ANTICIPOS', 'TESORERIA_ENTRADAS', 'TESORERIA_ENVIOS']) {
     await assertFails(setDoc(doc(cliente, `TBL_PP_${tabla}/forjado`), {empresaId: 'A', valorCentavos: 1}));
     if (tabla !== 'TESORERIA_CONFIG') await assertFails(getDoc(doc(cliente, `TBL_PP_${tabla}/forjado`)));
   }

@@ -182,8 +182,9 @@ export const MODULOS_LIMPIEZA: ModuloLimpieza[] = [
       {id: "TBL_PP_BORRADORES", nombre: "Planillas de Tesorería"},
       {id: "TBL_PP_CXP", nombre: "Cuentas por pagar"},
       {id: "TBL_PP_TESORERIA_ANTICIPOS", nombre: "Anticipos"},
+      {id: "TBL_PP_TESORERIA_ENTRADAS", nombre: "Entradas registradas"},
       {id: "TBL_PP_PRESUPUESTO", nombre: "Presupuesto mensual"},
-      {id: "TBL_PP_TESORERIA_ENVIOS", nombre: "Resúmenes diarios enviados"},
+      {id: "TBL_PP_TESORERIA_ENVIOS", nombre: "Resúmenes y avisos de pago de Firmas"},
     ],
     maestros: [
       {id: "TBL_PAGOS_BENEFICIARIOS", nombre: "Beneficiarios"},

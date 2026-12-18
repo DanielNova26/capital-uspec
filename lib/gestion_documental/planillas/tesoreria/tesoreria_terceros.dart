@@ -52,6 +52,7 @@ class TercerosTab extends StatefulWidget {
 class _TercerosTabState extends State<TercerosTab> {
   var _filtro = FiltroTerceros.conDatos;
   var _busqueda = '';
+  String? _categoria;
   var _completando = false;
 
   TesoreriaCtx get ctx => widget.ctx;
@@ -158,7 +159,9 @@ class _TercerosTabState extends State<TercerosTab> {
 
   @override
   Widget build(BuildContext context) {
-    final todos = ctx.terceros;
+    final categorias = ctx.categoriasPorNit;
+    final todos = ctx.terceros.where((t) => _categoria == null ||
+        categoriasCartera(categorias, t['documento']).contains(_categoria)).toList();
     final lista = filtrarTerceros(todos, _filtro, _busqueda);
     final conteo = {
       for (final f in FiltroTerceros.values)
@@ -243,6 +246,15 @@ class _TercerosTabState extends State<TercerosTab> {
               ],
             ),
             const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FiltroCategoriaCompras(
+                ctx: ctx,
+                categoria: _categoria,
+                onChanged: (v) => setState(() => _categoria = v),
+              ),
+            ),
+            const SizedBox(height: 12),
             TextField(
               decoration: const InputDecoration(
                 labelText: 'Buscar por NIT, razón social, correo o banco',
@@ -268,6 +280,7 @@ class _TercerosTabState extends State<TercerosTab> {
                     columns: const [
                       DataColumn(label: Text('NIT / Documento')),
                       DataColumn(label: Text('Razón social')),
+                      DataColumn(label: Text('Categorías')),
                       DataColumn(label: Text('Correo de pagos')),
                       DataColumn(label: Text('Banco')),
                       DataColumn(label: Text('Tipo de cuenta')),
@@ -293,6 +306,7 @@ class _TercerosTabState extends State<TercerosTab> {
                                 ),
                               ),
                             ),
+                            DataCell(Text(categoriasCartera(categorias, t['documento']).join(', '))),
                             DataCell(Text('${t['correoPagos'] ?? ''}')),
                             DataCell(Text(bancoTercero(t['bancoCodigo']))),
                             DataCell(
@@ -326,6 +340,7 @@ class _TercerosTabState extends State<TercerosTab> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(_documento(t)),
+                        Text(categoriasCartera(categorias, t['documento']).join(', ')),
                         if ('${t['bancoCodigo'] ?? ''}'.isNotEmpty)
                           Text(
                             '${bancoTercero(t['bancoCodigo'])} · '

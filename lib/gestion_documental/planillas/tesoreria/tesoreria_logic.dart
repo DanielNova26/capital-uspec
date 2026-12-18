@@ -48,7 +48,7 @@ int? centavosDesdeTexto(String texto) {
     s = s.replaceAll('.', '');
   }
   final v = double.tryParse(s);
-  if (v == null || v < 0 || v > 1e12) return null;
+  if (v == null || !v.isFinite || v < 0 || v > 1e12) return null;
   return (v * 100).round();
 }
 
@@ -155,15 +155,19 @@ String nombreConceptoNormalizado(String v) =>
 String siguienteCodigoConcepto(String tipo, Iterable<Object?> codigos) {
   final prefijo = tipo == 'entrada' ? 'E' : 'S';
   final patron = RegExp('^$prefijo(\\d+)\$');
-  var maximo = 0;
+  final usados = <int>{};
   for (final c in codigos) {
     final m = patron.firstMatch('${c ?? ''}'.trim().toUpperCase());
     if (m != null) {
-      final n = int.parse(m.group(1)!);
-      if (n > maximo) maximo = n;
+      final n = int.tryParse(m.group(1)!);
+      if (n != null) usados.add(n);
     }
   }
-  return '$prefijo${(maximo + 1).toString().padLeft(2, '0')}';
+  var libre = 1;
+  while (usados.contains(libre)) {
+    libre++;
+  }
+  return '$prefijo${libre.toString().padLeft(2, '0')}';
 }
 
 // ─── Estados ────────────────────────────────────────────────────────────────
@@ -253,12 +257,24 @@ class FilaCartera {
 
 enum AgrupacionCartera { edad, categoria, tercero }
 
+const sinCategoriaCartera = 'SIN CATEGORÍA';
+
+List<String> categoriasCartera(
+  Map<String, List<String>> categoriasPorNit,
+  Object? nit,
+) {
+  final categorias = categoriasPorNit['$nit'];
+  return categorias == null || categorias.isEmpty
+      ? const [sinCategoriaCartera]
+      : categorias;
+}
+
 /// Cartera abierta (pendiente o en planilla) agrupada y de mayor a menor.
 List<FilaCartera> agruparCartera(
   List<TesoreriaDato> cuentas, {
   required DateTime hoy,
   required AgrupacionCartera por,
-  Map<String, String> categoriaPorNit = const {},
+  Map<String, List<String>> categoriasPorNit = const {},
 }) {
   final filas = <String, FilaCartera>{};
   for (final c in cuentas) {
@@ -266,22 +282,22 @@ List<FilaCartera> agruparCartera(
     final saldo = (c['saldoCentavos'] as num?)?.toInt() ?? 0;
     final edad = edadCartera(c['vencimiento'], hoy);
     final nit = '${c['nit'] ?? ''}';
-    final categoria = (categoriaPorNit[nit] ?? '').trim().isEmpty
-        ? 'SIN CATEGORÍA'
-        : categoriaPorNit[nit]!.toUpperCase();
-    final (clave, detalle) = switch (por) {
-      AgrupacionCartera.edad => (edad, ''),
-      AgrupacionCartera.categoria => (categoria, ''),
-      AgrupacionCartera.tercero => (
+    final categorias = categoriasCartera(categoriasPorNit, nit);
+    final grupos = switch (por) {
+      AgrupacionCartera.edad => [(edad, '')],
+      AgrupacionCartera.categoria => [for (final categoria in categorias) (categoria, '')],
+      AgrupacionCartera.tercero => [(
         '${c['proveedorNombre'] ?? nit}',
-        categoria,
-      ),
+        categorias.join(', '),
+      )],
     };
-    final fila = filas.putIfAbsent(
-      por == AgrupacionCartera.tercero ? nit : clave,
-      () => FilaCartera(clave, detalle: detalle),
-    );
-    fila.porEdad[edad] = fila.porEdad[edad]! + saldo;
+    for (final (clave, detalle) in grupos) {
+      final fila = filas.putIfAbsent(
+        por == AgrupacionCartera.tercero ? nit : clave,
+        () => FilaCartera(clave, detalle: detalle),
+      );
+      fila.porEdad[edad] = fila.porEdad[edad]! + saldo;
+    }
   }
   final lista = filas.values.toList();
   if (por == AgrupacionCartera.edad) {
@@ -308,12 +324,13 @@ class FilaPresupuesto {
   int presupuesto = 0;
   int ejecutadoManual = 0;
   int ejecutadoPlanillas = 0;
+  int entradasRegistradas = 0;
   int reservado = 0;
   int revision = 0;
   String get id => '${concepto['id']}';
   String get tipo => '${concepto['tipo']}';
   bool get activo => concepto['activo'] != false;
-  int get ejecutado => ejecutadoManual + ejecutadoPlanillas;
+  int get ejecutado => ejecutadoManual + ejecutadoPlanillas + entradasRegistradas;
 
   /// Lo que falta por ejecutar (negativo = se pasó del presupuesto).
   int get falta => presupuesto - ejecutado - reservado;
@@ -341,13 +358,14 @@ class ResumenPresupuesto {
   int get resultadoEjecutado => entradasEjecutado - salidasEjecutado;
 }
 
-/// Mismo cálculo del servidor: ejecutado = manual + planillas pagadas al corte;
-/// reservado = planillas en trámite del mes. Una reserva no es un pago.
+/// Mismo cálculo del servidor: la firma de Gerencia contabiliza la erogación.
+/// En planillas recoge solo las que siguen en el circuito de firma.
 ResumenPresupuesto resumenPresupuestoMes({
   required String periodo,
   required List<TesoreriaDato> conceptos,
   required List<TesoreriaDato> presupuesto,
   required List<TesoreriaDato> planillas,
+  List<TesoreriaDato> entradas = const [],
   String? corte,
 }) {
   final filas = <String, FilaPresupuesto>{
@@ -364,17 +382,25 @@ ResumenPresupuesto resumenPresupuestoMes({
     f.ejecutadoManual += (p['ejecutadoCentavos'] as num?)?.toInt() ?? 0;
     f.revision = (p['revision'] as num?)?.toInt() ?? 0;
   }
+  for (final e in entradas) {
+    final fecha = '${e['fecha'] ?? ''}';
+    if (!fecha.startsWith(periodo) || (corte != null && fecha.compareTo(corte) > 0)) continue;
+    final f = filas['${e['conceptoId']}'];
+    if (f == null || f.tipo != 'entrada') continue;
+    f.entradasRegistradas += (e['valorCentavos'] as num?)?.toInt() ?? 0;
+  }
   for (final pl in planillas) {
-    if (pl['estado'] == 'anulada') continue;
-    final pagada = pl['estado'] == 'pagada';
-    final fecha = '${pagada ? (pl['fechaPago'] ?? pl['fecha']) : pl['fecha']}';
+    final estado = estadoPlanilla(pl);
+    final ejecutada = const ['aprobada_pago', 'pagada'].contains(estado);
+    if (!ejecutada && estado != 'en_firma') continue;
+    final fecha = fechaPresupuestalPlanilla(pl);
     if (!fecha.startsWith(periodo)) continue;
-    if (pagada && corte != null && fecha.compareTo(corte) > 0) continue;
+    if (corte != null && fecha.compareTo(corte) > 0) continue;
     for (final l in filasTesoreria(pl['lineas'])) {
       final f = filas['${l['conceptoId']}'];
       if (f == null) continue;
       final v = (l['valorCentavos'] as num?)?.toInt() ?? 0;
-      if (pagada) {
+      if (ejecutada) {
         f.ejecutadoPlanillas += v;
       } else {
         f.reservado += v;
@@ -397,11 +423,14 @@ ResumenPresupuesto resumenPresupuestoMes({
 /// Meses con presupuesto o planillas, del más reciente al más antiguo.
 List<String> periodosConDatos(
   List<TesoreriaDato> presupuesto,
-  List<TesoreriaDato> planillas,
-) {
+  List<TesoreriaDato> planillas, [
+  List<TesoreriaDato> entradas = const [],
+]) {
   final s = <String>{
     for (final p in presupuesto) '${p['periodo'] ?? ''}',
     for (final p in planillas) '${p['fecha'] ?? ''}'.padRight(7).substring(0, 7),
+    for (final p in planillas) fechaPresupuestalPlanilla(p).padRight(7).substring(0, 7),
+    for (final e in entradas) '${e['fecha'] ?? ''}'.padRight(7).substring(0, 7),
   }..removeWhere((p) => !RegExp(r'^\d{4}-\d{2}$').hasMatch(p));
   return s.toList()..sort((a, b) => b.compareTo(a));
 }
@@ -411,6 +440,16 @@ List<String> periodosConDatos(
 String estadoPlanilla(TesoreriaDato p) =>
     '${p['estadoVisible'] ?? p['estado'] ?? ''}';
 
+String fechaPresupuestalPlanilla(TesoreriaDato p) {
+  final estado = estadoPlanilla(p);
+  if (estado == 'aprobada_pago' || estado == 'pagada') {
+    final firma = '${p['fechaFirmaGerencia'] ?? ''}';
+    if (firma.isNotEmpty) return firma;
+    final pago = '${p['fechaPago'] ?? ''}';
+    if (estado == 'pagada' && pago.isNotEmpty) return pago;
+  }
+  return '${p['fecha'] ?? ''}';
+}
 bool planillaAnulable(String estado) =>
     const ['borrador', 'en_firma', 'rechazada'].contains(estado);
 

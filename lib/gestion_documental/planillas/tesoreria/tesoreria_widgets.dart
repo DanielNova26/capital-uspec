@@ -136,6 +136,7 @@ class TesoreriaCtx {
   List<TesoreriaDato> get conceptos => filas('conceptos');
   List<TesoreriaDato> get planillas => filas('borradores');
   List<TesoreriaDato> get anticipos => filas('anticipos');
+  List<TesoreriaDato> get entradas => filas('entradas');
 
   /// Saldo de anticipos del tercero que aún no está reservado en planillas.
   int anticipoDisponible(Object? nit) => anticipos
@@ -168,12 +169,55 @@ class TesoreriaCtx {
       conceptos.where((c) => c['tipo'] == tipo && c['activo'] != false).toList()
         ..sort((a, b) => '${a['codigo']}'.compareTo('${b['codigo']}'));
 
-  /// Categoría de Compras por documento, para el informe por categoría.
-  Map<String, String> get categoriaPorNit => {
-    for (final t in terceros) '${t['documento']}': '${t['categoria'] ?? ''}',
+  Map<String, List<String>> get categoriasPorNit => {
+    for (final t in terceros)
+      '${t['documento']}': {
+        for (final categoria in (t['categorias'] as List? ??
+            ['${t['categoria'] ?? ''}']))
+          if ('$categoria'.trim().isNotEmpty) '$categoria'.trim().toUpperCase(),
+      }.toList()..sort(),
   };
 }
 
+class FiltroCategoriaCompras extends StatelessWidget {
+  const FiltroCategoriaCompras({
+    super.key,
+    required this.ctx,
+    required this.categoria,
+    required this.onChanged,
+  });
+
+  final TesoreriaCtx ctx;
+  final String? categoria;
+  final ValueChanged<String?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final opciones = {
+      sinCategoriaCartera,
+      ...ctx.categoriasPorNit.values.expand((v) => v),
+      ?categoria,
+    }.toList()..sort();
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 340),
+      child: DropdownButtonFormField<String>(
+        key: ValueKey(categoria),
+        initialValue: categoria ?? '',
+        isExpanded: true,
+        decoration: const InputDecoration(labelText: 'Categoría de Compras'),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('Todas las categorías')),
+          for (final opcion in opciones)
+            DropdownMenuItem(
+              value: opcion,
+              child: Text(opcion, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (v) => onChanged(v == '' ? null : v),
+      ),
+    );
+  }
+}
 /// Borra un dato de prueba (solo Desarrollo) tras confirmarlo.
 /// Devuelve true si se eliminó.
 Future<bool> eliminarTesoreria(
@@ -334,6 +378,7 @@ class KpiTesoreria extends StatelessWidget {
     required this.titulo,
     required this.valor,
     this.detalle,
+    this.avance,
     this.color,
     this.icono,
     this.ancho = 220,
@@ -341,6 +386,7 @@ class KpiTesoreria extends StatelessWidget {
   final String titulo;
   final String valor;
   final String? detalle;
+  final double? avance;
   final Color? color;
   final IconData? icono;
   final double ancho;
@@ -398,6 +444,23 @@ class KpiTesoreria extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              if (avance case final porcentaje?) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '${(porcentaje * 100).round()} % ejecutado',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: c,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                LinearProgressIndicator(
+                  value: porcentaje.clamp(0.0, 1.0),
+                  color: c,
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(4),
                 ),
               ],
             ],

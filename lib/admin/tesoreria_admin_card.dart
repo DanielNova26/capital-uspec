@@ -296,6 +296,22 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                           ),
                           label: const Text('Abrir Tesorería'),
                         ),
+                        if (dev || (_gerenciaRolId.isNotEmpty &&
+                            getUserCompanyDetail(actor, widget.empresaId)?['rolGerenciaId'] == _gerenciaRolId &&
+                            userHasApp(actor, 'gerenciadashboard', empresaId: widget.empresaId)))
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => PpTesoreriaScreen(
+                                  userId: widget.userId,
+                                  empresaId: widget.empresaId,
+                                  abrirConceptos: true,
+                                ),
+                              ),
+                            ),
+                            icon: const Icon(Icons.category_outlined),
+                            label: const Text('Copiar y editar conceptos'),
+                          ),
                       ],
                     ],
                   );

@@ -226,6 +226,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
       MaterialPageRoute(
         builder: (_) => PpPlanillaDetailScreen(
           planillaId: planilla.planillaId,
+          avisosTesoreria: widget.embedded,
           userId: widget.userId,
           empresaId: widget.empresaId,
           rolPlanillas: rolPlanillas,

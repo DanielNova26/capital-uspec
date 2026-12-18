@@ -5,6 +5,8 @@
 // Todo dato y permiso viene del servidor (`ppTesoreriaOperar`); las pestañas
 // solo cambian su composición entre Web amplia y teléfono.
 
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +19,7 @@ import '../pp_role_access.dart';
 import '../pp_service.dart';
 import 'tesoreria_conceptos.dart';
 import 'tesoreria_cuentas.dart';
+import 'tesoreria_entradas.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_planillas.dart';
 import 'tesoreria_presupuesto.dart';
@@ -31,9 +34,11 @@ class PpTesoreriaScreen extends StatelessWidget {
     super.key,
     required this.userId,
     required this.empresaId,
+    this.abrirConceptos = false,
   });
   final String userId;
   final String empresaId;
+  final bool abrirConceptos;
 
   @override
   Widget build(BuildContext context) => GuardedModulePage(
@@ -41,7 +46,11 @@ class PpTesoreriaScreen extends StatelessWidget {
     appId: 'planillaspagodashboard',
     pageTitle: 'Tesorería',
     fallbackEmpresaId: empresaId,
-    child: TesoreriaInicio(userId: userId, empresaId: empresaId),
+    child: TesoreriaInicio(
+      userId: userId,
+      empresaId: empresaId,
+      abrirConceptos: abrirConceptos,
+    ),
   );
 }
 
@@ -54,11 +63,13 @@ class TesoreriaInicio extends StatefulWidget {
     required this.empresaId,
     this.onOpenIdentity,
     this.sinTesoreria,
+    this.abrirConceptos = false,
   });
   final String userId;
   final String empresaId;
   final VoidCallback? onOpenIdentity;
   final WidgetBuilder? sinTesoreria;
+  final bool abrirConceptos;
 
   @override
   State<TesoreriaInicio> createState() => _TesoreriaInicioState();
@@ -70,6 +81,11 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
   TesoreriaDato? _data;
   Object? _error;
   var _sinAcceso = false;
+  final _firmas =
+      <String, StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>{};
+  var _estadosFirmas = <String, Object?>{};
+  Timer? _actualizarFirmas;
+  int _solicitud = 0;
 
   @override
   void initState() {
@@ -78,29 +94,89 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
   }
 
   Future<void> _recargar() async {
+    final solicitud = ++_solicitud;
     try {
       final d = await _service.operar('cargar');
-      if (mounted) {
+      if (mounted && solicitud == _solicitud) {
         setState(() {
           _data = d;
           _error = null;
         });
+        _escucharFirmas();
       }
     } on FirebaseFunctionsException catch (e) {
-      if (!mounted) return;
+      if (!mounted || solicitud != _solicitud) return;
       setState(() {
-        if (['permission-denied', 'failed-precondition'].contains(e.code) &&
-            _data == null) {
+        if (['permission-denied', 'failed-precondition'].contains(e.code)) {
           _sinAcceso = true;
+          _data = null;
         }
         _error = e;
       });
+      if (_data == null) _escucharFirmas();
       if (_data != null) rethrow;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || solicitud != _solicitud) return;
       setState(() => _error = e);
       if (_data != null) rethrow;
     }
+  }
+
+  void _escucharFirmas() {
+    _estadosFirmas = {
+      for (final p in filasTesoreria(_data?['borradores']))
+        if (estadoPlanilla(p) == 'en_firma' &&
+            '${p['firmaPlanillaId'] ?? ''}'.isNotEmpty)
+          '${p['firmaPlanillaId']}': p['firmaEstado'],
+    };
+    for (final id in _firmas.keys.toList()) {
+      if (!_estadosFirmas.containsKey(id)) {
+        unawaited(_firmas.remove(id)?.cancel());
+      }
+    }
+    for (final id in _estadosFirmas.keys) {
+      _firmas.putIfAbsent(
+        id,
+        () => FirebaseFirestore.instance
+            .collection('TBL_PP_PLANILLAS')
+            .doc(id)
+            .snapshots(includeMetadataChanges: true)
+            .listen(
+              (snapshot) {
+                if (snapshot.metadata.isFromCache ||
+                    snapshot.metadata.hasPendingWrites ||
+                    !_estadosFirmas.containsKey(id)) {
+                  return;
+                }
+                final firma = snapshot.data();
+                final estado =
+                    firma != null && firma['empresaId'] == widget.empresaId
+                    ? firma['estado']
+                    : 'anulada';
+                if (estado == _estadosFirmas[id]) return;
+                _actualizarFirmas?.cancel();
+                _actualizarFirmas = Timer(
+                  const Duration(milliseconds: 250),
+                  () {
+                    unawaited(_recargar().catchError((Object _) {}));
+                  },
+                );
+              },
+              onError: (Object _) {
+                // El botón Actualizar sigue disponible si se interrumpe la escucha.
+              },
+            ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _actualizarFirmas?.cancel();
+    for (final firma in _firmas.values) {
+      unawaited(firma.cancel());
+    }
+    super.dispose();
   }
 
   /// PDF de firma con el formato consolidado de Planillas. El documento queda
@@ -198,6 +274,7 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
         onReload: _recargar,
         onOpenIdentity: widget.onOpenIdentity,
         generarPdfFirma: _generarPdf,
+        abrirConceptos: widget.abrirConceptos,
         firmasBuilder: (_) => PpDashboardScreen(
           userId: widget.userId,
           empresaId: widget.empresaId,
@@ -264,6 +341,7 @@ class TesoreriaWorkspace extends StatefulWidget {
     this.onOpenIdentity,
     this.generarPdfFirma,
     this.firmasBuilder,
+    this.abrirConceptos = false,
   });
 
   final String empresaId;
@@ -273,6 +351,7 @@ class TesoreriaWorkspace extends StatefulWidget {
   final VoidCallback? onOpenIdentity;
   final Future<String> Function(TesoreriaDato planilla)? generarPdfFirma;
   final WidgetBuilder? firmasBuilder;
+  final bool abrirConceptos;
 
   @override
   State<TesoreriaWorkspace> createState() => _TesoreriaWorkspaceState();
@@ -288,6 +367,7 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
       'Presupuesto',
       Icons.account_balance_wallet_outlined,
     ),
+    const _Pestana('entradas', 'Nueva entrada', Icons.add_card_outlined),
     const _Pestana('cuentas', 'Cuentas por pagar', Icons.receipt_long_outlined),
     const _Pestana('planillas', 'Planillas', Icons.playlist_add_check),
     if (widget.firmasBuilder != null)
@@ -303,6 +383,9 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
 
   /// Quien opera empieza en Terceros; Auditoría y Gerencia en lo que firman.
   int _inicial() {
+    if (widget.abrirConceptos) {
+      return _pestanas.indexWhere((p) => p.clave == 'conceptos');
+    }
     final nivel = '${widget.data['nivel'] ?? ''}';
     final firmas = _pestanas.indexWhere((p) => p.clave == 'firmas');
     if (['auditoria', 'gerencia'].contains(nivel) && firmas >= 0) return firmas;
@@ -350,6 +433,7 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
         'terceros' => TercerosTab(ctx: ctx),
         'conceptos' => ConceptosTab(ctx: ctx),
         'presupuesto' => PresupuestoTab(ctx: ctx),
+        'entradas' => EntradasTab(ctx: ctx),
         'cuentas' => CuentasTab(
           ctx: ctx,
           onIrPlanillas: () => _irA('planillas'),

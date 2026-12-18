@@ -100,8 +100,8 @@ test('terceros: faltantes para Tesorería y para pagar', () => {
 
 test('conceptos: consecutivo por tipo, mayúscula sostenida y sin espacios sobrantes', () => {
   assert.equal(p.siguienteCodigoConcepto('salida', []), 'S01');
-  assert.equal(p.siguienteCodigoConcepto('salida', ['S01', 'S09', 'E05', 'PROV', 's10x']), 'S10');
-  assert.equal(p.siguienteCodigoConcepto('entrada', ['S01', 'E05']), 'E06');
+  assert.equal(p.siguienteCodigoConcepto('salida', ['S01', 'S09', 'E05', 'PROV', 's10x']), 'S02');
+  assert.equal(p.siguienteCodigoConcepto('entrada', ['S01', 'E05']), 'E01');
   assert.equal(p.nombreConcepto('  gastos   de personal '), 'GASTOS DE PERSONAL');
   assert.throws(() => p.nombreConcepto('   '));
 });
@@ -145,7 +145,7 @@ test('cartera por edades: negativo o cero es corriente', () => {
   assert.equal(p.hoyBogota(new Date('2026-12-17T03:00:00Z')), '2026-12-16');
 });
 
-test('presupuesto: ejecutado = manual + planillas pagadas al corte; reservado = en trámite', () => {
+test('presupuesto: firma de Gerencia al corte, entradas y planillas en trámite', () => {
   const conceptos = [{id: 'e', tipo: 'entrada', codigo: 'E01', nombre: 'PAGO CLIENTES'},
     {id: 's', tipo: 'salida', codigo: 'S01', nombre: 'PROVEEDORES'}];
   const presupuesto = [{conceptoId: 'e', periodo: '2026-12', valorCentavos: 1000, ejecutadoCentavos: 400},
@@ -156,10 +156,18 @@ test('presupuesto: ejecutado = manual + planillas pagadas al corte; reservado = 
     {estado: 'pagada', fecha: '2026-12-01', fechaPago: '2026-12-16', lineas: [{conceptoId: 's', valorCentavos: 70}]},
     {estado: 'en_firma', fecha: '2026-12-12', lineas: [{conceptoId: 's', valorCentavos: 30}]},
     {estado: 'anulada', fecha: '2026-12-12', lineas: [{conceptoId: 's', valorCentavos: 5000}]},
+    {estado: 'rechazada', fecha: '2026-12-12', lineas: [{conceptoId: 's', valorCentavos: 5000}]},
+    {estado: 'borrador', fecha: '2026-12-12', lineas: [{conceptoId: 's', valorCentavos: 5000}]},
+    {estado: 'en_firma', firmaEstado: 'firmada', fecha: '2026-11-28', fechaFirmaGerencia: '2026-12-15',
+      lineas: [{conceptoId: 's', valorCentavos: 75}]},
+    {estado: 'pagada', fecha: '2026-11-28', fechaFirmaGerencia: '2026-12-10', fechaPago: '2027-01-15',
+      lineas: [{conceptoId: 's', valorCentavos: 25}]},
   ];
-  const r = p.resumenPresupuesto({periodo: '2026-12', corte: '2026-12-15', conceptos, presupuesto, planillas});
-  assert.deepEqual(r.entradas, {presupuesto: 1000, ejecutado: 400});
-  assert.deepEqual(r.salidas, {presupuesto: 800, ejecutado: 150, reservado: 30});
+  const r = p.resumenPresupuesto({periodo: '2026-12', corte: '2026-12-15', conceptos, presupuesto, planillas,
+    entradas: [{conceptoId: 'e', fecha: '2026-12-15', valorCentavos: 111},
+      {conceptoId: 'e', fecha: '2026-12-16', valorCentavos: 999}]});
+  assert.deepEqual(r.entradas, {presupuesto: 1000, ejecutado: 511});
+  assert.deepEqual(r.salidas, {presupuesto: 800, ejecutado: 250, reservado: 30});
 });
 
 test('aviso de pago y resumen diario: empresa como título y signo pesos', () => {
@@ -167,6 +175,13 @@ test('aviso de pago y resumen diario: empresa como título y signo pesos', () =>
   const m = t.correoAvisoPago({deudor: 'Unión Temporal Alfa', nit: '901579629', tercero: 'GRUPO <X>',
     lineas: [{factura: 'FE780', valorCentavos: 286597900}, {factura: 'FE781', valorCentavos: 247389700}]});
   assert.match(m.asunto, /Unión Temporal Alfa · \$ 5\.339\.876/);
+  const aprobacion = t.correoAvisoPago({
+    deudor: 'Unión Temporal Alfa', nit: '901579629', tercero: 'GRUPO <X>', porPagar: true,
+    lineas: [{factura: 'FE780', valorCentavos: 286597900}],
+  });
+  assert.match(aprobacion.asunto, /^Aviso para pago/);
+  assert.match(aprobacion.texto, /pendiente de confirmación/);
+  assert.doesNotMatch(aprobacion.html, /Valor transferido|hemos realizado el pago/);
   assert.match(m.html, /GRUPO &lt;X&gt;/);
   assert.match(m.texto, /pago total de las facturas/);
   const r = {entradas: {presupuesto: 100000, ejecutado: 50000},

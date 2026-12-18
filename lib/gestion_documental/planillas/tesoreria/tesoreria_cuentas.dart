@@ -4,8 +4,6 @@
 // pendientes se seleccionan para preparar una planilla o agregarlas a una
 // planilla en borrador.
 
-import 'dart:convert';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
@@ -16,6 +14,7 @@ import 'tesoreria_excel.dart';
 import 'tesoreria_graficos.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_planillas.dart';
+import 'tesoreria_revision_cuentas.dart';
 import 'tesoreria_service.dart';
 import 'tesoreria_widgets.dart';
 
@@ -39,6 +38,7 @@ class _CuentasTabState extends State<CuentasTab> {
   var _agrupacion = AgrupacionCartera.edad;
   var _q = '';
   var _soloVencidas = false;
+  String? _categoria;
   var _ocupado = false;
   final _sel = <String>{};
 
@@ -86,84 +86,23 @@ class _CuentasTabState extends State<CuentasTab> {
       throw StateError('Usa un archivo de hasta 15 MB.');
     }
     final r = leerCuentasTesoreria(bytes, nombresEmpresa: _nombresEmpresa);
-    final total = r.filas.fold<int>(0, (s, f) => s + (f['saldoCentavos'] as int));
-    final totalAnticipos = r.anticipos.fold<int>(0, (s, f) => s + (f['valorCentavos'] as int));
-    final desconocidos = r.filas.map((f) => '${f['nit']}').where((n) => ctx.tercero(n) == null).toSet();
+    final datos = await ctx.operar('cargar');
     if (!mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dctx) => AlertDialog(
-        title: const Text('Revisar antes de cargar'),
-        content: SizedBox(
-          width: 600,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${r.filas.length} facturas · ${copTesoreria(total)}',
-                  style: Theme.of(dctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-                ),
-                if (r.anticipos.isNotEmpty)
-                  Text(
-                    '${r.anticipos.length} saldos a favor · ${copTesoreria(totalAnticipos)}: '
-                    'se cargan como anticipos para cruzarlos con sus facturas.',
-                  ),
-                if (r.incidencias.isNotEmpty)
-                  Text('${r.incidencias.length} filas omitidas o con incidencias.'),
-                if (desconocidos.isNotEmpty)
-                  Text(
-                    '${desconocidos.length} terceros aún no están en Terceros: se cargan para '
-                    'el informe por edades; completa sus datos antes de pagarles.',
-                    style: TextStyle(color: Colors.orange.shade800),
-                  ),
-                const Text('Las facturas ya cargadas se omiten; nunca se cambian sus saldos.'),
-                const SizedBox(height: 12),
-                for (final f in r.filas.take(10))
-                  Text(
-                    '${f['tercero'] ?? f['nit']} · ${f['factura']} · vence ${fechaCorta(f['vencimiento'])} · ${copTesoreria(f['saldoCentavos'])}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                if (r.filas.length > 10) Text('… y ${r.filas.length - 10} más.'),
-                if (r.incidencias.isNotEmpty) ...[
-                  const Divider(),
-                  for (final i in r.incidencias.take(15)) Text(i, style: Theme.of(dctx).textTheme.bodySmall),
-                  if (r.incidencias.length > 15) const Text('Descarga el informe para verlas todas.'),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          if (r.incidencias.isNotEmpty)
-            TextButton(
-              onPressed: () => FileSaver.instance.saveFile(
-                name: 'incidencias_cuentas_por_pagar',
-                bytes: Uint8List.fromList(utf8.encode(r.incidencias.join('\n'))),
-                fileExtension: 'txt',
-                mimeType: MimeType.text,
-              ),
-              child: const Text('Informe'),
-            ),
-          TextButton(onPressed: () => Navigator.pop(dctx, false), child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: r.filas.isEmpty && r.anticipos.isEmpty ? null : () => Navigator.pop(dctx, true),
-            child: const Text('Cargar'),
-          ),
-        ],
-      ),
+    final filas = await revisarFacturasTesoreria(
+      context,
+      r,
+      cuentas: filasTesoreria(datos['cuentas']),
+      terceros: filasTesoreria(datos['terceros']),
     );
-    if (ok != true) return;
+    if (filas == null || !mounted) return;
     var creadas = 0;
     var omitidas = 0;
     var anticipos = 0;
     try {
-      for (var i = 0; i < r.filas.length; i += 150) {
+      for (var i = 0; i < filas.length; i += 150) {
         final res = await ctx.operar('importarCuentas', {
           'origen': 'excel',
-          'filas': r.filas.skip(i).take(150).toList(),
+          'filas': filas.skip(i).take(150).toList(),
         });
         creadas += (res['creadas'] as num).toInt();
         omitidas += (res['omitidas'] as num).toInt();
@@ -595,6 +534,21 @@ class _CuentasTabState extends State<CuentasTab> {
     widget.onIrPlanillas?.call();
   }
 
+  List<TesoreriaDato> get _cuentasPorCategoria {
+    final categorias = ctx.categoriasPorNit;
+    return _cuentas.where((c) => _categoria == null ||
+        categoriasCartera(categorias, c['nit']).contains(_categoria)).toList();
+  }
+
+  Widget _filtroCategoria() => FiltroCategoriaCompras(
+    ctx: ctx,
+    categoria: _categoria,
+    onChanged: (v) => setState(() {
+      _categoria = v;
+      _sel.clear();
+    }),
+  );
+
   bool _pasa(TesoreriaDato c) {
     final estado = '${c['estado']}';
     final okEstado = switch (_filtro) {
@@ -633,7 +587,7 @@ class _CuentasTabState extends State<CuentasTab> {
                 FilledButton.icon(
                   onPressed: _ocupado ? null : _importar,
                   icon: const Icon(Icons.upload_file),
-                  label: const Text('Cargar Excel'),
+                  label: const Text('Revisar Excel'),
                 ),
               if (ctx.puedeOperar)
                 OutlinedButton.icon(
@@ -647,7 +601,12 @@ class _CuentasTabState extends State<CuentasTab> {
                     ? _guardarArchivo('plantilla_cuentas_por_pagar', plantillaCuentasTesoreria(ctx.empresaNombre))
                     : _guardarArchivo(
                         'cuentas_por_pagar_por_edades_${ctx.hoyIso}',
-                        informeCarteraTesoreria(_cuentas, hoy: ctx.hoy, categoriaPorNit: ctx.categoriaPorNit),
+                        informeCarteraTesoreria(
+                          _cuentasPorCategoria,
+                          hoy: ctx.hoy,
+                          categoriasPorNit: ctx.categoriasPorNit,
+                          categoria: _categoria,
+                        ),
                       ),
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'plantilla', child: Text('Plantilla Excel')),
@@ -736,7 +695,11 @@ class _CuentasTabState extends State<CuentasTab> {
             ),
           const SizedBox(height: 12),
           ...switch (_vista) {
-            VistaCuentas.facturas => _vistaFacturas(amplia),
+            VistaCuentas.facturas => [
+              Align(alignment: Alignment.centerLeft, child: _filtroCategoria()),
+              const SizedBox(height: 12),
+              ..._vistaFacturas(amplia),
+            ],
             VistaCuentas.edades => [_vistaEdades(amplia)],
             VistaCuentas.anticipos => _vistaAnticipos(amplia),
           },
@@ -746,7 +709,7 @@ class _CuentasTabState extends State<CuentasTab> {
   );
 
   List<Widget> _vistaFacturas(bool amplia) {
-    final todas = _cuentas;
+    final todas = _cuentasPorCategoria;
     final lista = todas.where(_pasa).toList()
       ..sort((a, b) => '${a['vencimiento']}'.compareTo('${b['vencimiento']}'));
     final conteo = {
@@ -878,6 +841,7 @@ class _CuentasTabState extends State<CuentasTab> {
                 const DataColumn(label: Text('Valor factura'), numeric: true),
                 const DataColumn(label: Text('Saldo'), numeric: true),
                 const DataColumn(label: Text('Estado')),
+                const DataColumn(label: Text('Observación')),
                 if (ctx.puedeEliminar) const DataColumn(label: Text('')),
               ],
               rows: [
@@ -921,6 +885,12 @@ class _CuentasTabState extends State<CuentasTab> {
                           ],
                         ),
                       ),
+                      DataCell(
+                        Tooltip(
+                          message: '${c['observacion'] ?? ''}',
+                          child: celda(c, '${c['observacion'] ?? ''}', ancho: 180),
+                        ),
+                      ),
                       if (ctx.puedeEliminar) DataCell(_borrarFactura(c)),
                     ],
                   ),
@@ -942,6 +912,8 @@ class _CuentasTabState extends State<CuentasTab> {
                   '${c['factura']} · vence ${fechaCorta(c['vencimiento'])}${usada ? '' : ' · ${dias(c)}'}',
                   style: TextStyle(fontSize: 12, color: usada ? gris : null),
                 ),
+                if ('${c['observacion'] ?? ''}'.isNotEmpty)
+                  Text('Observación · ${c['observacion']}'),
                 const SizedBox(height: 4),
                 Wrap(
                   spacing: 8,
@@ -1104,22 +1076,26 @@ class _CuentasTabState extends State<CuentasTab> {
   }
 
   Widget _vistaEdades(bool amplia) {
-    final porEdad = agruparCartera(_cuentas, hoy: ctx.hoy, por: AgrupacionCartera.edad);
+    final porEdad = agruparCartera(_cuentasPorCategoria, hoy: ctx.hoy, por: AgrupacionCartera.edad);
     final totales = totalesPorEdad(porEdad);
     final total = totales.values.fold<int>(0, (a, b) => a + b);
     final vencido = total - (totales[kEdadesCartera.first] ?? 0);
     final filas = agruparCartera(
-      _cuentas,
+      _cuentasPorCategoria,
       hoy: ctx.hoy,
       por: _agrupacion,
-      categoriaPorNit: ctx.categoriaPorNit,
-    );
-    if (total == 0) {
-      return const VacioTesoreria('No hay cuentas por pagar abiertas.', icono: Icons.bar_chart);
-    }
+      categoriasPorNit: ctx.categoriasPorNit,
+    ).where((f) =>
+        _agrupacion != AgrupacionCartera.categoria || _categoria == null || f.clave == _categoria
+    ).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Align(alignment: Alignment.centerLeft, child: _filtroCategoria()),
+        const SizedBox(height: 12),
+        if (total == 0)
+          const VacioTesoreria('No hay cuentas por pagar abiertas con este filtro.', icono: Icons.bar_chart)
+        else ...[
         FilaKpi([
           KpiTesoreria(titulo: 'Total por pagar', valor: copTesoreria(total), icono: Icons.account_balance_wallet_outlined),
           KpiTesoreria(
@@ -1173,6 +1149,11 @@ class _CuentasTabState extends State<CuentasTab> {
           ),
         ),
         const SizedBox(height: 12),
+        if (_agrupacion == AgrupacionCartera.categoria && _categoria == null)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('Una factura puede pertenecer a varias categorías. El total general cuenta cada factura una sola vez.'),
+          ),
         if (_agrupacion == AgrupacionCartera.edad)
           Card(
             child: Column(
@@ -1258,6 +1239,7 @@ class _CuentasTabState extends State<CuentasTab> {
               ),
             ),
           ),
+        ],
       ],
     );
   }

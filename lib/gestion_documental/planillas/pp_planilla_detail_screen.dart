@@ -27,6 +27,7 @@ import 'pp_beneficiarios_service.dart';
 import 'pp_models.dart';
 import 'pp_role_access.dart';
 import 'pp_service.dart';
+import 'tesoreria/tesoreria_avisos_firma.dart';
 
 class PpPlanillaDetailScreen extends StatefulWidget {
   final String planillaId;
@@ -34,6 +35,7 @@ class PpPlanillaDetailScreen extends StatefulWidget {
   final String empresaId;
   final String rolPlanillas;
   final String? nombreActor;
+  final bool avisosTesoreria;
 
   const PpPlanillaDetailScreen({
     super.key,
@@ -42,6 +44,7 @@ class PpPlanillaDetailScreen extends StatefulWidget {
     required this.empresaId,
     required this.rolPlanillas,
     this.nombreActor,
+    this.avisosTesoreria = false,
   });
 
   @override
@@ -749,6 +752,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
             }
             _scheduleRepairIfNeeded(planilla);
             final isWeb = MediaQuery.of(context).size.width >= 900;
+            final vinculada = '${snap.data!.data()?['tesoreriaPlanillaId'] ?? ''}'.isNotEmpty;
 
             return Scaffold(
               backgroundColor: GdPalette.background,
@@ -793,12 +797,12 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
                           Container(width: 1, color: GdPalette.border),
                           SizedBox(
                             width: 360,
-                            child: _buildInfoPanel(planilla),
+                            child: _buildInfoPanel(planilla, vinculada: vinculada),
                           ),
                         ],
                       ],
                     )
-                  : _buildMobileBody(planilla),
+                  : _buildMobileBody(planilla, vinculada: vinculada),
             );
           },
         );
@@ -806,13 +810,10 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
     );
   }
 
-  Widget _buildMobileBody(PpPlanilla planilla) {
+  Widget _buildMobileBody(PpPlanilla planilla, {required bool vinculada}) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final previewHeight = (constraints.maxHeight * 0.42).clamp(
-          260.0,
-          420.0,
-        );
+        final previewHeight = (constraints.maxHeight * 0.42).clamp(0.0, 420.0);
 
         return Column(
           children: [
@@ -822,7 +823,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
               child: _buildPdfPanel(planilla),
             ),
             Container(height: 1, color: GdPalette.border),
-            Expanded(child: _buildInfoPanel(planilla)),
+            Expanded(child: _buildInfoPanel(planilla, vinculada: vinculada)),
           ],
         );
       },
@@ -1164,8 +1165,9 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
   bool _isDownloading = false;
   bool _generandoPlano = false;
 
-  Widget _buildInfoPanel(PpPlanilla planilla) {
+  Widget _buildInfoPanel(PpPlanilla planilla, {required bool vinculada}) {
     final acciones = _accionesDisponibles(planilla);
+    final corrigeEnTesoreria = vinculada && acciones.remove('reenviar');
     final observacionReciente = planilla.observaciones.isNotEmpty
         ? planilla.observaciones.last
         : null;
@@ -1182,6 +1184,15 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
         // Estado
         _buildEstadoChip(planilla.estado),
         const SizedBox(height: 16),
+
+        if (widget.avisosTesoreria && planilla.estado == PpEstado.firmada) ...[
+          AvisosFirmaTesoreria(
+            key: ValueKey('${widget.empresaId}:${planilla.planillaId}'),
+            empresaId: widget.empresaId,
+            firmaId: planilla.planillaId,
+          ),
+          const SizedBox(height: 12),
+        ],
 
         if (planilla.estado == PpEstado.observada &&
             observacionReciente != null) ...[
@@ -1360,6 +1371,11 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
           ),
 
         // Acciones disponibles
+        if (corrigeEnTesoreria)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text('En Tesorería → Planillas, devuelve la planilla a borrador para corregirla y generar el PDF de nuevo.'),
+          ),
         if (acciones.isNotEmpty && !_actioning)
           ...acciones.map(
             (accion) => Padding(

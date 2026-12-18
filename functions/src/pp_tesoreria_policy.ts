@@ -8,6 +8,7 @@ export const TESORERIA_TABLAS = {
   cuentas: "TBL_PP_CXP", borradores: "TBL_PP_BORRADORES",
   auditoria: "TBL_PP_TESORERIA_AUDITORIA", config: "TBL_PP_TESORERIA_CONFIG",
   anticipos: "TBL_PP_TESORERIA_ANTICIPOS",
+  entradas: "TBL_PP_TESORERIA_ENTRADAS",
 };
 
 export function validarTesoreria(ok: unknown, mensaje: string): asserts ok {
@@ -68,12 +69,12 @@ export const TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla
 export function permisoTesoreria(nivel: string, accion: string, operacionHabilitada = false,
   gerenciaAutorizada = false): boolean {
   if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada)) return false;
-  if (accion === "cargar") return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
+  if (["cargar", "detalleAvisosFirma"].includes(accion)) return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
   if (accion === "configurar" || accion === "eliminar") return nivel === "desarrollador";
   if (["guardarConcepto", "guardarPresupuesto"].includes(accion)) return nivel === "desarrollador" || gerenciaAutorizada;
   // El ejecutado manual (ingresos recibidos y pagos fuera de planilla) lo
   // registra quien opera la caja; Gerencia autorizada también puede corregirlo.
-  if (accion === "guardarEjecutado") {
+  if (["guardarEjecutado", "registrarEntrada"].includes(accion)) {
     return ["tesoreria", "admin_doc", "desarrollador"].includes(nivel) || gerenciaAutorizada;
   }
   if (ACCIONES_OPERACION.includes(accion)) return ["tesoreria", "admin_doc", "desarrollador"].includes(nivel);
@@ -262,11 +263,13 @@ export function nombreConcepto(v: unknown): string {
 export function siguienteCodigoConcepto(tipo: string, codigos: string[]): string {
   const prefijo = tipo === "entrada" ? "E" : "S";
   const patron = new RegExp(`^${prefijo}(\\d+)$`);
-  const maximo = codigos.reduce((m, c) => {
+  const usados = new Set(codigos.flatMap((c) => {
     const x = patron.exec(String(c ?? "").trim().toUpperCase());
-    return x ? Math.max(m, Number(x[1])) : m;
-  }, 0);
-  return `${prefijo}${String(maximo + 1).padStart(2, "0")}`;
+    return x ? [Number(x[1])] : [];
+  }));
+  let libre = 1;
+  while (usados.has(libre)) libre++;
+  return `${prefijo}${String(libre).padStart(2, "0")}`;
 }
 
 // ─── Planillas ───────────────────────────────────────────────────────────────
@@ -277,7 +280,7 @@ export function siguienteNumeroPlanilla(planillas: TesoreriaDato[]): number {
 
 // Estado visible de una planilla de Tesorería según su circuito de firmas.
 export function estadoPlanilla(p: TesoreriaDato, firmaEstado = ""): string {
-  if (["anulada", "pagada", "borrador"].includes(p.estado)) return p.estado;
+  if (["anulada", "pagada", "borrador", "aprobada_pago", "rechazada"].includes(p.estado)) return p.estado;
   if (firmaEstado === "firmada") return "aprobada_pago";
   if (["rechazada", "anulada"].includes(firmaEstado)) return "rechazada";
   return "en_firma";
@@ -312,11 +315,11 @@ export function hoyBogota(ahora = new Date()): string {
 }
 
 // Resumen del presupuesto de un mes con corte a una fecha.
-// Ejecutado = manual + líneas de planillas pagadas hasta el corte; reservado =
-// planillas en trámite (borrador, firma o aprobadas aún sin pago).
+// Ejecutado al corte de la firma de Gerencia. Planillas históricas pagadas
+// sin fecha de firma conservan la fecha de pago como referencia.
 export function resumenPresupuesto(input: {
   periodo: string; corte: string; conceptos: TesoreriaDato[];
-  presupuesto: TesoreriaDato[]; planillas: TesoreriaDato[];
+  presupuesto: TesoreriaDato[]; planillas: TesoreriaDato[]; entradas?: TesoreriaDato[];
 }): TesoreriaDato {
   const filas = new Map<string, TesoreriaDato>();
   for (const c of input.conceptos) {
@@ -329,15 +332,21 @@ export function resumenPresupuesto(input: {
     f.presupuesto += Number(p.valorCentavos ?? 0);
     f.ejecutado += Number(p.ejecutadoCentavos ?? 0);
   }
+  for (const e of input.entradas ?? []) {
+    if (!String(e.fecha).startsWith(input.periodo) || e.fecha > input.corte) continue;
+    const f = filas.get(e.conceptoId);
+    if (f?.tipo === "entrada") f.ejecutado += Number(e.valorCentavos ?? 0);
+  }
   for (const pl of input.planillas) {
-    if (pl.estado === "anulada") continue;
-    const pagada = pl.estado === "pagada";
-    const fecha = String(pagada ? pl.fechaPago ?? pl.fecha : pl.fecha ?? "");
-    if (fecha.slice(0, 7) !== input.periodo || (pagada && fecha > input.corte)) continue;
+    const estado = pl.estadoVisible ?? estadoPlanilla(pl, pl.firmaEstado);
+    const ejecutada = ["aprobada_pago", "pagada"].includes(estado);
+    if (!ejecutada && estado !== "en_firma") continue;
+    const fecha = String(ejecutada ? pl.fechaFirmaGerencia || (estado === "pagada" && pl.fechaPago) || pl.fecha || "" : pl.fecha ?? "");
+    if (fecha.slice(0, 7) !== input.periodo || fecha > input.corte) continue;
     for (const l of Array.isArray(pl.lineas) ? pl.lineas : []) {
       const f = filas.get(l.conceptoId);
       if (!f) continue;
-      if (pagada) f.ejecutado += Number(l.valorCentavos ?? 0);
+      if (ejecutada) f.ejecutado += Number(l.valorCentavos ?? 0);
       else f.reservado += Number(l.valorCentavos ?? 0);
     }
   }

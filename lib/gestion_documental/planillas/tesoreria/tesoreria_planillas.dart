@@ -892,10 +892,29 @@ class PlanillasTab extends StatefulWidget {
 }
 
 class _PlanillasTabState extends State<PlanillasTab> {
-  var _filtro = FiltroPlanillas.tramite;
+  late var _filtro = widget.ctx.planillas.any((p) =>
+      _pasaFiltro(estadoPlanilla(p), FiltroPlanillas.tramite))
+      ? FiltroPlanillas.tramite
+      : widget.ctx.planillas.any((p) => estadoPlanilla(p) == 'aprobada_pago')
+          ? FiltroPlanillas.aprobadas
+          : FiltroPlanillas.tramite;
   var _q = '';
   var _ocupado = false;
   TesoreriaCtx get ctx => widget.ctx;
+
+  @override
+  void didUpdateWidget(covariant PlanillasTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_filtro != FiltroPlanillas.tramite) return;
+    final enFirma = {
+      for (final p in oldWidget.ctx.planillas)
+        if (estadoPlanilla(p) == 'en_firma') p['id'],
+    };
+    if (ctx.planillas.any((p) =>
+        enFirma.contains(p['id']) && estadoPlanilla(p) == 'aprobada_pago')) {
+      _filtro = FiltroPlanillas.aprobadas;
+    }
+  }
 
   Future<void> _ejecutar(String exito, Future<void> Function() accion) async {
     if (_ocupado) return;
@@ -1081,8 +1100,7 @@ class _PlanillasTabState extends State<PlanillasTab> {
       titulo: 'Confirmar pago',
       mensaje:
           'La planilla N.º ${p['numero']} por ${copTesoreria(p['totalCentavos'])} '
-          'queda pagada el ${fechaCorta(fecha)}. Sus facturas quedan pagadas y el '
-          'valor suma al ejecutado del presupuesto.',
+          'queda pagada el ${fechaCorta(fecha)}. Se actualizan los saldos de sus facturas.',
       aceptar: 'Confirmar pago',
     );
     if (!ok) return;
@@ -1372,7 +1390,7 @@ class _TarjetaPlanillaTesoreriaState extends State<TarjetaPlanillaTesoreria> {
                 FilledButton.tonalIcon(
                   onPressed: opera ? widget.onAvisos : null,
                   icon: const Icon(Icons.mail_outline),
-                  label: const Text('Enviar avisos de pago'),
+                  label: Text(estado == 'pagada' ? 'Enviar avisos de pago' : 'Enviar avisos para pago'),
                 ),
               if (ctx.puedeEliminar)
                 TextButton.icon(
@@ -1515,18 +1533,22 @@ Future<void> enviarAvisosTesoreria(
 ) async {
   final grupos = lineasPorTercero(p);
   final avisos = Map<String, dynamic>.from(p['avisos'] as Map? ?? const {});
+  final pagada = estadoPlanilla(p) == 'pagada';
+  final tipo = pagada ? 'pago' : 'aprobacion';
   String estado(String nit) =>
       avisos[nit] is Map ? '${(avisos[nit] as Map)['estado'] ?? ''}' : '';
+  bool enviado(String nit) =>
+      estado(nit) == 'enviado' && ((avisos[nit] as Map)['tipo'] ?? 'pago') == tipo;
   final sel = <String>{
     for (final n in grupos.keys)
-      if (estado(n) != 'enviado') n,
+      if (!enviado(n) && estado(n) != 'enviando') n,
   };
   final configurado = ctx.config['correoConfigurado'] == true;
   var enviando = false;
   String? error;
   final r = await mostrarFormularioTesoreria<TesoreriaDato>(
     context,
-    titulo: 'Avisos de pago · N.º ${p['numero']}',
+    titulo: "Avisos ${pagada ? 'de' : 'para'} pago · N.º ${p['numero']}",
     ancho: 620,
     cuerpo: (dctx, setLocal) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1572,7 +1594,7 @@ Future<void> enviarAvisosTesoreria(
             );
           },
         ),
-        if (sel.any((n) => estado(n) == 'enviado'))
+        if (sel.any(enviado))
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
@@ -1604,7 +1626,8 @@ Future<void> enviarAvisosTesoreria(
                   final r = await ctx.operar('enviarAvisosPago', {
                     'id': p['id'],
                     'nits': sel.toList(),
-                    'reenviar': sel.any((n) => estado(n) == 'enviado'),
+                    'reenviarNits': sel.where(enviado).toList(),
+                    'estadoEsperado': estadoPlanilla(p),
                   });
                   await ctx.recargar();
                   if (dctx.mounted) Navigator.pop(dctx, r);

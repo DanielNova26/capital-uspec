@@ -1913,6 +1913,12 @@ service cloud.firestore {
       function camposEditados() {
         return request.resource.data.diff(resource.data).affectedKeys();
       }
+      function vinculoTesoreriaVigente(e) {
+        let id = resource.data.get('tesoreriaPlanillaId', '');
+        return id in ['', null] || (id is string
+          && get(/databases/$(database)/documents/TBL_PP_BORRADORES/$(id)).data.empresaId == e
+          && get(/databases/$(database)/documents/TBL_PP_BORRADORES/$(id)).data.firmaPlanillaId == planillaId);
+      }
       function cambioPermitido(e, anterior, siguiente) {
         return (siguiente == 'en_revision_auditoria'
             && anterior in ['cargada', 'pendiente_validacion', 'observada']
@@ -1954,6 +1960,7 @@ service cloud.firestore {
           || (anterior == 'pendiente_firma_gerencia'
             && ((siguiente == 'rechazada' && camposEditados().hasOnly(['estado', 'updatedAt']))
               || (siguiente == 'firmada'
+                && vinculoTesoreriaVigente(e)
                 && request.resource.data.firmadoPor == request.auth.token.userDocId
                 && camposEditados().hasOnly(['estado', 'updatedAt', 'firmadoPor', 'firmadoEn',
                   'urlFirmaUsada', 'pathFirmaUsada', 'nombreFirmante', 'cargoFirmante',
@@ -1967,7 +1974,8 @@ service cloud.firestore {
           && !request.resource.data.keys().hasAny(
             ['firmaCargadoBlob', 'firmaAuditoriaBlob', 'firmaGerenciaBlob'])
           && consultaPlanillas(e))
-          || (campos.hasOnly(['datosExcel', 'nombrePlanillaDetectado',
+          || (estado in ['cargada', 'pendiente_validacion', 'en_revision_auditoria', 'observada']
+            && campos.hasOnly(['datosExcel', 'nombrePlanillaDetectado',
             'fechaPlanillaDetectada', 'valorDetectado', 'matchEstado',
             'metadatosExtraccion', 'updatedAt'])
             && operaPlanillas(e, ['tesoreria', 'admin_doc']))
@@ -1988,6 +1996,10 @@ service cloud.firestore {
         && request.resource.data.get('firmadoPor', null) == null;
       allow update: if empresaSeConserva()
         && resource.data.get('loteId', null) == request.resource.data.get('loteId', null)
+        && resource.data.get('tesoreriaPlanillaId', null) == request.resource.data.get('tesoreriaPlanillaId', null)
+        && (resource.data.get('tesoreriaPlanillaId', '') in ['', null]
+          || !camposEditados().hasAny(['datosExcel', 'nombrePlanillaDetectado',
+            'fechaPlanillaDetectada', 'valorDetectado', 'metadatosExtraccion']))
         && (resource.data.estado == request.resource.data.estado
           ? edicionSinTransicion(resource.data.empresaId, resource.data.estado)
           : cambioPermitido(resource.data.empresaId, resource.data.estado, request.resource.data.estado));

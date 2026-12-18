@@ -1,7 +1,7 @@
 // Presupuesto mensual: se edita en la celda, como en una hoja de cálculo.
 //
-// Ejecutado = registro manual + planillas pagadas en el mes. En planillas =
-// planillas en trámite del mes (reservan presupuesto, aún no son pago).
+// Ejecutado incluye entradas y erogaciones aprobadas por Gerencia.
+// En planillas muestra las erogaciones en trámite de firma.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -209,6 +209,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
     conceptos: ctx.conceptos,
     presupuesto: _presupuesto,
     planillas: ctx.planillas,
+    entradas: ctx.entradas,
     corte: ctx.hoyIso,
   );
 
@@ -260,10 +261,10 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
               ayuda:
                   'Toca un valor para editarlo; Enter o salir de la celda guarda '
                   'y Escape cancela. El presupuesto lo editan Gerencia autorizada '
-                  'y Desarrollo. El ejecutado suma las planillas pagadas del mes '
-                  'y el registro manual (ingresos recibidos o pagos fuera de '
-                  'planilla). "En planillas" es lo reservado por planillas en '
-                  'trámite: aún no es pago. Cada día a las 8:00 a. m. se envía '
+                  'y Desarrollo. Las planillas cuentan como ejecutadas desde la '
+                  'firma de Gerencia. Los ingresos de Nueva entrada y los ajustes '
+                  'manuales también se reflejan en su mes. "En planillas" suma las '
+                  'que siguen en trámite: aún no es pago. Cada día a las 8:00 a. m. se envía '
                   'por WhatsApp el estado del mes con corte al día anterior, si '
                   'Desarrollo lo activó en Admin.',
               acciones: [
@@ -403,6 +404,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
       ..presupuesto = suma((f) => f.presupuesto)
       ..ejecutadoManual = suma((f) => f.ejecutadoManual)
       ..ejecutadoPlanillas = suma((f) => f.ejecutadoPlanillas)
+      ..entradasRegistradas = suma((f) => f.entradasRegistradas)
       ..reservado = suma((f) => f.reservado);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -437,9 +439,12 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
   bool _editaPresupuesto(FilaPresupuesto f) => ctx.editaPresupuesto && f.activo;
   bool _editaEjecutado(FilaPresupuesto f) => ctx.registraEjecutado && f.activo;
 
-  String _detalleEjecutado(FilaPresupuesto f) =>
-      'Planillas pagadas ${copTesoreria(f.ejecutadoPlanillas)} · '
-      'Registro manual ${copTesoreria(f.ejecutadoManual)}';
+  String _detalleEjecutado(FilaPresupuesto f) {
+    final detalle = f.tipo == 'entrada'
+        ? 'Entradas registradas ${copTesoreria(f.entradasRegistradas)}'
+        : 'Planillas firmadas por Gerencia ${copTesoreria(f.ejecutadoPlanillas)}';
+    return '$detalle · Ajuste manual ${copTesoreria(f.ejecutadoManual)}';
+  }
 
   Widget _celdaPresupuesto(FilaPresupuesto f, bool esTotal) => CeldaMonedaTesoreria(
     key: ValueKey('p_${f.id}_$_periodo'),
@@ -453,7 +458,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
     key: ValueKey('e_${f.id}_$_periodo'),
     centavos: f.ejecutado,
     valorEdicion: f.ejecutadoManual,
-    ayudaEdicion: 'Registro manual, sin planillas',
+    ayudaEdicion: 'Ajuste manual del mes',
     tooltip: _detalleEjecutado(f),
     negrita: esTotal,
     editable: !esTotal && _editaEjecutado(f),
@@ -564,7 +569,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
 
   Widget _historial() {
     final actual = periodoDe(ctx.hoy);
-    final periodos = periodosConDatos(_presupuesto, ctx.planillas)
+    final periodos = periodosConDatos(_presupuesto, ctx.planillas, ctx.entradas)
         .where((p) => p != _periodo)
         .toList();
     if (periodos.isEmpty) return const SizedBox.shrink();
