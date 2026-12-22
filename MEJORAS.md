@@ -7,7 +7,8 @@
 - En `EMPRESA_001` se actualizaron 17 proveedores con 26 archivos (`origen: transportes_20261222`): 11 quedaron con transporte externo y su certificación, y 6 con documentos de transporte propio. Todo está en `pendiente_revision_calidad`. El cargador admite `reemplaza` solo para un archivo pendiente cuya ruta coincide con la declarada; los archivos reemplazados están incluidos en los nuevos PDF.
 - No se cargaron el acuerdo de servicio de Makro, que no certifica transporte externo, ni los documentos de AV Granjas SAS y Agroalimentos SM de Colombia SAS, que no existen como proveedores.
 - Validación: 228 pruebas de Compras y 6 del cargador, análisis sin errores, 26 de 26 archivos con el mismo SHA-256 y 685 registros previos intactos. En la demo local se recorrieron el formulario y Consultas a 1366 y 390 px. No se probó adjuntar la certificación desde la pantalla ni dispositivos Android/iPhone.
-- **Pendiente:** publicar la Web y desplegar el aviso de vencimientos de Compras (`compras_expiration_notifications`). Hasta entonces la versión publicada no muestra el interruptor ni la certificación, y los avisos siguen incluyendo los documentos del transporte propio.
+- Publicada la Web **2.8.63 (117)** el 22 dic 2026. Los cuatro archivos principales coinciden por SHA-256 con la compilación en ambos dominios. Se desplegó solo `comprasNotificarVigenciasDocumentales`: Firebase confirmó la actualización, pero aún no se ha observado una ejecución (corre a las 8:00 a. m.). Pasaron 393 pruebas del servidor y 1 se omitió. No se desplegaron reglas.
+- **Pendiente:** distribuir las versiones móviles y comprobar la primera ejecución del aviso de vencimientos.
 - **Pendiente de Compras y Calidad:** 404 puntos en `outputs/support/Pendientes_proveedores_Capital_USPEC_actualizado.xlsx` (local). Reemplaza el conteo de 433 de la entrada siguiente.
 
 ## 2026-12-22 — Compras: categoría «Servicios» (Claude)
