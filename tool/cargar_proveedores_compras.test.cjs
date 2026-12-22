@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {planificar, documentos} = require('./cargar_proveedores_compras.cjs');
+const {planificar, planActualizar, escrituraActualizar, documentos} = require('./cargar_proveedores_compras.cjs');
 const doc = {path: 'compras/E/x.pdf', nombre: 'x.pdf'};
 const m = {empresaId: 'E',
   proveedores: [{id: 'p1', razonSocial: 'Uno', datos: {nit: '900-1'}, categorias: ['Aseo'], documentos: {rut: doc}}],
@@ -25,4 +25,23 @@ test('los documentos quedan pendientes y no se dispara el aviso de alta', () => 
   assert.equal('notificarWhatsAppNuevoProveedor' in prov, false);
   assert.ok(out.every(([, , d]) => d.empresaId === 'E'));
   assert.equal(out[3][2].documentoAprobado, null);
+});
+
+const upd = {actualizaciones: [{tipo: 'proveedores', id: 'p1', nombre: 'Uno', poner: {email: 'a@b.co', nit: '900-1'},
+  documentos: {rut: doc}, categorias: ['Aseo', 'Fruver']}]};
+const con = x => ({...vacio(), proveedores: [{id: 'p1', updateTime: 't', nit: '900', categorias: ['Aseo'], ...x}]});
+test('completar llena solo lo vacío y enmascara únicamente esos campos', () => {
+  const {cambios, conflictos} = planActualizar(upd, con({documentos: {camaraComercio: {url: 'u'}}}));
+  assert.deepEqual(conflictos, []);
+  const w = escrituraActualizar(cambios[0], new Map([[doc.path, 'https://u']]), 'yo', new Date());
+  assert.deepEqual(w.updateMask.fieldPaths.sort(), ['categorias', 'documentos.rut', 'email', 'nit']);
+  assert.equal(w.currentDocument.updateTime, 't');
+  assert.deepEqual(cambios[0].poner.categorias, ['Aseo', 'Fruver']);
+});
+test('un dato o archivo ya guardado detiene la carga y repetirla no cambia nada', () => {
+  assert.equal(planActualizar(upd, con({email: 'otro@b.co'})).conflictos.length, 1);
+  assert.equal(planActualizar(upd, con({documentos: {rut: {url: 'u', path: 'otro'}}})).conflictos.length, 1);
+  assert.equal(planActualizar(upd, {...con({}), proveedores: [...con({}).proveedores, {id: 'z', nit: '900-1'}]}).conflictos.length, 1);
+  const ya = planActualizar(upd, con({nit: '900-1', email: 'a@b.co', categorias: ['Aseo', 'Fruver'], documentos: {rut: {path: doc.path}}}));
+  assert.deepEqual([ya.cambios.length, ya.conflictos.length], [0, 0]);
 });

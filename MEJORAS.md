@@ -1,5 +1,15 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-22 — Compras: datos y documentos de proveedores desde la carpeta de Drive (Claude)
+
+- En `EMPRESA_001` se crearon 10 proveedores, 10 marcas, 7 productos y 19 fichas técnicas. Se completaron 47 proveedores, 11 marcas y 6 productos existentes, solo en datos y casillas vacías. Son 187 archivos en Storage. `marcaSeq` pasó de 108 a 118. Todos los documentos quedaron en `pendiente_revision_calidad`, sin aviso de WhatsApp.
+- Los 62 proveedores tienen NIT. Redpez se tomó de su RUT y su cámara de comercio; a El Gran Langostino se le agregó el dígito de verificación.
+- «Vigente hasta» solo se registró cuando el documento la indica. En los demás, la fecha del documento, la placa o la persona están en la observación, incluidas las fechas manuscritas que no se leen bien.
+- Las actas a nombre de otra empresa no se cargaron en el proveedor. Tampoco cédulas, certificados bancarios ni declaraciones de renta, porque Compras no tiene casilla para ellos.
+- `tool/cargar_proveedores_compras.cjs` admite `actualizaciones`: llena vacíos, se detiene si ya hay otro dato o archivo y repetir la carga no escribe nada. El manifiesto debe traer `origen` (esta carga: `drive_proveedores_20261222`).
+- Validación: 5 pruebas del cargador, relectura de producción sin referencias rotas ni NIT o códigos repetidos, 187 de 187 archivos con el mismo SHA-256 y 592 registros previos intactos. No se revisó la pantalla con sesión en Web, Android ni iPhone.
+- **Pendiente de Compras y Calidad:** 438 puntos en `outputs/support/Pendientes_proveedores_Capital_USPEC_actualizado.xlsx` (local). Faltan 4 RUT y 5 cámaras de comercio. Seis proveedores nuevos quedaron sin categoría; cinco son de servicios y la app no tiene esa categoría.
+
 ## 2026-12-22 — Compras: NIT de proveedores completados desde las planillas de pago (Claude)
 
 - Por decisión del usuario se guardó el NIT de 31 proveedores de `EMPRESA_001` y se agregó el dígito de verificación a otro. Salieron de los 461 Excel de planillas de la misma empresa, de los que solo se extrajeron nombre y NIT. Seis dígitos venían en las planillas de los proveedores sin NIT; los demás se calcularon con la fórmula de la DIAN.
