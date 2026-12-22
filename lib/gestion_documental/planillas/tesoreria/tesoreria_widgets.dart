@@ -871,6 +871,27 @@ Future<bool> confirmarTesoreria(
     ) ==
     true;
 
+Future<String?> solicitarConfirmacionPagoTesoreria(
+  BuildContext context, {
+  required String hoyIso,
+  required Object? numero,
+  required Object? totalCentavos,
+}) async {
+  final hoy = DateTime.tryParse(hoyIso);
+  if (hoy == null) return null;
+  final fecha = await elegirFechaTesoreria(context, hoyIso, ultima: hoy);
+  if (fecha == null || !context.mounted) return null;
+  final ok = await confirmarTesoreria(
+    context,
+    titulo: 'Confirmar pago',
+    mensaje:
+        'La planilla N.º $numero por ${copTesoreria(totalCentavos)} queda '
+        'pagada el ${fechaCorta(fecha)}. Se actualizan los saldos de sus facturas.',
+    aceptar: 'Confirmar pago',
+  );
+  return ok ? fecha : null;
+}
+
 /// Estado vacío corto.
 class VacioTesoreria extends StatelessWidget {
   const VacioTesoreria(

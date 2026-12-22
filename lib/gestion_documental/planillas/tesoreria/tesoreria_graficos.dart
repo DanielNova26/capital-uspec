@@ -75,7 +75,10 @@ class LeyendaTesoreria extends StatelessWidget {
             Flexible(
               child: Text(
                 e.key,
-                style: TextStyle(fontSize: 12, color: _tintaSecundaria(context)),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _tintaSecundaria(context),
+                ),
               ),
             ),
           ],
@@ -103,7 +106,10 @@ FlTitlesData _titulos(
               child: Text(
                 copTesoreria((v * 100).round(), compacto: true),
                 textAlign: TextAlign.right,
-                style: TextStyle(fontSize: 10, color: _tintaSecundaria(context)),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: _tintaSecundaria(context),
+                ),
               ),
             ),
     ),
@@ -149,69 +155,135 @@ class GraficoPresupuestoMes extends StatelessWidget {
         .toDouble();
     final techo = _techo(maximo / 100);
     const nombres = ['Presupuesto', 'Ejecutado', 'En planillas'];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        LeyendaTesoreria({
-          'Presupuesto': p,
-          'Ejecutado': e,
-          'En planillas (reservado)': res,
-        }),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: alto,
-          child: BarChart(
-            BarChartData(
-              maxY: techo,
-              minY: 0,
-              alignment: BarChartAlignment.spaceAround,
-              gridData: FlGridData(
-                drawVerticalLine: false,
-                horizontalInterval: techo / 4,
-                getDrawingHorizontalLine: (_) =>
-                    FlLine(color: _grid(context), strokeWidth: 1),
-              ),
-              borderData: FlBorderData(show: false),
-              titlesData: _titulos(
-                context,
-                etiquetas: const ['Entradas', 'Erogaciones'],
-                intervalo: techo / 4,
-              ),
-              barTouchData: BarTouchData(
-                touchTooltipData: BarTouchTooltipData(
-                  getTooltipItem: (group, gi, rod, ri) => BarTooltipItem(
-                    '${nombres[ri]}\n${copTesoreria((rod.toY * 100).round())}',
-                    const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
-                  ),
+    final grafico = SizedBox(
+      height: (alto - 40).clamp(120, 200).toDouble(),
+      child: BarChart(
+        BarChartData(
+          maxY: techo,
+          minY: 0,
+          alignment: BarChartAlignment.spaceAround,
+          gridData: FlGridData(
+            drawVerticalLine: false,
+            horizontalInterval: techo / 4,
+            getDrawingHorizontalLine: (_) =>
+                FlLine(color: _grid(context), strokeWidth: 1),
+          ),
+          borderData: FlBorderData(show: false),
+          titlesData: _titulos(
+            context,
+            etiquetas: const ['Entradas', 'Egresos'],
+            intervalo: techo / 4,
+          ),
+          barTouchData: BarTouchData(
+            touchTooltipData: BarTouchTooltipData(
+              getTooltipItem: (group, gi, rod, ri) => BarTooltipItem(
+                '${nombres[ri]}\n${copTesoreria((rod.toY * 100).round())}',
+                const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
                 ),
               ),
-              barGroups: [
-                for (var g = 0; g < grupos.length; g++)
-                  BarChartGroupData(
-                    x: g,
-                    barsSpace: 2,
-                    barRods: [
-                      for (var i = 0; i < 3; i++)
-                        if (grupos[g][i] != null)
-                          BarChartRodData(
-                            toY: grupos[g][i]! / 100,
-                            width: 22,
-                            color: [p, e, res][i],
-                            borderRadius: const BorderRadius.vertical(
-                              top: Radius.circular(4),
-                            ),
-                          ),
-                    ],
-                  ),
-              ],
             ),
           ),
+          barGroups: [
+            for (var g = 0; g < grupos.length; g++)
+              BarChartGroupData(
+                x: g,
+                barsSpace: 2,
+                barRods: [
+                  for (var i = 0; i < 3; i++)
+                    if (grupos[g][i] != null)
+                      BarChartRodData(
+                        toY: grupos[g][i]! / 100,
+                        width: 16,
+                        color: [p, e, res][i],
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(4),
+                        ),
+                      ),
+                ],
+              ),
+          ],
         ),
+      ),
+    );
+    Widget cifras(int grupo) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          grupo == 0 ? 'Entradas' : 'Egresos',
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        for (final (i, total) in grupos[grupo].indexed)
+          if (total != null && (i < 2 || total != 0))
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(nombres[i], style: Theme.of(context).textTheme.bodySmall),
+                Text(
+                  copTesoreria(total, entero: true),
+                  style: TextStyle(
+                    color: [p, e, res][i],
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, c) {
+        final lateral =
+            c.maxWidth >= 520 &&
+            MediaQuery.textScalerOf(context).scale(14) <= 17;
+        final anchoCifra = c.maxWidth >= 360
+            ? (c.maxWidth - 12) / 2
+            : c.maxWidth;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LeyendaTesoreria({
+              'Presupuesto': p,
+              'Ejecutado': e,
+              'En planillas (reservado)': res,
+            }),
+            const SizedBox(height: 8),
+            if (lateral)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: grafico),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 164,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        cifras(0),
+                        const SizedBox(height: 8),
+                        cifras(1),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            else ...[
+              grafico,
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  for (var i = 0; i < grupos.length; i++)
+                    SizedBox(width: anchoCifra, child: cifras(i)),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -222,7 +294,14 @@ class GraficoEdades extends StatelessWidget {
   final Map<String, int> totales;
   final double alto;
 
-  static const etiquetas = ['Corriente', '1-10', '11-20', '21-30', '31-60', '+60'];
+  static const etiquetas = [
+    'Corriente',
+    '1-10',
+    '11-20',
+    '21-30',
+    '31-60',
+    '+60',
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -267,7 +346,9 @@ class GraficoEdades extends StatelessWidget {
                   BarChartRodData(
                     toY: valores[i],
                     width: 26,
-                    color: _rampaEdades[i],
+                    color: edadMayor30(kEdadesCartera[i])
+                        ? colorCritico(context)
+                        : _rampaEdades[i],
                     borderRadius: const BorderRadius.vertical(
                       top: Radius.circular(4),
                     ),
@@ -301,7 +382,9 @@ class AvanceTesoreria extends StatelessWidget {
               child: LinearProgressIndicator(
                 value: f == null ? 0 : f.clamp(0, 1).toDouble(),
                 minHeight: 8,
-                color: excedido ? colorCritico(context) : colorEjecutado(context),
+                color: excedido
+                    ? colorCritico(context)
+                    : colorEjecutado(context),
                 backgroundColor: _grid(context),
               ),
             ),

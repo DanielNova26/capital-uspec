@@ -29,6 +29,7 @@ class PpDashboardScreen extends StatefulWidget {
   final VoidCallback? onOpenIdentity;
   final FirebaseFirestore? firestore;
   final PpService? service;
+  final Future<void> Function()? onPagoConfirmado;
 
   /// Dentro de la pestaña Firmas de Tesorería: sin volver ni título propio.
   final bool embedded;
@@ -40,6 +41,7 @@ class PpDashboardScreen extends StatefulWidget {
     this.onOpenIdentity,
     this.firestore,
     this.service,
+    this.onPagoConfirmado,
     this.embedded = false,
   });
 
@@ -227,6 +229,7 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
         builder: (_) => PpPlanillaDetailScreen(
           planillaId: planilla.planillaId,
           avisosTesoreria: widget.embedded,
+          onPagoConfirmado: widget.onPagoConfirmado,
           userId: widget.userId,
           empresaId: widget.empresaId,
           rolPlanillas: rolPlanillas,

@@ -1329,21 +1329,13 @@ class _PlanillasTabState extends State<PlanillasTab> {
   }
 
   Future<void> _pagar(TesoreriaDato p) async {
-    final fecha = await elegirFechaTesoreria(
+    final fecha = await solicitarConfirmacionPagoTesoreria(
       context,
-      ctx.hoyIso,
-      ultima: ctx.hoy,
+      hoyIso: ctx.hoyIso,
+      numero: p['numero'],
+      totalCentavos: p['totalCentavos'],
     );
     if (fecha == null || !mounted) return;
-    final ok = await confirmarTesoreria(
-      context,
-      titulo: 'Confirmar pago',
-      mensaje:
-          'La planilla N.º ${p['numero']} por ${copTesoreria(p['totalCentavos'])} '
-          'queda pagada el ${fechaCorta(fecha)}. Se actualizan los saldos de sus facturas.',
-      aceptar: 'Confirmar pago',
-    );
-    if (!ok) return;
     await _ejecutar('Pago confirmado.', () async {
       await ctx.operar('confirmarPago', {'id': p['id'], 'fechaPago': fecha});
       await ctx.recargar();

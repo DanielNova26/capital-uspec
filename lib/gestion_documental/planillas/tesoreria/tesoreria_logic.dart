@@ -257,7 +257,10 @@ int diasVencidos(Object? vencimiento, DateTime hoy) {
 }
 
 String edadCartera(Object? vencimiento, DateTime hoy) {
-  final d = diasVencidos(vencimiento, hoy);
+  return tramoEdadTesoreria(diasVencidos(vencimiento, hoy));
+}
+
+String tramoEdadTesoreria(int d) {
   if (d <= 0) return kEdadesCartera[0];
   if (d <= 10) return kEdadesCartera[1];
   if (d <= 20) return kEdadesCartera[2];
@@ -266,11 +269,26 @@ String edadCartera(Object? vencimiento, DateTime hoy) {
   return kEdadesCartera[5];
 }
 
+bool edadMayor30(String tramo) =>
+    tramo == kEdadesCartera[4] || tramo == kEdadesCartera[5];
+
+int? diasAnticipo(TesoreriaDato anticipo, DateTime hoy) {
+  if (DateTime.tryParse('${anticipo['fecha'] ?? ''}') == null) return null;
+  final dias = diasVencidos(anticipo['fecha'], hoy);
+  return dias < 0 ? 0 : dias;
+}
+
+String edadAnticipo(TesoreriaDato anticipo, DateTime hoy) {
+  final dias = diasAnticipo(anticipo, hoy);
+  return dias == null ? 'SIN FECHA' : tramoEdadTesoreria(dias);
+}
+
 /// Una fila del informe: total por edad de un tercero o una categoría.
 class FilaCartera {
-  FilaCartera(this.clave, {this.detalle = ''});
+  FilaCartera(this.clave, {this.detalle = '', this.documento});
   final String clave;
   final String detalle;
+  final String? documento;
   final Map<String, int> porEdad = {for (final e in kEdadesCartera) e: 0};
   int get total => porEdad.values.fold(0, (a, b) => a + b);
   int get vencido => total - porEdad[kEdadesCartera[0]]!;
@@ -306,16 +324,21 @@ List<FilaCartera> agruparCartera(
     final categorias = categoriasCartera(categoriasPorNit, nit);
     final grupos = switch (por) {
       AgrupacionCartera.edad => [(edad, '')],
-      AgrupacionCartera.categoria => [for (final categoria in categorias) (categoria, '')],
-      AgrupacionCartera.tercero => [(
-        '${c['proveedorNombre'] ?? nit}',
-        categorias.join(', '),
-      )],
+      AgrupacionCartera.categoria => [
+        for (final categoria in categorias) (categoria, ''),
+      ],
+      AgrupacionCartera.tercero => [
+        ('${c['proveedorNombre'] ?? nit}', categorias.join(', ')),
+      ],
     };
     for (final (clave, detalle) in grupos) {
       final fila = filas.putIfAbsent(
         por == AgrupacionCartera.tercero ? nit : clave,
-        () => FilaCartera(clave, detalle: detalle),
+        () => FilaCartera(
+          clave,
+          detalle: detalle,
+          documento: por == AgrupacionCartera.tercero ? nit : null,
+        ),
       );
       fila.porEdad[edad] = fila.porEdad[edad]! + saldo;
     }

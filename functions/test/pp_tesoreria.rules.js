@@ -163,12 +163,21 @@ test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', a
   assert.equal(aprobada.fechaFirmaGerencia, '2026-11-30');
   const detalle = await operar('auditoria', 'detalleAvisosFirma', {firmaId: 'firma1'});
   assert.equal(detalle.puedeEnviar, false);
+  assert.equal(detalle.puedeConfirmarPago, false);
+  await assert.rejects(operar('auditoria', 'confirmarPago', {id: p.id}), /no permite/);
+  const detalleTesoreria = await operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'firma1'});
+  assert.equal(detalleTesoreria.puedeConfirmarPago, true);
+  assert.deepEqual(detalleTesoreria.solicitud, {id: p.id});
   assert.equal(detalle.lineas.length, 3);
   assert.equal(detalle.correos['900123456'], 'pagos@example.com');
   await assert.rejects(operar('tesoreria', 'anularPlanilla', {id: p.id}), /aprobada para pago/);
   await assert.rejects(operar('tesoreria', 'confirmarPago', {id: p.id, fechaPago: '2099-01-01'}), /futura/);
   await operar('tesoreria', 'confirmarPago', {id: p.id, fechaPago: '2026-12-10'});
-  assert.equal((await operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'firma1'})).estadoVisible, 'pagada');
+  const pagadaDesdeFirma = await operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'firma1'});
+  assert.equal(pagadaDesdeFirma.estadoVisible, 'pagada');
+  assert.equal(pagadaDesdeFirma.fechaPago, '2026-12-10');
+  assert.equal(pagadaDesdeFirma.puedeConfirmarPago, false);
+  assert.equal(pagadaDesdeFirma.puedeEnviar, true);
 
   const c1 = await leer(`TBL_PP_CXP/${f1.id}`);
   assert.equal(c1.saldoCentavos, 400000);
@@ -251,6 +260,7 @@ test('firma externa: detalle desde el Excel firmado y aislamiento de empresa', a
   await db.doc('TBL_PP_PLANILLAS/excel-a').set({...datos, empresaId: 'A'});
   await db.doc('TBL_PP_PLANILLAS/excel-b').set({...datos, empresaId: 'B'});
   const r = await operar('tesoreria', 'detalleAvisosFirma', {firmaId: 'excel-a'});
+  assert.equal(r.puedeConfirmarPago, false);
   assert.equal(r.lineas[0].valorCentavos, 50012);
   assert.equal(r.lineas[0].factura, 'F-01');
   assert.equal(r.lineas[0].nit, '900123456');

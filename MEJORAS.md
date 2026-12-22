@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-22 — Reportes por edades y verificación de pagos en Firmas (Codex)
+
+- Cuentas por pagar admite varios tramos a la vez. En Por edades se marcan grupos completos de facturas pendientes y se conserva la selección entre grupos. Regresó el gráfico al cuerpo de la vista, con el saldo de más de 30 días destacado en las fichas, las filas y las barras. El gráfico de presupuesto presenta las cifras al lado en espacio amplio y debajo en espacio estrecho.
+- Facturas y Por edades generan PDF con los filtros vigentes, el corte, el saldo y todas las filas filtradas, incluidas las de páginas posteriores. Anticipos muestra días desde el registro, filtra y ordena por antigüedad y genera su propio PDF. Los PDF se revisaron con datos de prueba y contienen encabezados repetidos, importes completos y realce de los saldos de más de 30 días.
+- Firmas › Firmadas fija un panel inferior de ancho completo con el total, la fecha, los destinatarios y el detalle por tercero. Desde una planilla vinculada y aprobada, el permiso vigente de Tesorería habilita Confirmar pago con fecha. El correo se elige y envía por separado. Al confirmar se actualiza la cartera en la sesión. Las firmas externas conservan la verificación y el correo de aprobación según permisos.
+- Pasaron 113 pruebas Flutter, 21 unitarias de servidor, 16 de Firestore en el emulador y la compilación Web de producción. Se probaron 390, 768, 1024 y 1366 px, texto al 100 % y 200 %, y la separación entre confirmar el pago y enviar el correo. Quedan pendientes el navegador con sesión de producción y dispositivos Android/iPhone. La publicación requiere Web y `ppTesoreriaOperar`.
+
 ## 2026-12-18 — Cartera compacta y egresos en el Resumen (Codex)
 
 - Cuentas por pagar reúne los saldos y la fecha de actualización en cuatro fichas. Facturas y Por edades comparten el filtro de vencimiento y admiten ordenar el detalle. Las filas de Facturas, Por edades y Terceros mantienen el nombre en una línea con el nombre completo disponible al pasar el cursor. Los encabezados de columna y el control de página quedan visibles al recorrer filas.

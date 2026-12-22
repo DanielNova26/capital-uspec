@@ -5,6 +5,8 @@ import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_avisos_firma.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_reportes_pdf.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_excel.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_logic.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_presupuesto.dart';
@@ -612,19 +614,24 @@ void main() {
         'saldoCentavos': (i + 1) * 100 + 25,
       },
       {...base, 'id': 'fc', 'factura': 'CORRIENTE-1', 'vencimiento': '2026-12-20', 'saldoCentavos': 50050},
+      {...base, 'id': 'fa', 'factura': 'MORA-45', 'vencimiento': '2026-11-01', 'saldoCentavos': 100},
     ];
     await montar(tester, d, ancho: 1366, alto: 768, platform: TargetPlatform.windows);
     await abrirPestana(tester, 'Cuentas por pagar');
     final pagina = find.byTooltip('Página siguiente');
     final centro = tester.getCenter(pagina);
     expect(pagina.hitTestable(), findsOneWidget);
-    expect(find.text(r'$ 737'), findsOneWidget);
+    expect(find.text(r'$ 738'), findsOneWidget);
     await tester.tap(find.text('Todas las edades'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('1-10 DÍAS').hitTestable().last);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('31-60 DÍAS').hitTestable().last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Aplicar edades'));
+    await tester.pumpAndSettle();
     expect(find.text('CORRIENTE-1'), findsNothing);
-    expect(find.text('1-20 de 21 facturas'), findsOneWidget);
+    expect(find.text('1-20 de 22 facturas'), findsOneWidget);
     final saldo = find.text('Saldo').hitTestable();
     await tester.tap(saldo);
     await tester.pumpAndSettle();
@@ -639,11 +646,133 @@ void main() {
     await tester.tap(pagina);
     await tester.pumpAndSettle();
     expect(find.text('VENCIDA-0'), findsOneWidget);
-    expect(find.text('21-21 de 21 facturas'), findsOneWidget);
+    expect(find.text('21-22 de 22 facturas'), findsOneWidget);
     await tester.tap(find.text('Por edades').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Total por pagar'), findsOneWidget);
-    expect(find.text(r'$ 236'), findsWidgets);
+    expect(find.text(r'$ 237'), findsWidgets);
+    final grupo = find.text('Seleccionar cartera pendiente (22 facturas)');
+    await tester.ensureVisible(grupo);
+    await tester.tap(grupo.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text(r'22 facturas · $ 237').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('los reportes de cartera y anticipos generan PDF con sus filas, tramos y totales', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final corte = DateTime(2026, 12, 18);
+    final facturas = List.generate(65, (i) => <String, dynamic>{
+      'proveedorNombre': 'PROVEEDOR DE PRUEBA CON RAZÓN SOCIAL EXTENSA $i',
+      'nit': '900123456', 'factura': 'DOC-$i', 'estado': 'pendiente',
+      'vencimiento': i.isEven ? '2026-10-25' : '2026-12-13',
+      'saldoCentavos': 236825, 'valorFacturaCentavos': 735125,
+    });
+    final anticipos = [
+      {'terceroNombre': 'ANTICIPO TREINTA Y UNO', 'nit': '101234567', 'fecha': '2026-11-17',
+        'valorCentavos': 500000, 'saldoCentavos': 330000, 'disponibleCentavos': 230500},
+      {'terceroNombre': 'ANTICIPO SIN FECHA', 'nit': '111234567', 'saldoCentavos': 123500},
+    ];
+    final cartera = await informeCarteraPdf(
+      empresa: 'Empresa de prueba', corte: corte, facturas: facturas,
+      filtros: ['Edades: 1-10 y 31-60 días'], agrupacion: AgrupacionCartera.edad,
+      grupos: agruparCartera(facturas, hoy: corte, por: AgrupacionCartera.edad),
+    );
+    final anticiposPdf = await informeAnticiposPdf(
+      empresa: 'Empresa de prueba', corte: corte, anticipos: anticipos,
+      filtros: ['Con saldo', '31-60 días y sin fecha'],
+    );
+    expect(diasAnticipo(anticipos.first, corte), 31);
+    expect(edadAnticipo(anticipos.first, corte), '31-60 DÍAS');
+    expect(edadAnticipo(anticipos.last, corte), 'SIN FECHA');
+    for (final pdf in [cartera, anticiposPdf]) {
+      expect(ascii.decode(pdf.take(5).toList()), '%PDF-');
+      expect(pdf.length, greaterThan(1000));
+    }
+    if (Platform.environment['TESORERIA_PDF_PRUEBA'] case final String salida) {
+      await File('$salida/cartera.pdf').writeAsBytes(cartera);
+      await File('$salida/anticipos.pdf').writeAsBytes(anticiposPdf);
+    }
+  });
+
+  testWidgets('Firmas confirma el pago y el correo se envía con una acción aparte', (tester) async {
+    var pagada = false;
+    var recargas = 0;
+    final operaciones = <(String, TesoreriaDato)>[];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Column(children: [
+      const Expanded(child: SizedBox()),
+      SizedBox(height: 345, width: double.infinity, child: AvisosFirmaTesoreria(
+        empresaId: 'A', firmaId: 'firma1', abiertoInicialmente: true,
+        onPagoConfirmado: () async => recargas++,
+        operar: (a, [d = const {}]) async {
+          operaciones.add((a, d));
+          if (a == 'confirmarPago') {
+            pagada = true;
+            return {'id': 'b1'};
+          }
+          if (a == 'enviarAvisosPago') return {'enviados': 1, 'fallidos': 0, 'omitidos': 0};
+          return {'numero': 2, 'hoy': '2026-12-18', 'solicitud': {'id': 'b1'},
+            'estadoVisible': pagada ? 'pagada' : 'aprobada_pago',
+            'fechaPago': pagada ? '2026-12-18' : '',
+            'puedeConfirmarPago': !pagada, 'puedeEnviar': true, 'correoConfigurado': true,
+            'correos': {'12345': 'pagos@example.com'}, 'lineas': [
+              {'nit': '12345', 'terceroNombre': 'Proveedor de prueba', 'factura': 'X1', 'valorCentavos': 5000},
+            ],
+          };
+        },
+      )),
+    ]))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirmar pago'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirmar pago').hitTestable());
+    await tester.pumpAndSettle();
+    expect(operaciones.singleWhere((o) => o.$1 == 'confirmarPago').$2,
+        {'id': 'b1', 'fechaPago': '2026-12-18'});
+    expect(operaciones.where((o) => o.$1 == 'enviarAvisosPago'), isEmpty);
+    expect(recargas, 1);
+    expect(find.textContaining('Pago confirmado · 18/12/2026'), findsOneWidget);
+    await tester.tap(find.text('Seleccionar avisos pendientes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enviar correo (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enviar correo').hitTestable());
+    await tester.pumpAndSettle();
+    expect(operaciones.singleWhere((o) => o.$1 == 'enviarAvisosPago').$2['estadoEsperado'], 'pagada');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('el encabezado de pagos queda fijo con texto ampliado y sin permiso de operar', (tester) async {
+    tester.view.physicalSize = const Size(390, 620);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(data: MediaQuery.of(context)
+        .copyWith(textScaler: const TextScaler.linear(2)), child: child!),
+      home: Scaffold(body: Align(alignment: Alignment.bottomCenter, child: SizedBox(
+        height: 240, width: double.infinity,
+        child: AvisosFirmaTesoreria(empresaId: 'A', firmaId: 'solo-lectura',
+          operar: (_, [d = const {}]) async => {
+            'estadoVisible': 'aprobada_pago', 'puedeEnviar': false, 'puedeConfirmarPago': false,
+            'lineas': [for (var i = 0; i < 12; i++)
+              {'nit': '$i', 'terceroNombre': 'Proveedor $i', 'valorCentavos': 75000}],
+          },
+        ),
+      ))),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mostrar verificación de pagos'));
+    await tester.pumpAndSettle();
+    final titulo = find.text('Verificación de pagos');
+    final posicion = tester.getTopLeft(titulo);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(titulo), posicion);
+    expect(find.text('Confirmar pago'), findsNothing);
+    expect(find.textContaining('Enviar correo'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

@@ -422,7 +422,7 @@ async function leerPagoFirma(tx, db, empresaId, firmaId) {
     const registro = (await tx.get(ref)).data();
     const { lineas, filasIncompletas } = lineasPagoExcel(firma);
     return { ref, p: { numero: firma.nombrePlanillaDetectado ?? firma.nombreArchivoOriginal ?? "",
-            estadoVisible: "aprobada_pago", lineas, avisos: registro?.avisos ?? {} },
+            estadoVisible: "aprobada_pago", lineas, fechaPago: "", avisos: registro?.avisos ?? {} },
         solicitud: { firmaId: id }, filasIncompletas, excel: true };
 }
 async function verificarAcceso(tx, db, userId, empresaId, accion) {
@@ -548,7 +548,7 @@ async function operarTesoreria(raw, context) {
                 return JSON.parse(JSON.stringify(salida));
             }
             if (accion === "detalleAvisosFirma") {
-                const { p, solicitud, filasIncompletas } = await leerPagoFirma(tx, db, empresaId, d.firmaId);
+                const { p, solicitud, filasIncompletas, excel } = await leerPagoFirma(tx, db, empresaId, d.firmaId);
                 const nits = [...new Set((p.lineas ?? []).map((l) => String(l.nit)))];
                 const beneficiarios = nits.length
                     ? await tx.getAll(...nits.map((nit) => db.collection(BENEFICIARIOS).doc(`${empresaId}_${nit}`))) : [];
@@ -556,6 +556,9 @@ async function operarTesoreria(raw, context) {
                 return JSON.parse(JSON.stringify({
                     numero: p.numero ?? "", estadoVisible: p.estadoVisible, lineas: p.lineas ?? [],
                     avisos: p.avisos ?? {}, solicitud, filasIncompletas, correos,
+                    hoy: (0, pp_tesoreria_policy_1.hoyBogota)(), fechaPago: p.fechaPago ?? "",
+                    puedeConfirmarPago: !excel && p.estadoVisible === "aprobada_pago" &&
+                        (0, pp_tesoreria_policy_1.permisoTesoreria)(nivel, "confirmarPago", config.operacionHabilitada === true, gerenciaAutorizada),
                     correoConfigurado: !!config.correoCuentaId,
                     puedeEnviar: (0, pp_tesoreria_policy_1.permisoTesoreria)(nivel, "enviarAvisosPago", config.operacionHabilitada === true, gerenciaAutorizada),
                 }));

@@ -28,6 +28,7 @@ import 'pp_models.dart';
 import 'pp_role_access.dart';
 import 'pp_service.dart';
 import 'tesoreria/tesoreria_avisos_firma.dart';
+import 'tesoreria/tesoreria_widgets.dart';
 
 class PpPlanillaDetailScreen extends StatefulWidget {
   final String planillaId;
@@ -36,6 +37,7 @@ class PpPlanillaDetailScreen extends StatefulWidget {
   final String rolPlanillas;
   final String? nombreActor;
   final bool avisosTesoreria;
+  final Future<void> Function()? onPagoConfirmado;
 
   const PpPlanillaDetailScreen({
     super.key,
@@ -45,6 +47,7 @@ class PpPlanillaDetailScreen extends StatefulWidget {
     required this.rolPlanillas,
     this.nombreActor,
     this.avisosTesoreria = false,
+    this.onPagoConfirmado,
   });
 
   @override
@@ -61,6 +64,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
   bool _actioning = false;
   bool _savingNombre = false;
   bool _infoPanelVisible = true;
+  bool _infoFirmadaVisible = false;
   String? _lastRepairAttemptKey;
   // Timestamp set after sincronizarMetadataPdfDescarga completes so the iframe
   // always loads the URL with fresh headers (bypasses browser cache).
@@ -752,7 +756,13 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
             }
             _scheduleRepairIfNeeded(planilla);
             final isWeb = MediaQuery.of(context).size.width >= 900;
-            final vinculada = '${snap.data!.data()?['tesoreriaPlanillaId'] ?? ''}'.isNotEmpty;
+            final vinculada =
+                '${snap.data!.data()?['tesoreriaPlanillaId'] ?? ''}'.isNotEmpty;
+            final panelPagos =
+                widget.avisosTesoreria && planilla.estado == PpEstado.firmada;
+            final mostrarDatos = panelPagos
+                ? _infoFirmadaVisible
+                : _infoPanelVisible;
 
             return Scaffold(
               backgroundColor: GdPalette.background,
@@ -773,36 +783,109 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
                 actions: isWeb
                     ? [
                         IconButton(
-                          tooltip: _infoPanelVisible
-                              ? 'Ocultar panel'
-                              : 'Mostrar panel',
+                          tooltip: mostrarDatos
+                              ? 'Ocultar datos de la planilla'
+                              : 'Mostrar datos de la planilla',
                           icon: Icon(
-                            _infoPanelVisible
+                            mostrarDatos
                                 ? Icons.chevron_right
                                 : Icons.chevron_left,
                           ),
-                          onPressed: () => setState(
-                            () => _infoPanelVisible = !_infoPanelVisible,
+                          onPressed: () => setState(() {
+                            if (panelPagos) {
+                              _infoFirmadaVisible = !_infoFirmadaVisible;
+                            } else {
+                              _infoPanelVisible = !_infoPanelVisible;
+                            }
+                          }),
+                        ),
+                      ]
+                    : panelPagos
+                    ? [
+                        IconButton(
+                          tooltip: 'Mostrar datos de la planilla',
+                          icon: const Icon(Icons.info_outline),
+                          onPressed: () => showModalBottomSheet<void>(
+                            context: context,
+                            useSafeArea: true,
+                            isScrollControlled: true,
+                            showDragHandle: true,
+                            builder: (dctx) => PointerInterceptor(
+                              child: SafeArea(
+                                top: false,
+                                child: FractionallySizedBox(
+                                  heightFactor: .78,
+                                  child: _buildInfoPanel(
+                                    planilla,
+                                    vinculada: vinculada,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ]
                     : null,
               ),
-              body: isWeb
-                  ? Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(flex: 3, child: _buildPdfPanel(planilla)),
-                        if (_infoPanelVisible) ...[
-                          Container(width: 1, color: GdPalette.border),
-                          SizedBox(
-                            width: 360,
-                            child: _buildInfoPanel(planilla, vinculada: vinculada),
+              body: SafeArea(
+                top: false,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Column(
+                    children: [
+                      Expanded(
+                        child: isWeb
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: _buildPdfPanel(planilla)),
+                                  if (mostrarDatos) ...[
+                                    Container(
+                                      width: 1,
+                                      color: GdPalette.border,
+                                    ),
+                                    SizedBox(
+                                      width: 340,
+                                      child: _buildInfoPanel(
+                                        planilla,
+                                        vinculada: vinculada,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              )
+                            : panelPagos
+                            ? _buildPdfPanel(planilla)
+                            : _buildMobileBody(planilla, vinculada: vinculada),
+                      ),
+                      if (panelPagos)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: (constraints.maxHeight * .48).clamp(
+                              0.0,
+                              360.0,
+                            ),
                           ),
-                        ],
-                      ],
-                    )
-                  : _buildMobileBody(planilla, vinculada: vinculada),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Theme(
+                              data: temaTesoreria(Theme.of(context)),
+                              child: AvisosFirmaTesoreria(
+                                key: ValueKey(
+                                  '${widget.empresaId}:${planilla.planillaId}',
+                                ),
+                                empresaId: widget.empresaId,
+                                firmaId: planilla.planillaId,
+                                abiertoInicialmente:
+                                    isWeb && constraints.maxHeight > 500,
+                                onPagoConfirmado: widget.onPagoConfirmado,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             );
           },
         );
@@ -1184,15 +1267,6 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
         // Estado
         _buildEstadoChip(planilla.estado),
         const SizedBox(height: 16),
-
-        if (widget.avisosTesoreria && planilla.estado == PpEstado.firmada) ...[
-          AvisosFirmaTesoreria(
-            key: ValueKey('${widget.empresaId}:${planilla.planillaId}'),
-            empresaId: widget.empresaId,
-            firmaId: planilla.planillaId,
-          ),
-          const SizedBox(height: 12),
-        ],
 
         if (planilla.estado == PpEstado.observada &&
             observacionReciente != null) ...[

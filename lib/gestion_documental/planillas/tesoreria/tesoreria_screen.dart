@@ -282,6 +282,7 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
           userId: widget.userId,
           empresaId: widget.empresaId,
           embedded: true,
+          onPagoConfirmado: _recargar,
         ),
       );
     }

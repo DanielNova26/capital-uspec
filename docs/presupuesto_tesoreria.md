@@ -120,12 +120,17 @@ propio. Los conceptos inactivos conservan su código e historial.
   más antiguo al más reciente y reserva el saldo mientras la planilla está en
   trámite.
 - **Edades**: CORRIENTE, 1-10, 11-20, 21-30, 31-60 y MÁS DE 60 días según
-  vencimiento. El filtro se comparte entre Facturas, Por edades y la descarga
-  del informe. La tabla se puede ordenar por tercero, categoría y saldos
+  vencimiento. Puedes combinar varios tramos y seleccionar las facturas
+  pendientes de uno o varios grupos para preparar una planilla. Los filtros se
+  aplican a Facturas, Por edades y al PDF de cada vista. El informe contiene
+  todas las filas filtradas y destaca en rojo los saldos de más de 30 días. La
+  tabla se puede ordenar por tercero, categoría y saldos
   según la agrupación. El informe Excel incluye hojas por edad, categoría,
   tercero y detalle. El filtro muestra cada categoría de Compras por
   separado en Cuentas por pagar y Terceros. Una factura puede estar en
   varias categorías y se cuenta una sola vez en el total general.
+- **Anticipos** muestra los días desde el registro, permite filtrar y ordenar
+  por antigüedad y tiene su propio reporte PDF.
 - La selección muestra el número de facturas y el saldo total. Desde ahí se
   crea una planilla o se agregan facturas a un borrador.
 - Se muestran cuatro fichas de cartera, con la fecha de actualización junto a
@@ -160,8 +165,9 @@ propio. Los conceptos inactivos conservan su código e historial.
 - **Anular** devuelve las facturas a pendiente, salvo si está aprobada para
   pago o pagada.
 - Confirmar pago con fecha ≤ hoy.
-- **Firmas › Firmadas** muestra las facturas y valores por tercero en el
-  panel del PDF. Desde el panel se pueden seleccionar los terceros
+- **Firmas › Firmadas** muestra las facturas y valores por tercero en un
+  panel inferior fijo. Una persona con permiso de operar puede confirmar el
+  pago de una planilla vinculada a Tesorería. En un paso aparte puede seleccionar terceros
   y enviar avisos con el buzón configurado en Admin. Antes de confirmar
   la transferencia, el correo comunica la aprobación para pago. Con el
   pago confirmado en Tesorería, el correo comunica la transferencia.
