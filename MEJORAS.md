@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-22 — Compras: categoría «Servicios» (Claude)
+
+- Por decisión del usuario se agregó «Servicios» a `kCategoriasCompras`. Aparece en proveedores, productos, filtros y la plantilla de Excel de todas las empresas. No hereda documentos de alimentos; siguen aplicando el RUT y la cámara de comercio.
+- En `EMPRESA_001` se asignó a Andinas de Servicios, Bios, Explosión Creativa, Fumigaciones 7 24 y Fumy Ecologi. Yazmin Villamil sigue sin categoría. Esto reemplaza ese pendiente de la entrada siguiente; el listado queda en 433 puntos.
+- Validación: 215 pruebas de Compras aprobadas, análisis sin incidencias en los archivos tocados y relectura de producción con 697 registros intactos.
+- **Pendiente:** publicar la Web y las versiones móviles para que la opción aparezca en pantalla. No se revisó visualmente en Web, Android ni iPhone.
+
 ## 2026-12-22 — Compras: datos y documentos de proveedores desde la carpeta de Drive (Claude)
 
 - En `EMPRESA_001` se crearon 10 proveedores, 10 marcas, 7 productos y 19 fichas técnicas. Se completaron 47 proveedores, 11 marcas y 6 productos existentes, solo en datos y casillas vacías. Son 187 archivos en Storage. `marcaSeq` pasó de 108 a 118. Todos los documentos quedaron en `pendiente_revision_calidad`, sin aviso de WhatsApp.

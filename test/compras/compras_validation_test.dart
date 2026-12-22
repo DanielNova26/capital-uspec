@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:todo/compras/compras_models.dart';
 import 'package:todo/compras/compras_req_engine.dart';
+import 'package:todo/compras/compras_req_seed.dart';
 import 'package:todo/compras/compras_validation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,6 +25,19 @@ void main() {
         'La fecha inicial no puede ser superior a la fecha final.',
       );
     });
+  });
+
+  test('Servicios es categoría válida y no hereda documentos de alimentos', () {
+    expect(kCategoriasCompras, contains('Servicios'));
+    final engine = ReqEngine([
+      for (var i = 0; i < kReqDocumentosData.length; i++)
+        ReqDocumentoDoc.fromMap('$i', {
+          ...kReqDocumentosData[i],
+          'activo': true,
+        }),
+    ]);
+    expect(engine.docsProveedor(['Proteína']), isNotEmpty);
+    expect(engine.docsProveedor(['Servicios']), isEmpty);
   });
 
   group('documentos obligatorios del proveedor', () {

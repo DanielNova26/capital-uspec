@@ -16,6 +16,7 @@ const List<String> kCategoriasCompras = [
   'Panificado',
   'Postres',
   'Proteína',
+  'Servicios',
 ];
 
 const List<String> kUnidadesMedida = [
