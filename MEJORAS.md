@@ -1,5 +1,15 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-22 — Compras: copia de los maestros de Capital a Alfa (Claude)
+
+- Por decisión del usuario se copiaron los maestros de Compras de `EMPRESA_001` a `UNION_TEMPORAL_ALFA`: 32 proveedores, 108 marcas, 227 productos y 302 fichas técnicas nuevas. En 16 proveedores que Alfa ya tenía se llenaron solo datos y casillas vacías. Los 443 archivos se duplicaron en la carpeta de Alfa. `marcaSeq` pasó de 6 a 114.
+- Todo lo copiado quedó en `pendiente_revision_calidad` para la Calidad de Alfa, sin aviso de WhatsApp. Los registros llevan `sincronizadoDesde`. Requisitos documentales y grupos ya coincidían.
+- No se copiaron los accesos (`TBL_COMPRAS_ROLES`) ni la única recepción de Capital: son propios de cada empresa.
+- La herramienta es `tool/copiar_compras_empresa.cjs`: vista previa por defecto, un solo commit y repetible. A diferencia de `adminSincronizarMaestros`, duplica los adjuntos de cada documento y llena vacíos de lo existente.
+- Validación: 7 pruebas de la herramienta, 443 de 443 archivos con el mismo SHA-256, sin referencias rotas ni códigos de marca repetidos, los demás registros previos de Alfa intactos y Capital sin cambios. No se revisó la pantalla con sesión de Alfa.
+- **Pendiente de Compras en Alfa:** El Gran Langostino y Jairo Mora Veloza están dos veces; un Langostino (`8350012116-8`) y Comercializadora Agro Y&K (`9020697008-5`) tienen un dígito de más en el NIT. No se corrigieron ni se unieron.
+- **Riesgo previo:** 24 documentos que Alfa recibió en octubre todavía apuntan a archivos de la carpeta de Capital; si Capital los elimina, Alfa los pierde.
+
 ## 2026-12-22 — Compras: transporte externo, enlaces en Consultas y documentos de transporte (Claude)
 
 - El proveedor tiene el interruptor **Contratación de transporte externo** (`transporteExterno`). Al activarlo se pide solo `certTransporteExterno` y dejan de pedirse el acta del vehículo, el examen médico y el curso del conductor. Los documentos ya cargados se conservan ocultos y vuelven al desactivarlo. La regla está en `documentoProveedorAplica` (`compras_models.dart`) y la usan formulario, validaciones, motor de requisitos, Consultas y Excel.
