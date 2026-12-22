@@ -1,5 +1,14 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-22 — Compras: carga de proveedores y documentos desde ZIP en Capital USPEC (Claude)
+
+- Se cargaron en `EMPRESA_001` 45 proveedores, 97 marcas, 220 productos y 283 fichas técnicas, con 303 archivos en Storage. Cinco proveedores que ya existían recibieron solo fichas; sus registros no se modificaron. `marcaSeq` pasó de 11 a 108. No cambió ninguna otra empresa.
+- Todos los documentos quedaron en `pendiente_revision_calidad` y no se activó el aviso de WhatsApp de proveedor nuevo. Los registros nuevos llevan `origenCarga: zip_proveedores_20261222`.
+- La herramienta es `tool/cargar_proveedores_compras.cjs`: sin `--apply` solo muestra la vista previa, únicamente agrega y se detiene si encuentra el mismo nombre o NIT con otro id. El manifiesto y el resultado están en `outputs/support/` (local).
+- Validación: 3 pruebas del cargador, relectura de producción sin referencias rotas ni códigos de marca repetidos, y 303 de 303 archivos descargados con el mismo SHA-256. No se revisó la pantalla con sesión en Web, Android ni iPhone.
+- **Pendiente de Compras:** el ZIP solo traía dos RUT y una cámara de comercio. De los 52 proveedores, 43 no tienen RUT, 44 no tienen cámara de comercio y 35 no tienen NIT. Unidad, categoría y perecedero de los productos nuevos se dedujeron de las fichas y deben revisarse.
+- **Riesgo:** el importador de Excel detecta repetidos por NIT. Hay que completar los NIT faltantes antes de importar proveedores por Excel para no duplicarlos.
+
 ## 2026-12-22 — Reportes por edades y verificación de pagos en Firmas (Codex)
 
 - Cuentas por pagar admite varios tramos a la vez. En Por edades se marcan grupos completos de facturas pendientes y se conserva la selección entre grupos. Regresó el gráfico al cuerpo de la vista, con el saldo de más de 30 días destacado en las fichas, las filas y las barras. El gráfico de presupuesto presenta las cifras al lado en espacio amplio y debajo en espacio estrecho.
