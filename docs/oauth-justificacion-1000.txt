@@ -1,7 +1,7 @@
-To-Do Gestión is a corporate correspondence management system. An administrator connects the organization's own institutional mailbox; the app never accesses the personal mailboxes of end users.
+To-Do Gestión is a corporate correspondence system. An administrator connects the organization's own mailbox; end users' personal mailboxes are not accessed.
 
-Each incoming message is turned into an official correspondence record: internal filing code, sender, subject, date, body and attachments. The record is then routed to the responsible area and tracked until it is answered and closed. Colombian public-sector record-keeping requires the full content and its attachments to be archived, not just headers.
+gmail.readonly: relevant incoming messages become correspondence records with sender, subject, date, body and attachments, routed to an area and tracked until answered. gmail.metadata is insufficient: it excludes the body used for classification and the attachments being filed.
 
-A narrower scope is insufficient: gmail.metadata returns headers only, so we could not read the message body used for classification, nor download the attachments, which are the actual documents being filed.
+gmail.compose: an authorized user writes a reply in To-Do, saves it as a Gmail draft and sends it in the same thread after any required approval. It also sends payment notices that an authorized user requests. gmail.send is insufficient: it cannot create or update drafts.
 
-Access is read-only. The app never sends, modifies or deletes mail. Data stays inside the organization's own workspace, is never sold or shared with third parties, and is never used for advertising or to train models.
+Mail is sent only at an authorized user's request. The app does not delete or modify received mail. Alerts configured by the organization share sender and subject with its chosen recipients through WhatsApp. Data is never sold, used for advertising or used to train models.

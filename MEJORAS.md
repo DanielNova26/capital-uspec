@@ -1,5 +1,13 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-22 — Plantillas de WhatsApp y verificación de Google: relevo de Codex (Claude)
+
+- Codex se detuvo por cuota en el chat «Solicitudes de tesorería y WhatsApp». Decisiones del usuario en ese chat: registrar las plantillas también en Servir, FYC y ALFA; avisar el borrador de planilla de Capital a la libreta `Aprob_auditoria`; enviar cartera y presupuesto solo a Daniel durante las pruebas; pedir a Google lectura, borradores y envío; grabar el video con el Gmail de desarrollo.
+- Estado leído en producción a las 16:43, sin escribir nada: Capital y ALFA tienen sus 7 plantillas en revisión de Meta. Servir tiene 5 y le faltan `interventoria_actividad` y `facturacion_documento_rechazado`. FYC (`EMPRESA_003`) no tiene ninguna ni la conexión de WhatsApp oficial configurada. Las rutas de Capital quedaron asignadas. La muestra PDF sí se pudo subir a Meta con el token de la empresa.
+- Las plantillas ya aprobadas siguen activas mientras Meta revisa las nuevas. Presupuesto y cartera no tienen versión anterior: no pueden enviarse hasta su aprobación. La programación de cartera aún no existe en ninguna empresa.
+- Se corrigieron `docs/google-oauth-verificacion.md` y `docs/oauth-justificacion-1000.txt`: decían solo lectura y «nunca envía», pero el código pide `gmail.compose`, guarda borradores y envía. También se declara que las alertas comparten remitente y asunto por WhatsApp.
+- **Pendiente:** enviar las 2 plantillas de Servir y las 7 de FYC desde Admin › WhatsApp; asignar en Servir las rutas de borrador, firma de Gerencia a Tesorería, presupuesto y cartera; comprobar una entrega real tras la aprobación; comparar el texto guardado en la consola de Google con el corregido, grabar el video y presentar la solicitud. Correo no tiene botón para desconectar Gmail.
+
 ## 2026-12-22 — Compras: copia de los maestros de Capital a Alfa (Claude)
 
 - Por decisión del usuario se copiaron los maestros de Compras de `EMPRESA_001` a `UNION_TEMPORAL_ALFA`: 32 proveedores, 108 marcas, 227 productos y 302 fichas técnicas nuevas. En 16 proveedores que Alfa ya tenía se llenaron solo datos y casillas vacías. Los 443 archivos se duplicaron en la carpeta de Alfa. `marcaSeq` pasó de 6 a 114.

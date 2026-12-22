@@ -1,69 +1,57 @@
 # Verificación OAuth de Google — textos para el envío
 
-Proyecto: `integra360-94704` · Scope solicitado: `gmail.readonly`
+Proyecto: `integra360-94704` · Scopes solicitados: `gmail.readonly` y
+`gmail.compose` (los mismos de `GMAIL_SCOPE` en `functions/src/correo.ts`).
+El usuario autorizó el 22 dic 2026 lectura, borradores y envío.
 Los textos van en inglés: el equipo de revisión de Google trabaja en inglés.
 
 ---
 
-## 1. Justificación del permiso (por qué necesitas `gmail.readonly`)
+## 1. Justificación de los permisos
 
-To-Do Gestión Empresarial is a corporate correspondence management system used
-by organizations to register, classify and track official incoming
-communications.
-
-An administrator of the organization voluntarily connects the institution's own
-shared mailbox. The app reads that inbox so each incoming message can be turned
-into a correspondence record: it captures the sender, subject, date and
-attachments, assigns an internal filing code, routes the item to the responsible
-area, and tracks it until it is answered and closed.
-
-Read access to the inbox is the only way to capture this automatically. Without
-it, staff would have to manually re-type every incoming communication into the
-system, which is exactly the error-prone process our clients are replacing, and
-it would break the audit trail that Colombian public-sector record-keeping
-requires.
-
-We request read-only access. The app never deletes, modifies or sends mail with
-this scope.
+El texto para el formulario (máximo 1000 caracteres) está en
+`docs/oauth-justificacion-1000.txt`. No usar versiones anteriores que decían
+«read-only» o «never sends mail»: contradicen el permiso solicitado y la app.
 
 ---
 
 ## 2. Uso de datos previsto (cómo usas los datos)
 
-- Data is read only from the single institutional mailbox that an administrator
-  explicitly connects. The app never accesses the personal mailboxes of end
-  users.
-- Message metadata and content are used solely to create and update
-  correspondence records inside the organization's own workspace: filing code,
-  sender, subject, date, attachments, assigned area and status.
-- Data is stored in Cloud Firestore, segregated by company: each organization
-  can only read its own records, enforced by security rules and role-based
-  permissions.
-- Data is never sold, never shared with third parties, never used for
-  advertising, and never used to train machine-learning models.
-- An administrator can disconnect the mailbox at any time from within the app,
-  and any user can revoke the app's access from their Google Account security
-  settings.
-- Access tokens are stored encrypted and are only used by our Cloud Functions to
-  perform the synchronization described above.
+- Data is read only from the organization mailbox that an administrator
+  explicitly connects. The app does not access end users' personal mailboxes.
+- Message metadata, content and attachments are used to show the mailbox, apply
+  the organization's filters, and create and track correspondence records.
+- Drafts and replies are created from To-Do by authorized users and sent only
+  when an authorized user requests it, after approval when it is required.
+  Authorized Treasury users can also send payment notices from the mailbox.
+- Data is stored in Google Cloud (Firestore and Cloud Storage), segregated by
+  company and protected by role-based permissions.
+- When the organization configures alerts, the sender, subject, date and
+  category of a matching message are sent through the WhatsApp Business Platform
+  (Meta) to the recipients chosen by the organization.
+- Data is never sold, never used for advertising, and never used to train
+  machine-learning models.
+- Access can be revoked at any time from the Google Account security settings.
+- Refresh tokens are stored encrypted and used only by our Cloud Functions.
 
 ---
 
-## 3. Video de demostración (lo tienes que grabar tú)
+## 3. Video de demostración (pendiente de grabar)
 
-Súbelo a YouTube como **no listado**. Google exige que se vea, en este orden:
+Cuenta: el Gmail de desarrollo, por decisión del usuario (22 dic 2026). Antes de
+grabar, revisar que la bandeja no muestre información privada. Súbelo a YouTube
+como **no listado**, hablado o rotulado en inglés. Orden:
 
-1. El **OAuth consent screen real**, con el nombre "To-Do", el logo, y el scope
-   `gmail.readonly` visible en pantalla. Este es el punto que más rechazan si
-   falta.
-2. Cómo un administrador **conecta el buzón** desde la app (Correo → conectar
-   cuenta).
-3. Qué hace la app con los datos: la **bandeja sincronizada**, un mensaje
-   convertido en registro de correspondencia con su código de radicado, y su
-   asignación a un área.
-4. Cómo se **desconecta** el buzón.
-
-Habla o rotula en inglés. Dura entre 2 y 4 minutos; no hace falta producción.
+1. Entrar a To-Do y abrir **Admin › Correo › Conectar Gmail**.
+2. La **pantalla de consentimiento real**, en inglés, con el nombre "To-Do", los
+   permisos de lectura y de redacción/envío, y la barra de direcciones con el
+   `client_id` visible.
+3. `gmail.readonly`: la bandeja sincronizada, un mensaje con adjunto y su
+   conversión en registro de correspondencia asignado a un área.
+4. `gmail.compose`: escribir la respuesta, guardarla como borrador, mostrar el
+   borrador en Gmail, enviarla desde To-Do y mostrar el enviado en el hilo.
+5. Revocar el acceso desde la configuración de seguridad de la cuenta de Google.
+   Correo no tiene hoy un botón propio para desconectar Gmail.
 
 ---
 
@@ -84,7 +72,7 @@ flow is shown in the demonstration video instead.
 
 ## 5. Lo que viene después, y conviene saberlo ya
 
-`gmail.readonly` es un **scope restringido**. Además de esta verificación, Google
+`gmail.readonly` y `gmail.compose` son **scopes restringidos**. Además de esta verificación, Google
 exige una **evaluación de seguridad anual por un tercero (CASA)**, que tiene
 costo y toma semanas.
 
