@@ -340,8 +340,8 @@ export function correoAvisoPago(input: {deudor: string; nit: string; tercero: st
   const frase = input.porPagar
     ? "Gerencia aprobó para pago los documentos relacionados a continuación. La transferencia está pendiente de confirmación."
     : abonos
-    ? "Informamos que hemos realizado el pago de las facturas relacionadas a continuación; los abonos parciales se indican en el detalle."
-    : "Informamos que hemos realizado el pago total de las facturas relacionadas a continuación.";
+      ? "Informamos que hemos realizado el pago de las facturas relacionadas a continuación; los abonos parciales se indican en el detalle."
+      : "Informamos que hemos realizado el pago total de las facturas relacionadas a continuación.";
   const etiquetaValor = input.porPagar ? "Valor aprobado para pago" : "Valor transferido";
   const etiquetaDetalle = input.porPagar ? "Detalle de la aprobación" : "Detalle de la transferencia";
   const solicitud = input.porPagar ? "" : "Solicitamos verificar estos pagos y emitir estado de cuenta actualizado.";

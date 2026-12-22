@@ -1528,7 +1528,7 @@ function compileMetaTemplate(definition, draftText) {
  */
 function metaCompanyHeader(name) {
     return text(name).replace(/[*_~`{}#>[\]]/g, " ")
-        .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "")
+        .replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, "")
         .replace(/\s+/g, " ").trim().slice(0, 60).trim();
 }
 // Los textos están en español; algunas plantillas antiguas quedaron en "en".

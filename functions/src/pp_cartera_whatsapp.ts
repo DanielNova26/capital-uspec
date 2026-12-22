@@ -50,7 +50,11 @@ export async function generarCarteraPdf(empresa: string, corte: string, config: 
   const muted = rgb(.33, .37, .43);
   // StandardFonts are WinAnsi; replace unsupported characters, not entire rows.
   const safe = (v: unknown) => Array.from(String(v ?? "").replace(/\s+/g, " ")).map((c) => {
-    try {normal.encodeText(c); return c;} catch {return "?";}
+    try {
+      normal.encodeText(c); return c;
+    } catch {
+      return "?";
+    }
   }).join("");
   const fit = (v: unknown, width: number, size: number) => {
     let t = safe(v);

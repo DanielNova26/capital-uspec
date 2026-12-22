@@ -1389,7 +1389,11 @@ async function sessionState(
 export function metaErrorReason(message: string): string {
   const field = (name: string) => {
     const found = new RegExp(`"${name}"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(message);
-    try {return found ? text(JSON.parse(found[1])) : "";} catch {return "";}
+    try {
+      return found ? text(JSON.parse(found[1])) : "";
+    } catch {
+      return "";
+    }
   };
   return (field("error_user_msg") || field("message")).slice(0, 300);
 }
@@ -1799,7 +1803,7 @@ function compileMetaTemplate(
  */
 export function metaCompanyHeader(name: string): string {
   return text(name).replace(/[*_~`{}#>[\]]/g, " ")
-    .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "")
+    .replace(/\p{Extended_Pictographic}|\u200d|\ufe0f/gu, "")
     .replace(/\s+/g, " ").trim().slice(0, 60).trim();
 }
 
@@ -2362,7 +2366,9 @@ export const whatsappAdminGuardarCartera = functions.region(REGION).runWith(what
   .https.onCall(async (data, context) => {
     const caller = await requireWhatsAppAdmin(data, context);
     let config;
-    try {config = normalizarCarteraSchedule(data?.schedule);} catch (error) {
+    try {
+      config = normalizarCarteraSchedule(data?.schedule);
+    } catch (error) {
       throw new functions.https.HttpsError("invalid-argument", String(error));
     }
     const runtime = await loadRuntimeConfig(caller.empresaId);
