@@ -101,6 +101,7 @@ export { ppStampDirectPdf } from "./pp_stamp_pdf";
 export {
   ppWhatsAppCambioFirma,
   ppWhatsAppCargaPlanilla,
+  ppWhatsAppBorradorTesoreria,
   interventoriaWhatsAppNuevaActa,
   facturacionWhatsAppDocumentoRechazado,
 } from "./workflow_whatsapp_notifications";
@@ -118,6 +119,9 @@ export {
   whatsappAdminGuardar,
   whatsappAdminSincronizarPlantillas,
   whatsappAdminEnviarPlantillaRevision,
+  whatsappAdminGuardarCartera,
+  whatsappAdminEnviarCartera,
+  ppTesoreriaCarteraWhatsApp,
   whatsappAdminGuardarListado,
   whatsappAdminNormalizarNumeros,
   whatsappAdminAsignarListado,

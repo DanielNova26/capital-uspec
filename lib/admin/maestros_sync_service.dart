@@ -60,6 +60,7 @@ const kModulosMaestros = <ModuloMaestrosInfo>[
     panel: PanelAdminModulo.tesoreria,
     maestros: [
       MaestroInfo('TBL_PP_CONCEPTOS', 'Conceptos de entrada y salida'),
+      MaestroInfo('TBL_PP_TESORERIA_CARTERA_CONFIG', 'Programación de cartera WhatsApp'),
     ],
   ),
   ModuloMaestrosInfo(

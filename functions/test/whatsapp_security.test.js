@@ -18,10 +18,10 @@ test('WhatsApp solo acepta la identidad firmada de la sesión v2', () => {
   }
 });
 
-test('los nueve callables Admin rechazan una identidad anónima aunque suplante un administrador', async () => {
+test('los once callables Admin rechazan una identidad anónima aunque suplante un administrador', async () => {
   const names = Object.keys(whatsapp).filter(k => k.startsWith('whatsappAdmin') &&
     typeof whatsapp[k]?.run === 'function');
-  assert.equal(names.length, 9);
+  assert.equal(names.length, 11);
   for (const name of names) {
     await assert.rejects(whatsapp[name].run({
       empresaId: 'empresa-1', userId: 'admin-conocido', cedula: 'admin-conocido',

@@ -23,7 +23,7 @@ var __importStar = (this && this.__importStar) || function (mod) {
     return result;
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.facturacionWhatsAppDocumentoRechazado = exports.interventoriaWhatsAppNuevaActa = exports.ppWhatsAppCargaPlanilla = exports.ppWhatsAppCambioFirma = void 0;
+exports.facturacionWhatsAppDocumentoRechazado = exports.interventoriaWhatsAppNuevaActa = exports.ppWhatsAppBorradorTesoreria = exports.ppWhatsAppCargaPlanilla = exports.ppWhatsAppCambioFirma = void 0;
 exports.etiquetaCentroConSubcentro = etiquetaCentroConSubcentro;
 const whatsapp_runtime_1 = require("./whatsapp_runtime");
 const functions = __importStar(require("firebase-functions/v1"));
@@ -99,6 +99,30 @@ exports.ppWhatsAppCargaPlanilla = functions
     if (text(planilla.estado) === "en_revision_auditoria") {
         await notificarEtapaPlanilla("", planilla, context);
     }
+});
+// El borrador se guarda en una colección diferente a la de firmas.
+// No se reutiliza la lista de Auditoría: el aviso tiene destinatarios propios.
+exports.ppWhatsAppBorradorTesoreria = functions
+    .region(REGION)
+    .runWith(whatsapp_runtime_1.whatsappRuntime)
+    .firestore.document("TBL_PP_BORRADORES/{planillaId}")
+    .onCreate(async (snapshot, context) => {
+    const p = snapshot.data();
+    const empresaId = text(p.empresaId);
+    if (!empresaId || text(p.estado) !== "borrador")
+        return;
+    const nombre = text(p.numero) ? `Planilla N.º ${p.numero}` : text(p.nombre) || "Planilla nueva";
+    await once(`pp_borrador_${context.params.planillaId}_${context.eventId}`, async () => {
+        await (0, whatsapp_1.sendWhatsAppRoute)({
+            empresaId,
+            routeId: "planillas_tesoreria_borrador",
+            mensaje: `Nueva planilla de Tesorería: ${nombre}. Pendiente de preparación y envío a Auditoría.`,
+            metadata: { templateKey: "planilla_pago_actualizacion", planillaId: snapshot.id,
+                idempotencyKey: context.eventId, templateVariables: {
+                    planilla: nombre, estado: "Borrador creado", accion: "Preparar y enviar a Auditoría",
+                } },
+        });
+    });
 });
 /**
  * Avisa a la etapa que ya puede operar la planilla.

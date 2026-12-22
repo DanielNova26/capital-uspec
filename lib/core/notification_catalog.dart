@@ -75,6 +75,12 @@ const List<TipoNotificacion> kCatalogoNotificaciones = [
     conWhatsapp: true,
   ),
   TipoNotificacion(
+    clave: 'tesoreria_cartera',
+    modulo: 'planillas',
+    etiqueta: 'Informe de cartera de Tesorería',
+    conWhatsapp: true,
+  ),
+  TipoNotificacion(
     clave: 'compras_tercero_tesoreria',
     modulo: 'compras',
     etiqueta: 'Terceros de Tesorería sin categoría',

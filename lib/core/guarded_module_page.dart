@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../home/home_screen.dart';
 import '../state/empresa_scope.dart';
 import 'access_guard.dart';
+import 'home_navigation.dart';
 import 'user_resolver.dart';
 
 class GuardedModulePage extends StatefulWidget {
@@ -143,15 +143,15 @@ class _GuardedModulePageState extends State<GuardedModulePage> {
       if (state.message != null && state.message!.isNotEmpty) {
         messenger?.showSnackBar(SnackBar(content: Text(state.message!)));
       }
-      if (homeUsername == null || homeUsername.isEmpty) {
+      final home = homeUsername == null || homeUsername.isEmpty
+          ? null
+          : construirHome(homeUsername, empresaId ?? '');
+      if (home == null) {
         Navigator.of(context).popUntil((route) => route.isFirst);
         return;
       }
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) =>
-              HomeScreen(username: homeUsername, empresaId: empresaId ?? ''),
-        ),
+        MaterialPageRoute(builder: (_) => home),
       );
     });
   }

@@ -14,6 +14,9 @@ import {cuentaInhabilitada, inhabilitadaEn} from "./acceso";
 import {CloudJob, dispatchWhatsApp, WHATSAPP_DAILY_LIMIT, WHATSAPP_DAILY_WARNING,
   WHATSAPP_QUEUE, WHATSAPP_USAGE, whatsappBudgetDay} from "./whatsapp_delivery";
 import {correoAlertOmission} from "./correo_alert_policy";
+import {CARTERA_CONFIG, CarteraSchedule, diaCartera, filasCartera, generarCarteraPdf, normalizarCarteraSchedule,
+  pesosCartera} from "./pp_cartera_whatsapp";
+import {hoyBogota, TESORERIA_TABLAS} from "./pp_tesoreria_policy";
 import {
   createCipheriv,
   createDecipheriv,
@@ -44,10 +47,12 @@ const SUPPORTED_LIST_MODULES = new Set([
 const SUPPORTED_ROUTES = new Map<string, string>([
   [PURCHASE_NEW_SUPPLIER_ROUTE, "compras"],
   ["planillas_tesoreria_auditoria", "planillas_pago"],
+  ["planillas_tesoreria_borrador", "planillas_pago"],
   ["planillas_auditoria_gerencia", "planillas_pago"],
   ["planillas_gerencia_tesoreria", "planillas_pago"],
   ["interventoria_nueva_acta", "interventoria"],
   ["tesoreria_presupuesto_diario", "planillas_pago"],
+  ["tesoreria_cartera_pdf", "planillas_pago"],
 ]);
 
 interface WhatsAppMessageTemplateDefinition {
@@ -60,6 +65,7 @@ interface WhatsAppMessageTemplateDefinition {
   metaName: string;
   metaLanguage: string;
   metaCategory: "UTILITY";
+  documentHeader?: boolean;
 }
 
 interface WhatsAppMessageTemplateConfig {
@@ -75,6 +81,10 @@ interface WhatsAppMetaTemplateState {
   status: string;
   bodyText: string;
   variableOrder: string[];
+  headerFormat?: string;
+  headerText?: string;
+  revisionName?: string;
+  revisionStatus?: string;
 }
 
 const MESSAGE_TEMPLATE_DEFINITIONS: Record<
@@ -191,6 +201,22 @@ const MESSAGE_TEMPLATE_DEFINITIONS: Record<
     metaName: "tesoreria_presupuesto_diario",
     metaLanguage: "es",
     metaCategory: "UTILITY",
+  },
+  tesoreria_cartera_pdf: {
+    label: "Tesorería – informe de cartera (PDF)",
+    moduleId: "planillas_pago",
+    description: "Informe de cuentas por pagar de la empresa, adjunto en PDF.",
+    defaultText: "🏢 *{empresa}*\n📊 Informe de cartera con corte {corte}.\nSaldo pendiente: {saldo}.\nConsulta el detalle en el PDF adjunto.",
+    placeholders: ["empresa", "corte", "saldo"],
+    variableInfo: {
+      empresa: {label: "Empresa", sample: "UT ALFA"},
+      corte: {label: "Fecha del informe", sample: "22/12/2026"},
+      saldo: {label: "Saldo pendiente", sample: "$ 10.000.000"},
+    },
+    metaName: "tesoreria_cartera_pdf",
+    metaLanguage: "es",
+    metaCategory: "UTILITY",
+    documentHeader: true,
   },
   interventoria_actividad: {
     label: "Interventoría · nueva acta",
@@ -362,6 +388,10 @@ function normalizedMetaTemplates(
       status: text(raw.status).toUpperCase(),
       bodyText: text(raw.bodyText),
       variableOrder: textList(raw.variableOrder).map(normalize).filter(Boolean),
+      headerFormat: text(raw.headerFormat),
+      headerText: text(raw.headerText),
+      revisionName: text(raw.revisionName),
+      revisionStatus: text(raw.revisionStatus),
     };
   }
   return result;
@@ -930,15 +960,30 @@ export class WhatsAppCloudProvider implements WhatsAppProvider {
     // Los avisos automáticos con clave conocida deben salir como plantilla.
     // Si la plantilla no existe en Meta, su error explícito queda auditado.
     const useTemplate = Boolean(explicitTemplate) || Boolean(definition);
-    const templateVariables = Array.isArray(input.metadata?.metaTemplateParameters)
+    const templateVariables = (Array.isArray(input.metadata?.metaTemplateParameters)
       ? input.metadata!.metaTemplateParameters.map(text)
-      : templateVariablesFromMetadata(
+      : approvedTemplate && approvedTemplate.variableOrder.length === 0 ? [] : templateVariablesFromMetadata(
         input.metadata?.templateVariables,
         approvedTemplate?.variableOrder?.length
           ? approvedTemplate.variableOrder
           : definition?.placeholders || []
-      );
-    const body: Record<string, unknown> = input.documento ? {
+      )).map((value) => value.replace(/\s+/g, " ").trim() || "No informado");
+    const components: Record<string, unknown>[] = [];
+    if (definition?.documentHeader) {
+      if (!input.documento || !approvedTemplate || approvedTemplate.headerFormat !== "DOCUMENT") {
+        throw new Error("WHATSAPP_DOCUMENT_TEMPLATE_NOT_APPROVED");
+      }
+      components.push({type: "header", parameters: [{type: "document",
+        document: {id: input.documento.id, filename: input.documento.nombre}}]});
+    } else if (approvedTemplate?.headerFormat === "TEXT" && /\{\{1\}\}/.test(approvedTemplate.headerText || "")) {
+      const company = text(input.metadata?.empresaNombreCorto).replace(/\s+/g, " ").slice(0, 60);
+      if (!company) throw new Error("WHATSAPP_COMPANY_HEADER_MISSING");
+      components.push({type: "header", parameters: [{type: "text", text: company}]});
+    }
+    if (templateVariables.length) {
+      components.push({type: "body", parameters: templateVariables.map((value) => ({type: "text", text: value}))});
+    }
+    const body: Record<string, unknown> = input.documento && !definition?.documentHeader ? {
       messaging_product: "whatsapp",
       to: destination,
       type: "document",
@@ -951,9 +996,7 @@ export class WhatsAppCloudProvider implements WhatsAppProvider {
         template: {
           name: configuredTemplate,
           language: { code: language },
-          ...(templateVariables.length
-            ? { components: [{ type: "body", parameters: templateVariables.map((value) => ({ type: "text", text: value })) }] }
-            : {}),
+          ...(components.length ? {components} : {}),
         },
       }
       : {
@@ -1026,7 +1069,12 @@ class AuditedWhatsAppProvider implements WhatsAppProvider {
   async send(input: WhatsAppSendInput): Promise<WhatsAppSendResult> {
     const destination = text(input.telefono).replace(/\D/g, "");
     const branding = await loadCompanyNotificationBranding(this.empresaId);
-    const renderedMessage = renderConfiguredMessage(input, this.config);
+    const renderedMessage = renderConfiguredMessage({
+      ...input, metadata: {...input.metadata, templateVariables: {
+        ...templateVariables(input.metadata?.templateVariables),
+        empresa: templateVariables(input.metadata?.templateVariables).empresa || branding.shortName,
+      }},
+    }, this.config);
     const characterizedInput: WhatsAppSendInput = {
       ...input,
       telefono: normalizePhone(input.telefono, this.config.defaultCountryCode),
@@ -1037,6 +1085,10 @@ class AuditedWhatsAppProvider implements WhatsAppProvider {
       ),
       metadata: {
         ...(input.metadata || {}),
+        ...(MESSAGE_TEMPLATE_DEFINITIONS[normalize(input.metadata?.templateKey)] ? {templateVariables: {
+          ...templateVariables(input.metadata?.templateVariables),
+          empresa: templateVariables(input.metadata?.templateVariables).empresa || branding.shortName,
+        }} : {}),
         empresaNombreCorto: branding.shortName,
         empresaEmoji: branding.emoji,
         empresaColor: branding.color,
@@ -1048,6 +1100,8 @@ class AuditedWhatsAppProvider implements WhatsAppProvider {
       moduleId: this.moduleId,
       provider: this.name,
       prioridad: input.prioridad,
+      routeId: text(input.metadata?.routeId) || null,
+      templateKey: text(input.metadata?.templateKey) || null,
       destinationLast4: destination.slice(-4),
     };
     try {
@@ -1094,9 +1148,10 @@ class AuditedWhatsAppProvider implements WhatsAppProvider {
 export async function createWhatsAppProvider(
   empresaId: string,
   moduleId: string,
-  ignoreModuleGate = false
+  ignoreModuleGate = false,
+  resolvedConfig?: WhatsAppRuntimeConfig
 ): Promise<WhatsAppProvider> {
-  const config = await loadRuntimeConfig(empresaId);
+  const config = resolvedConfig || await loadRuntimeConfig(empresaId);
   const normalizedModuleId = normalize(moduleId);
   assertRuntimeReady(config, normalizedModuleId, ignoreModuleGate);
   let provider: WhatsAppProvider;
@@ -1168,6 +1223,17 @@ export function puedeRecibirPendiente(user: admin.firestore.DocumentData, empres
     companyDetail(user, empresaId)?.activo !== false && belongsToEmpresa(user, empresaId);
 }
 
+async function personaPuedeRecibir(personId: string, empresaId: string): Promise<boolean> {
+  if (!personId) return true; // Contacto manual expresamente autorizado en la libreta.
+  let person = await db().collection("TBL_USUARIOS").doc(personId).get();
+  if (!person.exists) {
+    const historical = await db().collection("TBL_USUARIOS").where("cedula", "==", personId).limit(5).get();
+    const enabled = historical.docs.find((d) => puedeRecibirPendiente(d.data(), empresaId));
+    if (enabled) person = enabled;
+  }
+  return person.exists && puedeRecibirPendiente(person.data()!, empresaId);
+}
+
 async function validarPendiente(job: CloudJob, config: WhatsAppRuntimeConfig): Promise<boolean> {
   if (!config.enabled || config.modules[job.moduleId] !== true) return false;
   assertRuntimeReady(config, job.moduleId);
@@ -1191,15 +1257,7 @@ async function validarPendiente(job: CloudJob, config: WhatsAppRuntimeConfig): P
     }
   }
   const personId = text(metadata.responsableId || metadata.cedula || listedPersonId);
-  if (personId) {
-    let person = await db().collection("TBL_USUARIOS").doc(personId).get();
-    if (!person.exists) {
-      const historical = await db().collection("TBL_USUARIOS").where("cedula", "==", personId).limit(5).get();
-      const enabled = historical.docs.find((d) => puedeRecibirPendiente(d.data(), job.empresaId));
-      if (enabled) person = enabled;
-    }
-    if (!person.exists || !puedeRecibirPendiente(person.data()!, job.empresaId)) return false;
-  }
+  if (!await personaPuedeRecibir(personId, job.empresaId)) return false;
   const sourcePath = text(metadata.deliveryRecordPath);
   if (sourcePath.startsWith("TBL_FAC_REVISIONES/")) {
     const source = await db().doc(sourcePath).get();
@@ -1323,6 +1381,19 @@ async function sessionState(
   }
 }
 
+/**
+ * Motivo legible que Meta devuelve al rechazar una plantilla.
+ * @param {string} message Error interno con la respuesta de Meta.
+ * @return {string} Motivo, o vacío si no viene.
+ */
+export function metaErrorReason(message: string): string {
+  const field = (name: string) => {
+    const found = new RegExp(`"${name}"\\s*:\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(message);
+    try {return found ? text(JSON.parse(found[1])) : "";} catch {return "";}
+  };
+  return (field("error_user_msg") || field("message")).slice(0, 300);
+}
+
 function adminOperationError(
   error: unknown,
   fallback: string
@@ -1367,11 +1438,19 @@ function adminOperationError(
       "Meta rechazó el token. Genera uno permanente con permisos de mensajería y administración."
     );
   }
-  if (message.startsWith("WHATSAPP_META_TEMPLATES_") ||
-      message.startsWith("WHATSAPP_META_TEMPLATE_CREATE_")) {
+  if (message.startsWith("WHATSAPP_META_TEMPLATE_SAMPLE_")) {
     return new functions.https.HttpsError(
       "failed-precondition",
-      "Meta rechazó la operación de plantillas. Revisa el nombre, el contenido y los ejemplos."
+      "Meta no aceptó el PDF de muestra. Verifica que el token pertenezca a la aplicación de Meta y tenga permiso whatsapp_business_management."
+    );
+  }
+  if (message.startsWith("WHATSAPP_META_TEMPLATES_") ||
+      message.startsWith("WHATSAPP_META_TEMPLATE_CREATE_")) {
+    const motivo = metaErrorReason(message);
+    return new functions.https.HttpsError(
+      "failed-precondition",
+      "Meta rechazó la operación de plantillas. " +
+        (motivo ? `Motivo: ${motivo}` : "Revisa el nombre, el contenido y los ejemplos.")
     );
   }
   if (message.startsWith("OPENWA_CONTACT_CHECK_401") ||
@@ -1441,15 +1520,18 @@ export async function sendWhatsAppRoute(input: {
   routeId: string;
   mensaje: string;
   metadata?: Record<string, unknown>;
-}): Promise<{ sent: number; queued?: number; skipped: boolean }> {
+  pdf?: {bytes: Uint8Array; nombre: string};
+}): Promise<{ sent: number; queued?: number; skipped: boolean; failed?: number; reason?: string }> {
   const routeId = normalize(input.routeId);
   // Cada omisión deja rastro: un aviso que no sale sin decir por qué es
   // exactamente lo que no se pudo diagnosticar el 11 sep 2026.
-  const skip = (motivo: string, extra: Record<string, unknown> = {}) => {
+  const skip = async (motivo: string, extra: Record<string, unknown> = {}) => {
     console.warn("WHATSAPP_ROUTE_SKIPPED", {
       empresaId: input.empresaId, routeId, motivo, ...extra,
     });
-    return { sent: 0, skipped: true };
+    await audit({empresaId: input.empresaId, userId: "system", action: "route_skipped",
+      details: {routeId, reason: motivo, ...extra}}).catch(() => undefined);
+    return {sent: 0, skipped: true, reason: motivo};
   };
   const moduleId = SUPPORTED_ROUTES.get(routeId);
   if (!moduleId) return skip("ruta_no_soportada");
@@ -1482,16 +1564,39 @@ export async function sendWhatsAppRoute(input: {
   )
     .filter((item) => item.activo);
   if (!recipients.length) return skip("lista_sin_destinatarios", { listId });
-  const provider = await createWhatsAppProvider(input.empresaId, moduleId);
+  // Resolve the language and components actually approved in Meta.
+  if (isCloudProvider(config.provider) && moduleId === "planillas_pago" && config.wabaId) {
+    try {
+      config.metaTemplates = await fetchMetaTemplateStates(config);
+    } catch (error) {
+      console.warn("WHATSAPP_ROUTE_TEMPLATE_SYNC", {routeId, error: String(error)});
+    }
+  }
+  const provider = await createWhatsAppProvider(input.empresaId, moduleId, false, config);
+  let documento: WhatsAppSendInput["documento"];
+  if (input.pdf) {
+    const template = config.metaTemplates[normalize(input.metadata?.templateKey)];
+    if (!provider.subirPdf || provider.name !== "whatsapp_cloud" ||
+        template?.status !== "APPROVED" || template.headerFormat !== "DOCUMENT") {
+      return skip("plantilla_pdf_no_aprobada");
+    }
+    documento = {id: await provider.subirPdf(input.pdf.bytes, input.pdf.nombre), nombre: input.pdf.nombre};
+  }
   let sent = 0;
   let queued = 0;
+  let failed = 0;
   for (const recipient of recipients) {
     try {
+      if (!await personaPuedeRecibir(recipient.personaId, input.empresaId)) {
+        failed++;
+        continue;
+      }
       const result = await provider.send({
         telefono: recipient.telefono,
         mensaje: input.mensaje,
         empresaId: input.empresaId,
         prioridad: "normal",
+        ...(documento ? {documento} : {}),
         metadata: {
           ...input.metadata,
           routeId,
@@ -1506,6 +1611,7 @@ export async function sendWhatsAppRoute(input: {
         telefono: recipient.telefono.slice(-4),
       });
     } catch (error) {
+      failed++;
       console.error("WHATSAPP_ROUTE_RECIPIENT_ERROR", {
         routeId,
         listId,
@@ -1514,7 +1620,9 @@ export async function sendWhatsAppRoute(input: {
       });
     }
   }
-  return { sent, queued, skipped: false };
+  await audit({empresaId: input.empresaId, userId: "system", action: "route_result",
+    details: {routeId, listId, sent, queued, failed}}).catch(() => undefined);
+  return {sent, queued, failed, skipped: false};
 }
 
 /**
@@ -1617,6 +1725,11 @@ function metaBodyText(components: unknown): string {
   return text(body?.text);
 }
 
+function metaHeader(components: unknown): {headerFormat: string; headerText: string} {
+  const header = Array.isArray(components) ? components.find((c) => normalize(c?.type) === "header") : null;
+  return {headerFormat: text(header?.format).toUpperCase(), headerText: text(header?.text)};
+}
+
 function placeholderOrderFromText(
   templateText: string,
   allowed: string[]
@@ -1677,6 +1790,100 @@ function compileMetaTemplate(
   };
 }
 
+/**
+ * Empresa como título de la plantilla. Va como texto fijo, no como variable:
+ * cada empresa tiene su propia versión y Meta admite 60 caracteres sin
+ * emojis, formato ni saltos de línea en el encabezado.
+ * @param {string} name Nombre corto de la empresa.
+ * @return {string} Título admitido por Meta.
+ */
+export function metaCompanyHeader(name: string): string {
+  return text(name).replace(/[*_~`{}#>[\]]/g, " ")
+    .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, "")
+    .replace(/\s+/g, " ").trim().slice(0, 60).trim();
+}
+
+// Los textos están en español; algunas plantillas antiguas quedaron en "en".
+const REVISION_LANGUAGE = "es";
+
+/**
+ * Componentes que se envían a revisión: la empresa como título, o el PDF.
+ * @param {object} compiled Cuerpo con variables numeradas y sus ejemplos.
+ * @param {string} header Empresa como título.
+ * @param {string} sampleHandle Muestra del PDF, si la plantilla lleva documento.
+ * @return {Array<object>} Componentes en el formato de Meta.
+ */
+export function metaTemplateComponents(
+  compiled: {bodyText: string; examples: string[]}, header: string, sampleHandle = ""
+): Array<Record<string, unknown>> {
+  return [
+    {type: "HEADER", ...(sampleHandle
+      ? {format: "DOCUMENT", example: {header_handle: [sampleHandle]}}
+      : {format: "TEXT", text: header})},
+    {type: "BODY", text: compiled.bodyText,
+      ...(compiled.examples.length ? {example: {body_text: [compiled.examples]}} : {})},
+  ];
+}
+
+async function companyHeader(empresaId: string): Promise<string> {
+  const header = metaCompanyHeader((await loadCompanyNotificationBranding(empresaId)).shortName);
+  if (!header) {
+    throw new functions.https.HttpsError("failed-precondition",
+      "La empresa no tiene un nombre para el título. Complétalo en Admin antes de enviar la plantilla.");
+  }
+  return header;
+}
+
+/**
+ * Meta exige una muestra para aprobar plantillas con documento. Se sube un PDF
+ * ficticio, sin datos reales, con su carga reanudable.
+ * @param {string} root Raíz versionada de Graph.
+ * @param {string} token Token de la cuenta de WhatsApp.
+ * @param {Uint8Array} bytes PDF de muestra.
+ * @return {Promise<string>} Identificador `header_handle`.
+ */
+export async function subirMuestraMeta(root: string, token: string, bytes: Uint8Array): Promise<string> {
+  const pedir = async (url: string, init: RequestInit): Promise<Record<string, unknown>> => {
+    const response = await fetch(url, {...init, signal: AbortSignal.timeout(20000), redirect: "error"});
+    const raw = await response.text();
+    if (!response.ok) throw new Error(`WHATSAPP_META_TEMPLATE_SAMPLE_${response.status}:${raw.slice(0, 500)}`);
+    return JSON.parse(raw);
+  };
+  const app = text((await pedir(`${root}/app?fields=id`, {headers: {Authorization: `Bearer ${token}`}})).id);
+  if (!/^\d+$/.test(app)) throw new Error("WHATSAPP_META_TEMPLATE_SAMPLE_APP");
+  const query = new URLSearchParams({
+    file_name: "muestra_cartera.pdf", file_length: String(bytes.byteLength), file_type: "application/pdf",
+  });
+  const sesion = text((await pedir(`${root}/${app}/uploads?${query}`, {
+    method: "POST", headers: {Authorization: `Bearer ${token}`},
+  })).id);
+  if (!sesion.startsWith("upload:")) throw new Error("WHATSAPP_META_TEMPLATE_SAMPLE_SESSION");
+  const handle = text((await pedir(`${root}/${sesion}`, {
+    method: "POST", headers: {Authorization: `OAuth ${token}`, file_offset: "0"},
+    body: new Blob([Uint8Array.from(bytes)]),
+  })).h);
+  if (!handle) throw new Error("WHATSAPP_META_TEMPLATE_SAMPLE_HANDLE");
+  return handle;
+}
+
+async function muestraCartera(): Promise<Uint8Array> {
+  const pdf = await generarCarteraPdf("EMPRESA DE EJEMPLO", "2026-01-31",
+    {enabled: false, days: [], desde: "", hasta: ""}, [{proveedorNombre: "Proveedor de ejemplo", nit: "900000000",
+      factura: "EJ-001", vencimiento: "2026-01-15", estado: "pendiente", saldoCentavos: 100000000}]);
+  return pdf.bytes;
+}
+
+// A separate name per company and draft preserves the previously approved
+// template, even when several companies use the same WABA.
+function revisionTemplateName(config: WhatsAppRuntimeConfig, key: string, header: string): string {
+  const definition = MESSAGE_TEMPLATE_DEFINITIONS[key];
+  const draft = config.messageTemplates[key]?.text || definition.defaultText;
+  const version = createHash("sha256").update(JSON.stringify([
+    config.empresaId, draft, definition.documentHeader === true ? "documento" : header, "empresa-header-v2",
+  ])).digest("hex").slice(0, 16);
+  return `${definition.metaName}_${version}`;
+}
+
 async function fetchMetaTemplateStates(
   config: WhatsAppRuntimeConfig
 ): Promise<Record<string, WhatsAppMetaTemplateState>> {
@@ -1714,29 +1921,43 @@ async function fetchMetaTemplateStates(
   }
   const rows = Array.isArray(payload.data) ? payload.data : [];
   const result: Record<string, WhatsAppMetaTemplateState> = {};
+  const header = metaCompanyHeader((await loadCompanyNotificationBranding(config.empresaId)).shortName);
   for (const [key, definition] of Object.entries(MESSAGE_TEMPLATE_DEFINITIONS)) {
+    const desiredName = revisionTemplateName(config, key, header);
+    const previous = config.metaTemplates[key];
     const namedRows = rows.filter((item) => {
       if (!item || typeof item !== "object") return false;
       const data = item as Record<string, unknown>;
-      return text(data.name) === definition.metaName;
+      return [definition.metaName, desiredName, previous?.name].includes(text(data.name));
     }) as Record<string, unknown>[];
     // Se prefiere el idioma definido por la aplicación. Si la plantilla fue
     // creada manualmente con otro código de idioma, se usa esa versión para
     // no obligar a duplicarla cuando Meta ya la aprobó.
-    const row = namedRows.find(
-      (item) => text(item.language) === definition.metaLanguage
-    ) || namedRows[0];
+    const choose = (name: string | undefined) => {
+      const versions = namedRows.filter((item) => text(item.name) === name);
+      return versions.find((item) => text(item.status).toUpperCase() === "APPROVED" &&
+        text(item.language) === definition.metaLanguage) ||
+        versions.find((item) => text(item.status).toUpperCase() === "APPROVED") ||
+        versions.find((item) => text(item.language) === definition.metaLanguage) || versions[0];
+    };
+    const revision = choose(desiredName);
+    const old = choose(previous?.name);
+    const canonical = choose(definition.metaName);
+    const approved = (item: Record<string, unknown> | undefined) => text(item?.status).toUpperCase() === "APPROVED";
+    const row = approved(revision) ? revision : approved(old) ? old : approved(canonical) ? canonical :
+      revision || old || canonical;
     if (!row) continue;
-    const previous = config.metaTemplates[key];
     const bodyText = metaBodyText(row.components);
     const variableCount = Math.max(
       0,
       ...Array.from(bodyText.matchAll(/\{\{(\d+)\}\}/g))
         .map((match) => Number(match[1]) || 0)
     );
-    let variableOrder = previous?.variableOrder || [];
+    // Si el texto se editó en Meta, {{1}}, {{2}}… siguen siendo los mismos datos.
+    let variableOrder = previous?.name === text(row.name) ? previous.variableOrder : [];
     if (variableOrder.length !== variableCount) {
-      const localText = config.messageTemplates[key]?.text || definition.defaultText;
+      const localText = text(row.name) === desiredName
+        ? config.messageTemplates[key]?.text || definition.defaultText : definition.defaultText;
       const inferred = placeholderOrderFromText(localText, definition.placeholders);
       variableOrder = inferred.length === variableCount
         ? inferred
@@ -1750,6 +1971,9 @@ async function fetchMetaTemplateStates(
       status: text(row.status).toUpperCase() || "UNKNOWN",
       bodyText,
       variableOrder,
+      ...metaHeader(row.components),
+      revisionName: desiredName,
+      revisionStatus: revision ? text(revision.status).toUpperCase() : "MISSING",
     };
   }
   return result;
@@ -1783,6 +2007,7 @@ export const whatsappAdminEstado = functions
       );
       const pending = await db().collection(WHATSAPP_QUEUE).where("empresaId", "==", caller.empresaId)
         .where("state", "==", "pending").count().get();
+      const cartera = await db().collection(CARTERA_CONFIG).doc(caller.empresaId).get();
       const person = await db().collection("TBL_USUARIOS").doc(caller.userId).get();
       const day = whatsappBudgetDay(new Date());
       const usage = isDeveloper(person.data() || {}) ?
@@ -1820,6 +2045,7 @@ export const whatsappAdminEstado = functions
         enabled: config.enabled,
         modules: config.modules,
         routes: config.routes,
+        carteraSchedule: normalizarCarteraSchedule(cartera.data()),
         branding: {
           ...config.branding,
           emoji: companyBranding.emoji,
@@ -2045,7 +2271,10 @@ export const whatsappAdminEnviarPlantillaRevision = functions
       const config = await loadRuntimeConfig(caller.empresaId);
       assertRuntimeReady(config, "admin", true);
       const existingStates = await fetchMetaTemplateStates(config);
-      if (existingStates[templateKey]) {
+      const header = await companyHeader(caller.empresaId);
+      const revisionName = revisionTemplateName(config, templateKey, header);
+      const existing = existingStates[templateKey];
+      if (existing?.revisionName === revisionName && ["APPROVED", "PENDING", "IN_APPEAL"].includes(existing.revisionStatus || "")) {
         await persistMetaTemplateStates(
           caller.empresaId,
           existingStates,
@@ -2063,13 +2292,9 @@ export const whatsappAdminEnviarPlantillaRevision = functions
         definition,
         configured?.text || definition.defaultText
       );
-      const components: Array<Record<string, unknown>> = [{
-        type: "BODY",
-        text: compiled.bodyText,
-        ...(compiled.examples.length
-          ? { example: { body_text: [compiled.examples] } }
-          : {}),
-      }];
+      const sampleHandle = definition.documentHeader ?
+        await subirMuestraMeta(metaGraphRoot(config), config.apiKey, await muestraCartera()) : "";
+      const components = metaTemplateComponents(compiled, header, sampleHandle);
       const response = await fetch(
         `${metaGraphRoot(config)}/${encodeURIComponent(config.wabaId)}/message_templates`,
         {
@@ -2079,8 +2304,8 @@ export const whatsappAdminEnviarPlantillaRevision = functions
             "Authorization": `Bearer ${config.apiKey}`,
           },
           body: JSON.stringify({
-            name: definition.metaName,
-            language: definition.metaLanguage,
+            name: revisionName,
+            language: REVISION_LANGUAGE,
             category: definition.metaCategory,
             components,
           }),
@@ -2090,7 +2315,7 @@ export const whatsappAdminEnviarPlantillaRevision = functions
       );
       const rawText = await response.text();
       if (!response.ok) {
-        throw new Error(`WHATSAPP_META_TEMPLATE_CREATE_${response.status}:${rawText.slice(0, 500)}`);
+        throw new Error(`WHATSAPP_META_TEMPLATE_CREATE_${response.status}:${rawText.slice(0, 1500)}`);
       }
       let payload: Record<string, unknown> = {};
       try {
@@ -2098,14 +2323,20 @@ export const whatsappAdminEnviarPlantillaRevision = functions
       } catch (_) {/* Meta puede responder sin cuerpo útil. */}
       const state: WhatsAppMetaTemplateState = {
         id: text(payload.id),
-        name: definition.metaName,
-        language: definition.metaLanguage,
+        name: revisionName,
+        language: REVISION_LANGUAGE,
         category: text(payload.category) || definition.metaCategory,
         status: text(payload.status).toUpperCase() || "PENDING",
         bodyText: compiled.bodyText,
         variableOrder: compiled.variableOrder,
+        headerFormat: definition.documentHeader ? "DOCUMENT" : "TEXT",
+        headerText: definition.documentHeader ? "" : header,
+        revisionName,
+        revisionStatus: text(payload.status).toUpperCase() || "PENDING",
       };
-      const states = { ...existingStates, [templateKey]: state };
+      const active = existing?.status === "APPROVED" && state.status !== "APPROVED"
+        ? {...existing, revisionName, revisionStatus: state.status} : state;
+      const states = { ...existingStates, [templateKey]: active };
       await persistMetaTemplateStates(caller.empresaId, states, caller.userId);
       await audit({
         empresaId: caller.empresaId,
@@ -2113,7 +2344,7 @@ export const whatsappAdminEnviarPlantillaRevision = functions
         action: "meta_template_submitted",
         details: {
           templateKey,
-          name: definition.metaName,
+          name: revisionName,
           variableOrder: compiled.variableOrder,
           status: state.status,
         },
@@ -2125,6 +2356,109 @@ export const whatsappAdminEnviarPlantillaRevision = functions
         "No fue posible enviar la plantilla a revisión de Meta."
       );
     }
+  });
+
+export const whatsappAdminGuardarCartera = functions.region(REGION).runWith(whatsappRuntime)
+  .https.onCall(async (data, context) => {
+    const caller = await requireWhatsAppAdmin(data, context);
+    let config;
+    try {config = normalizarCarteraSchedule(data?.schedule);} catch (error) {
+      throw new functions.https.HttpsError("invalid-argument", String(error));
+    }
+    const runtime = await loadRuntimeConfig(caller.empresaId);
+    if (config.enabled) {
+      const listado = text(runtime.routes.tesoreria_cartera_pdf);
+      const list = listado ? await db().collection(LIST_COLLECTION).doc(listado).get() : null;
+      if (!runtime.enabled || !runtime.modules.planillas_pago || !isCloudProvider(runtime.provider) ||
+          !list?.exists || !destinatariosPdf(list.data()!, caller.empresaId, "planillas_pago", runtime.defaultCountryCode).length) {
+        throw new functions.https.HttpsError("failed-precondition", "Activa WhatsApp Cloud y Planillas, y asigna una libreta activa a Cartera.");
+      }
+    }
+    await db().collection(CARTERA_CONFIG).doc(caller.empresaId).set({
+      ...config, empresaId: caller.empresaId, updatedBy: caller.userId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, {merge: true});
+    await audit({empresaId: caller.empresaId, userId: caller.userId, action: "cartera_schedule_updated"});
+    return {ok: true};
+  });
+
+/**
+ * Genera el PDF de cartera de una empresa y lo envía a su libreta. `marcaId`
+ * impide repetir el mismo envío: el programado usa uno por día.
+ * @param {string} empresaId Empresa dueña de la cartera.
+ * @param {string} hoy Fecha de corte en Bogotá.
+ * @param {CarteraSchedule} config Rango de fechas de factura.
+ * @param {string} marcaId Identificador único del envío.
+ * @return {Promise<object>} Resultado del envío.
+ */
+async function enviarInformeCartera(empresaId: string, hoy: string, config: CarteraSchedule, marcaId: string) {
+  const empresa = await db().collection("TBL_EMPRESAS").doc(empresaId).get();
+  if (!empresa.exists) return {sent: 0, skipped: true, reason: "empresa_no_existe"};
+  const marca = db().collection("TBL_PP_TESORERIA_ENVIOS").doc(marcaId);
+  const adquirido = await db().runTransaction(async (tx) => {
+    if ((await tx.get(marca)).exists) return false;
+    tx.create(marca, {empresaId, fecha: hoy, tipo: "cartera_pdf", estado: "procesando",
+      createdAt: admin.firestore.FieldValue.serverTimestamp()});
+    return true;
+  });
+  if (!adquirido) return {sent: 0, skipped: true, reason: "ya_enviado"};
+  try {
+    const snapshot = await db().collection(TESORERIA_TABLAS.cuentas).where("empresaId", "==", empresaId).get();
+    const filas = filasCartera(snapshot.docs.map((d) => d.data()), empresaId, config);
+    const nombre = text(empresa.get("nombre") || empresa.get("razonSocial")) || empresaId;
+    const pdf = await generarCarteraPdf(nombre, hoy, config, filas);
+    const result = await sendWhatsAppRoute({
+      empresaId, routeId: "tesoreria_cartera_pdf",
+      mensaje: `${nombre}: informe de cartera con corte ${hoy}`,
+      pdf: {bytes: pdf.bytes, nombre: `cartera_${empresaId}_${hoy}.pdf`},
+      metadata: {templateKey: "tesoreria_cartera_pdf", idempotencyKey: marca.id,
+        expiresAtMs: Date.now() + 24 * 3600000,
+        templateVariables: {empresa: nombre, corte: hoy, saldo: pesosCartera(pdf.saldo)}},
+    });
+    await marca.set({...result, estado: result.skipped ? "omitido" : "procesado"}, {merge: true});
+    return result;
+  } catch (error) {
+    await marca.set({estado: "error", error: String(error).slice(0, 300)}, {merge: true});
+    throw error;
+  }
+}
+
+/** Envío inmediato desde Admin, con el rango guardado y la libreta asignada. */
+export const whatsappAdminEnviarCartera = functions.region(REGION)
+  .runWith({...whatsappRuntime, timeoutSeconds: 120})
+  .https.onCall(async (data, context) => {
+    const caller = await requireWhatsAppAdmin(data, context);
+    try {
+      const doc = await db().collection(CARTERA_CONFIG).doc(caller.empresaId).get();
+      const config = normalizarCarteraSchedule(doc.data());
+      // Un doble clic en el mismo minuto no manda dos informes.
+      const marcaId = `cartera_manual_${caller.empresaId}_${Math.floor(Date.now() / 60000)}`;
+      const result = await enviarInformeCartera(caller.empresaId, hoyBogota(), config, marcaId);
+      await audit({empresaId: caller.empresaId, userId: caller.userId, action: "cartera_manual",
+        details: {...result}});
+      return result;
+    } catch (error) {
+      throw adminOperationError(error, "No fue posible enviar el informe de cartera.");
+    }
+  });
+
+export const ppTesoreriaCarteraWhatsApp = functions.region(REGION).runWith({...whatsappRuntime, timeoutSeconds: 540})
+  .pubsub.schedule("0 8 * * *").timeZone("America/Bogota").onRun(async () => {
+    const hoy = hoyBogota();
+    const configs = await db().collection(CARTERA_CONFIG).where("enabled", "==", true).get();
+    for (const doc of configs.docs) {
+      const empresaId = doc.id;
+      try {
+        const config = normalizarCarteraSchedule(doc.data());
+        if (doc.get("empresaId") !== empresaId || !config.days.includes(diaCartera(hoy))) continue;
+        const marcaId = `cartera_${empresaId}_${hoy}`;
+        await enviarInformeCartera(empresaId, hoy, config, marcaId);
+      } catch (error) {
+        await audit({empresaId, userId: "system", action: "route_skipped",
+          details: {routeId: "tesoreria_cartera_pdf", reason: String(error).slice(0, 300)}}).catch(() => undefined);
+      }
+    }
+    return null;
   });
 
 function firstText(...values: unknown[]): string {

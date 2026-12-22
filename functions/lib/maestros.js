@@ -65,6 +65,8 @@ exports.MODULOS_MAESTROS = [
             // habilitación del piloto ni equivalencias de empresa del Excel.
             { id: "TBL_PP_CONCEPTOS", nombre: "Conceptos de entrada y salida", tipo: "coleccion",
                 clave: ["codigo"], omitir: ["actualizadoPor"] },
+            { id: "TBL_PP_TESORERIA_CARTERA_CONFIG", nombre: "Programación de cartera WhatsApp", tipo: "config",
+                omitir: ["enabled", "updatedBy", "updatedAt"] },
         ],
     },
     {

@@ -155,6 +155,29 @@ class WhatsAppAdminService {
     return Map<String, dynamic>.from(result.data as Map);
   }
 
+  Future<void> guardarCartera({
+    required String empresaId,
+    required String userId,
+    required Map<String, dynamic> schedule,
+  }) async {
+    await _functions.httpsCallable('whatsappAdminGuardarCartera').call({
+      'empresaId': empresaId,
+      'userId': userId,
+      'schedule': schedule,
+    });
+  }
+
+  /// Envía ya el informe con el rango guardado y la libreta asignada.
+  Future<Map<String, dynamic>> enviarCartera({
+    required String empresaId,
+    required String userId,
+  }) async {
+    final result = await _functions
+        .httpsCallable('whatsappAdminEnviarCartera')
+        .call({'empresaId': empresaId, 'userId': userId});
+    return Map<String, dynamic>.from(result.data as Map);
+  }
+
   Future<List<WhatsAppDirectorioPersona>> cargarDirectorio({
     required String empresaId,
     required String userId,

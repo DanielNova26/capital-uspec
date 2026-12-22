@@ -93,6 +93,54 @@ class _RecipientDraft {
   }
 }
 
+/// Nombre del evento que originó un aviso, para la trazabilidad.
+String rutaWhatsAppLegible(String routeId) => switch (routeId) {
+  'planillas_tesoreria_borrador' => 'Creación de planilla en Tesorería',
+  'planillas_tesoreria_auditoria' => 'Planilla enviada a Auditoría',
+  'planillas_auditoria_gerencia' => 'Planilla enviada a Gerencia',
+  'planillas_gerencia_tesoreria' => 'Planilla firmada por Gerencia',
+  'tesoreria_presupuesto_diario' => 'Presupuesto diario',
+  'tesoreria_cartera_pdf' => 'Informe de cartera',
+  'interventoria_nueva_acta' => 'Nueva acta de Interventoría',
+  'compras_nuevo_proveedor' => 'Nuevo proveedor',
+  _ => routeId,
+};
+
+/// Motivo por el que un aviso no salió, con lo que hay que corregir.
+String motivoRutaOmitida(String reason) => switch (reason) {
+  'ruta_sin_lista' => 'No tiene libreta asignada en esta empresa',
+  'lista_sin_destinatarios' => 'La libreta no tiene contactos activos',
+  'plantilla_pdf_no_aprobada' => 'Meta aún no aprueba la plantilla del PDF',
+  _ => 'Motivo: $reason',
+};
+
+/// Resultado del envío de cartera en palabras de quien administra.
+({String texto, bool error}) resultadoCarteraLegible(
+  Map<String, dynamic> result,
+) {
+  if (result['skipped'] == true) {
+    final motivo = switch (result['reason']) {
+      'plantilla_pdf_no_aprobada' =>
+        'Meta aún no aprueba la plantilla del PDF. Envíala a revisión en '
+            'Mensajes y sincroniza cuando la aprueben.',
+      'ruta_sin_lista' => 'Asigna primero una libreta al informe de cartera.',
+      'lista_sin_destinatarios' => 'La libreta asignada no tiene contactos activos.',
+      'ya_enviado' => 'El informe ya se envió hace un momento.',
+      _ => 'Revisa que WhatsApp y Planillas de Pago estén activos (${result['reason'] ?? 'sin detalle'}).',
+    };
+    return (texto: 'No se envió el informe. $motivo', error: true);
+  }
+  final enviados = (result['sent'] as num?)?.toInt() ?? 0;
+  final enCola = (result['queued'] as num?)?.toInt() ?? 0;
+  final fallidos = (result['failed'] as num?)?.toInt() ?? 0;
+  return (
+    texto: 'Informe de cartera: $enviados aceptados por Meta'
+        '${enCola > 0 ? ', $enCola en cola' : ''}'
+        '${fallidos > 0 ? ', $fallidos con error' : ''}.',
+    error: enviados + enCola == 0,
+  );
+}
+
 class AdminWhatsAppPanel extends StatefulWidget {
   const AdminWhatsAppPanel({
     super.key,
@@ -143,9 +191,16 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
   Map<String, dynamic>? _lastTestResult;
   String _purchaseNewSupplierListId = '';
   String _planillasTesoreriaAuditoriaListId = '';
+  String _planillasBorradorListId = '';
   String _planillasAuditoriaGerenciaListId = '';
   String _planillasGerenciaTesoreriaListId = '';
   String _tesoreriaPresupuestoDiarioListId = '';
+  String _carteraListId = '';
+  bool _carteraEnabled = false;
+  bool _savingCartera = false;
+  Set<int> _carteraDays = {};
+  DateTime? _carteraDesde;
+  DateTime? _carteraHasta;
   String _interventoriaNuevaActaListId = '';
   String _selectedTemplateKey = 'correo_alerta';
   Map<String, Map<String, dynamic>> _messageTemplates = {};
@@ -215,6 +270,9 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
       final templatesRaw = state['messageTemplates'] is Map
           ? Map<String, dynamic>.from(state['messageTemplates'] as Map)
           : const <String, dynamic>{};
+      final cartera = state['carteraSchedule'] is Map
+          ? Map<String, dynamic>.from(state['carteraSchedule'] as Map)
+          : const <String, dynamic>{};
       final templates = <String, Map<String, dynamic>>{};
       for (final entry in templatesRaw.entries) {
         if (entry.value is Map) {
@@ -251,6 +309,14 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
             .toString();
         _planillasTesoreriaAuditoriaListId =
             (routes['planillas_tesoreria_auditoria'] ?? '').toString();
+        _planillasBorradorListId =
+            (routes['planillas_tesoreria_borrador'] ?? '').toString();
+        _carteraListId = (routes['tesoreria_cartera_pdf'] ?? '').toString();
+        _carteraEnabled = cartera['enabled'] == true;
+        _carteraDays = (cartera['days'] is List ? cartera['days'] as List : [])
+            .whereType<int>().toSet();
+        _carteraDesde = DateTime.tryParse('${cartera['desde'] ?? ''}');
+        _carteraHasta = DateTime.tryParse('${cartera['hasta'] ?? ''}');
         _planillasAuditoriaGerenciaListId =
             (routes['planillas_auditoria_gerencia'] ?? '').toString();
         _planillasGerenciaTesoreriaListId =
@@ -345,6 +411,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
   }
 
   Future<void> _submitTemplateForReview() async {
+    final key = _selectedTemplateKey;
     final saved = await _save();
     if (!saved || !mounted) return;
     setState(() => _submittingTemplate = true);
@@ -352,7 +419,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
       final result = await _service.enviarPlantillaRevision(
         empresaId: widget.empresaId,
         userId: widget.userId,
-        templateKey: _selectedTemplateKey,
+        templateKey: key,
       );
       await _load();
       _message(
@@ -789,7 +856,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
             onChanged: (value) => setState(() => _showCompanyEmoji = value),
             title: const Text('Mostrar emoji de la empresa'),
             subtitle: const Text(
-              'Aparece como encabezado en todos los mensajes.',
+              'Personaliza mensajes libres; las plantillas oficiales usan el encabezado aprobado en Meta.',
             ),
             secondary: const Icon(Icons.emoji_emotions_outlined),
             contentPadding: EdgeInsets.zero,
@@ -1085,7 +1152,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
                       : const Icon(Icons.sync),
                   label: const Text('Sincronizar con Meta'),
                 ),
-              if (_provider == 'whatsapp_cloud' && metaStatus == 'MISSING')
+              if (_provider == 'whatsapp_cloud')
                 FilledButton.icon(
                   onPressed: _submittingTemplate
                       ? null
@@ -1101,7 +1168,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
                           ),
                         )
                       : const Icon(Icons.send_outlined),
-                  label: const Text('Enviar a revisión'),
+                  label: Text(metaStatus == 'MISSING' ? 'Enviar a revisión' : 'Enviar nueva versión a revisión'),
                 ),
             ],
           ),
@@ -1182,6 +1249,13 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
       if (_showCompanyName) '*${company['shortName'] ?? 'Empresa'}*',
     ].join(' ');
     body = body.trim();
+    // En WhatsApp oficial el título lo fija la plantilla aprobada por Meta.
+    if (_provider == 'whatsapp_cloud') {
+      final titulo = current['documentHeader'] == true
+          ? '📄 Informe en PDF'
+          : '*${company['shortName'] ?? 'Empresa'}*';
+      return '$titulo\n$body';
+    }
     return [header, body].where((item) => item.trim().isNotEmpty).join('\n');
   }
 
@@ -1339,6 +1413,17 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
                 ),
                 const Divider(height: 30),
                 _routeListSelector(
+                  title: 'Tesorería – creación de borrador',
+                  description: 'Avisa al crear la planilla, antes de enviarla a Auditoría.',
+                  moduleId: 'planillas_pago',
+                  routeId: 'planillas_tesoreria_borrador',
+                  icon: Icons.note_add_outlined,
+                  lists: activeLists,
+                  selectedId: _planillasBorradorListId,
+                  onChanged: (value) => setState(() => _planillasBorradorListId = value),
+                ),
+                const Divider(height: 30),
+                _routeListSelector(
                   title: 'Planillas · Auditoría a Gerencia',
                   description:
                       'Se envía al aprobar y firmar la planilla en Auditoría.',
@@ -1376,6 +1461,19 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
                   onChanged: (value) =>
                       setState(() => _tesoreriaPresupuestoDiarioListId = value),
                 ),
+                const Divider(height: 30),
+                _routeListSelector(
+                  title: 'Tesorería – informe de cartera en PDF',
+                  description: 'Selecciona la libreta que recibirá los saldos de esta empresa a las 8:00 a. m.',
+                  moduleId: 'planillas_pago',
+                  routeId: 'tesoreria_cartera_pdf',
+                  icon: Icons.picture_as_pdf_outlined,
+                  lists: activeLists,
+                  selectedId: _carteraListId,
+                  onChanged: (value) => setState(() => _carteraListId = value),
+                ),
+                const SizedBox(height: 12),
+                _carteraScheduleEditor(),
                 const Divider(height: 30),
                 _routeListSelector(
                   title: 'Interventoría · nueva acta',
@@ -1775,6 +1873,167 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
     );
     search.dispose();
     return selected;
+  }
+
+  Future<void> _pickCarteraDate(bool desde) async {
+    final now = DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: (desde ? _carteraDesde : _carteraHasta) ?? now,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (!mounted || selected == null) return;
+    setState(() {
+      if (desde) {
+        _carteraDesde = selected;
+      } else {
+        _carteraHasta = selected;
+      }
+    });
+  }
+
+  Future<void> _saveCartera() async {
+    if (_carteraEnabled && _carteraDays.isEmpty) {
+      _message('Selecciona al menos un día de envío.', error: true);
+      return;
+    }
+    if (_carteraDesde != null && _carteraHasta != null &&
+        _carteraDesde!.isAfter(_carteraHasta!)) {
+      _message('La fecha inicial debe ser anterior o igual a la final.', error: true);
+      return;
+    }
+    setState(() => _savingCartera = true);
+    final format = DateFormat('yyyy-MM-dd');
+    try {
+      await _service.guardarCartera(
+        empresaId: widget.empresaId,
+        userId: widget.userId,
+        schedule: {
+          'enabled': _carteraEnabled,
+          'days': _carteraDays.toList()..sort(),
+          'desde': _carteraDesde == null ? '' : format.format(_carteraDesde!),
+          'hasta': _carteraHasta == null ? '' : format.format(_carteraHasta!),
+        },
+      );
+      await _load();
+      _message('Programación de cartera guardada.');
+    } catch (error) {
+      _message('No fue posible guardar la programación: $error', error: true);
+    } finally {
+      if (mounted) setState(() => _savingCartera = false);
+    }
+  }
+
+  Future<void> _enviarCarteraAhora() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Enviar informe de cartera'),
+        content: const Text(
+          'Se enviará ahora el PDF de esta empresa a toda la libreta asignada, '
+          'con el rango de fechas guardado.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Enviar ahora'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _savingCartera = true);
+    try {
+      final result = await _service.enviarCartera(
+        empresaId: widget.empresaId,
+        userId: widget.userId,
+      );
+      final mensaje = resultadoCarteraLegible(result);
+      _message(mensaje.texto, error: mensaje.error);
+    } catch (error) {
+      _message('No fue posible enviar el informe: $error', error: true);
+    } finally {
+      if (mounted) setState(() => _savingCartera = false);
+    }
+  }
+
+  Widget _carteraScheduleEditor() {
+    final format = DateFormat('dd/MM/yyyy');
+    const dias = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Envío automático de cartera'),
+        subtitle: const Text('8:00 a. m. (hora de Colombia); requiere una plantilla PDF aprobada en Meta.'),
+        value: _carteraEnabled,
+        onChanged: _savingCartera ? null : (v) => setState(() => _carteraEnabled = v),
+      ),
+      const Text('Días de envío'),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (var i = 0; i < dias.length; i++)
+            FilterChip(
+              label: Text(dias[i]),
+              selected: _carteraDays.contains(i + 1),
+              onSelected: _savingCartera ? null : (value) => setState(() {
+                if (value) {
+                  _carteraDays.add(i + 1);
+                } else {
+                  _carteraDays.remove(i + 1);
+                }
+              }),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      const Text('Rango por fecha de emisión de factura (opcional). El saldo siempre es el vigente, no histórico.'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          OutlinedButton(
+            onPressed: _savingCartera ? null : () => _pickCarteraDate(true),
+            child: Text('Desde: ${_carteraDesde == null ? 'Todas' : format.format(_carteraDesde!)}'),
+          ),
+          OutlinedButton(
+            onPressed: _savingCartera ? null : () => _pickCarteraDate(false),
+            child: Text('Hasta: ${_carteraHasta == null ? 'Todas' : format.format(_carteraHasta!)}'),
+          ),
+          TextButton(
+            onPressed: _savingCartera ? null : () => setState(() {
+              _carteraDesde = null;
+              _carteraHasta = null;
+            }),
+            child: const Text('Limpiar fechas'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            onPressed: _savingCartera ? null : _saveCartera,
+            icon: const Icon(Icons.save_outlined),
+            label: const Text('Guardar programación'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _savingCartera ? null : _enviarCarteraAhora,
+            icon: const Icon(Icons.send_outlined),
+            label: const Text('Enviar ahora'),
+          ),
+        ],
+      ),
+    ]);
   }
 
   Widget _routeListSelector({
@@ -2380,6 +2639,7 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
                     .toLowerCase();
                 final failed =
                     action == 'send_failed' ||
+                    action == 'route_skipped' ||
                     (action == 'delivery_status' && status == 'failed');
                 final delivered =
                     action == 'delivery_status' &&
@@ -2609,6 +2869,12 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
       'recipient_list_created' => 'Lista de destinatarios creada',
       'recipient_list_updated' => 'Lista de destinatarios actualizada',
       'recipient_route_updated' => 'Asignación de lista actualizada',
+      'route_skipped' => 'Aviso no enviado',
+      'route_result' => 'Aviso procesado para la libreta',
+      'cartera_schedule_updated' => 'Programación de cartera actualizada',
+      'cartera_manual' => 'Informe de cartera solicitado desde Admin',
+      'meta_template_submitted' => 'Plantilla enviada a revisión de Meta',
+      'meta_templates_synced' => 'Plantillas sincronizadas con Meta',
       _ => action,
     };
   }
@@ -2623,6 +2889,17 @@ class _AdminWhatsAppPanelState extends State<AdminWhatsAppPanel> {
     if (latestStatus.isNotEmpty && row['action'] == 'send_accepted') {
       parts.add(
         'Estado actual: ${_alertStatusLabel(latestStatus.toLowerCase())}',
+      );
+    }
+    final ruta = rutaWhatsAppLegible((details['routeId'] ?? '').toString());
+    if (ruta.isNotEmpty) parts.add(ruta);
+    if (row['action'] == 'route_skipped') {
+      parts.add(motivoRutaOmitida((details['reason'] ?? '').toString()));
+    }
+    if (row['action'] == 'route_result') {
+      parts.add(
+        '${details['sent'] ?? 0} aceptados, ${details['queued'] ?? 0} en cola, '
+        '${details['failed'] ?? 0} con error',
       );
     }
     final messageId = (details['providerMessageId'] ?? '').toString();

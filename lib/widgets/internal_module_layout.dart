@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_scroll_behavior.dart' show usaBarraHorizontal;
 import '../theme/app_typography.dart';
-import '../home/home_screen.dart';
+import '../core/home_navigation.dart';
 import 'empresa_activa_chip.dart';
 
 class InternalModuleLayout extends StatelessWidget {
@@ -223,10 +223,13 @@ class InternalModuleLayout extends StatelessWidget {
   }
 
   void _navToHome(BuildContext context) {
+    final home = construirHome(userId, empresaId);
+    if (home == null) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      return;
+    }
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (_) => HomeScreen(username: userId, empresaId: empresaId),
-      ),
+      MaterialPageRoute(builder: (_) => home),
       (route) => false,
     );
   }

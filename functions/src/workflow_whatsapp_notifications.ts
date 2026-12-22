@@ -83,6 +83,30 @@ export const ppWhatsAppCargaPlanilla = functions
     }
   });
 
+// El borrador se guarda en una colección diferente a la de firmas.
+// No se reutiliza la lista de Auditoría: el aviso tiene destinatarios propios.
+export const ppWhatsAppBorradorTesoreria = functions
+  .region(REGION)
+  .runWith(whatsappRuntime)
+  .firestore.document("TBL_PP_BORRADORES/{planillaId}")
+  .onCreate(async (snapshot, context) => {
+    const p = snapshot.data();
+    const empresaId = text(p.empresaId);
+    if (!empresaId || text(p.estado) !== "borrador") return;
+    const nombre = text(p.numero) ? `Planilla N.º ${p.numero}` : text(p.nombre) || "Planilla nueva";
+    await once(`pp_borrador_${context.params.planillaId}_${context.eventId}`, async () => {
+      await sendWhatsAppRoute({
+        empresaId,
+        routeId: "planillas_tesoreria_borrador",
+        mensaje: `Nueva planilla de Tesorería: ${nombre}. Pendiente de preparación y envío a Auditoría.`,
+        metadata: {templateKey: "planilla_pago_actualizacion", planillaId: snapshot.id,
+          idempotencyKey: context.eventId, templateVariables: {
+            planilla: nombre, estado: "Borrador creado", accion: "Preparar y enviar a Auditoría",
+          }},
+      });
+    });
+  });
+
 /**
  * Avisa a la etapa que ya puede operar la planilla.
  * @param {string} previous Estado anterior.

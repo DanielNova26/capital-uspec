@@ -12,6 +12,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'firebase_options.dart';
+import 'core/home_navigation.dart';
+import 'home/home_screen.dart';
 import 'state/empresa_scope.dart';
 import 'login/auth_gate.dart';
 import 'services/notification_service.dart';
@@ -76,6 +78,10 @@ Future<void> _initFirebaseAndPushCore() async {
 
 Future<void> main() async {
   final cronometro = Stopwatch()..start();
+  registrarHome(
+    (username, empresaId) =>
+        HomeScreen(username: username, empresaId: empresaId),
+  );
   // Firebase es imprescindible, pero ni siquiera él puede dejar la pantalla en
   // blanco: si falla, la app abre igual y el usuario ve el error al intentar
   // entrar, que es información mucho más útil que un rectángulo vacío.
