@@ -4,7 +4,12 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'compras_models.dart'
-    show DocAdjunto, kDocProveedorOcultos, kDocRecepcionOcultos;
+    show
+        DocAdjunto,
+        documentoProveedorAplica,
+        kDocCertTransporteExterno,
+        kDocProveedorLabels,
+        kDocRecepcionOcultos;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ReqDocumentoDoc  — un registro de la tabla TBL_COMPRAS_REQ_DOCUMENTOS
@@ -147,7 +152,13 @@ class ReqEngine {
   /// A nivel PROVEEDOR no se filtra por origen; se muestran todos los documentos
   /// PROVEEDOR+INICIAL de las categorías del proveedor (para cualquier origen).
   /// Los duplicados se agrupan por keyApp combinando todas las normas.
-  List<ReqDocAplic> docsProveedor(List<String> categorias) {
+  ///
+  /// Con [transporteExterno] la certificación del transportador reemplaza los
+  /// documentos propios del vehículo y del conductor.
+  List<ReqDocAplic> docsProveedor(
+    List<String> categorias, {
+    bool transporteExterno = false,
+  }) {
     if (_todos.isEmpty || categorias.isEmpty) return const [];
 
     final catSet = {...categorias, 'Todas'};
@@ -157,12 +168,29 @@ class ReqEngine {
               d.activo &&
               d.nivel == 'PROVEEDOR' &&
               d.etapa == 'INICIAL' &&
-              !kDocProveedorOcultos.contains(d.keyApp) &&
+              documentoProveedorAplica(
+                d.keyApp,
+                transporteExterno: transporteExterno,
+              ) &&
               catSet.contains(d.categoriaApp),
         )
         .toList();
 
-    return _agrupar(filtrados);
+    final aplicables = _agrupar(filtrados);
+    if (!transporteExterno ||
+        aplicables.any((r) => r.keyApp == kDocCertTransporteExterno)) {
+      return aplicables;
+    }
+    return [
+      ...aplicables,
+      ReqDocAplic(
+        keyApp: kDocCertTransporteExterno,
+        documentoRequerido: kDocProveedorLabels[kDocCertTransporteExterno]!,
+        normas: const [],
+        entidades: const [],
+        esMandatorio: true,
+      ),
+    ];
   }
 
   // ─── Filtrado para RECEPCION ────────────────────────────────────────────────

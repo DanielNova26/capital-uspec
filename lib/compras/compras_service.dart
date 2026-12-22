@@ -3625,6 +3625,19 @@ class ComprasService {
     });
   }
 
+  /// Marca si el proveedor contrata transporte externo. Se guarda al instante,
+  /// igual que los documentos, para que Calidad vea los que corresponden.
+  Future<void> cambiarTransporteExternoProveedor({
+    required String proveedorId,
+    required bool transporteExterno,
+  }) async {
+    await _exigirDocumento('TBL_COMPRAS_PROVEEDORES', proveedorId, _catalogo);
+    await _db.collection('TBL_COMPRAS_PROVEEDORES').doc(proveedorId).update({
+      'transporteExterno': transporteExterno,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
   /// Aprueba un documento del proveedor (estadoCalidad = 'aprobado').
   Future<void> aprobarDocProveedor({
     required String proveedorId,

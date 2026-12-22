@@ -45,3 +45,13 @@ test('un dato o archivo ya guardado detiene la carga y repetirla no cambia nada'
   const ya = planActualizar(upd, con({nit: '900-1', email: 'a@b.co', categorias: ['Aseo', 'Fruver'], documentos: {rut: {path: doc.path}}}));
   assert.deepEqual([ya.cambios.length, ya.conflictos.length], [0, 0]);
 });
+test('amplía un archivo solo si es el declarado y Calidad no lo ha revisado', () => {
+  const previo = {url: 'u', path: 'viejo.pdf', estadoCalidad: 'pendiente_revision_calidad'};
+  const plan = (x, reemplaza = 'viejo.pdf') => planActualizar({actualizaciones: [{tipo: 'proveedores', id: 'p1', nombre: 'Uno',
+    poner: {transporteExterno: true}, documentos: {rut: {...doc, reemplaza}}}]}, con({documentos: {rut: {...previo, ...x}}}));
+  assert.deepEqual([plan({}).conflictos.length, plan({}).cambios[0].poner.transporteExterno], [0, true]);
+  assert.equal(plan({estadoCalidad: 'aprobado'}).conflictos.length, 1);
+  assert.equal(plan({estadoCalidad: 'rechazado'}).conflictos.length, 1);
+  assert.equal(plan({path: 'otro.pdf'}).conflictos.length, 1);
+  assert.equal(plan({}, null).conflictos.length, 1);
+});

@@ -3,7 +3,8 @@
 // Uso: node tool/cargar_proveedores_compras.cjs <manifiesto.json> [--apply]
 // Vista previa por defecto. Crea registros nuevos y, con `actualizaciones`, llena
 // solo datos y casillas vacías de los existentes: nunca reemplaza lo que ya hay,
-// no aprueba documentos (quedan pendientes de Calidad) ni dispara avisos.
+// salvo que el documento declare en `reemplaza` el archivo exacto de una carga
+// anterior aún sin revisar (el nuevo debe incluir sus páginas). No aprueba documentos (quedan pendientes de Calidad) ni dispara avisos.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -52,7 +53,9 @@ function planActualizar(m, actuales) {
     for (const [k, d] of Object.entries(a.documentos || {})) {
       const previo = x[CASILLA[a.tipo]]?.[k];
       if (previo?.path === d.path) continue;
-      if (previo && (previo.url || previo.path)) conflictos.push(`${a.nombre}: ${k} ya tiene archivo`);
+      const ampliable = d.reemplaza && previo?.path === d.reemplaza &&
+        previo.estadoCalidad === 'pendiente_revision_calidad' && previo.requerimientoNota == null;
+      if (previo && (previo.url || previo.path) && !ampliable) conflictos.push(`${a.nombre}: ${k} ya tiene archivo`);
       else documentos[k] = d;
     }
     const categorias = (a.categorias || []).filter(c => !(x.categorias || []).includes(c));

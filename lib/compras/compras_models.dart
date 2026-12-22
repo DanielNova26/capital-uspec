@@ -104,6 +104,29 @@ const Set<String> kDocProveedorOcultos = {
   'fichaTecnicaDosificacion',
 };
 
+/// Certificación del transporte externo contratado por el proveedor.
+const String kDocCertTransporteExterno = 'certTransporteExterno';
+
+/// Documentos del vehículo y del conductor: solo se piden cuando el transporte
+/// es del propio proveedor.
+const Set<String> kDocsTransportePropio = {
+  'actaIvcVehiculo',
+  'examenMedico',
+  'cursoManipulacion',
+};
+
+/// Regla única de qué documentos se piden y se muestran a un proveedor.
+///
+/// Con transporte externo contratado, la certificación reemplaza los
+/// documentos del vehículo y del conductor. Los que ya estaban cargados no se
+/// borran: dejan de aplicar y vuelven si se desmarca la opción.
+bool documentoProveedorAplica(String key, {required bool transporteExterno}) {
+  if (kDocProveedorOcultos.contains(key)) return false;
+  if (key == kDocCertTransporteExterno) return transporteExterno;
+  if (kDocsTransportePropio.contains(key)) return !transporteExterno;
+  return true;
+}
+
 /// Estos soportes se gestionan en su flujo maestro y no deben volver a pedirse
 /// como anexos planos en cada recepción.
 const Set<String> kDocRecepcionOcultos = {
@@ -122,6 +145,7 @@ const Map<String, String> kDocProveedorLabels = {
   'examenMedico': 'Examen médico ocupacional',
   'cursoManipulacion':
       'Certificado/curso de manipulación de alimentos del conductor/manipulador',
+  kDocCertTransporteExterno: 'Certificación de transporte externo',
   'soporteRegistroInvima': 'Soporte de registro sanitario INVIMA',
   'autorizacionSanitaria': 'Autorización sanitaria',
   'fichaTecnicaDosificacion':
@@ -755,6 +779,9 @@ class ProveedorDoc {
   final String ciudad;
   final bool esLocal;
   final bool esPequenoProductor;
+
+  /// El proveedor contrata el transporte con un tercero.
+  final bool transporteExterno;
   final List<String> categorias;
   final Map<String, DocAdjunto> documentos;
   final Timestamp createdAt;
@@ -778,6 +805,7 @@ class ProveedorDoc {
     this.ciudad = '',
     this.esLocal = false,
     this.esPequenoProductor = false,
+    this.transporteExterno = false,
     this.categorias = const [],
     this.documentos = const {},
     required this.createdAt,
@@ -787,6 +815,10 @@ class ProveedorDoc {
     this.inactivadoPor = '',
     this.motivoInactivacion = '',
   });
+
+  /// Si [key] se pide y se muestra a este proveedor.
+  bool aplicaDocumento(String key) =>
+      documentoProveedorAplica(key, transporteExterno: transporteExterno);
 
   factory ProveedorDoc.fromMap(String id, Map<String, dynamic> m) {
     final rawDocs = (m['documentos'] as Map<String, dynamic>?) ?? {};
@@ -805,6 +837,7 @@ class ProveedorDoc {
       ciudad: m['ciudad'] as String? ?? '',
       esLocal: m['esLocal'] as bool? ?? false,
       esPequenoProductor: m['esPequenoProductor'] == true,
+      transporteExterno: m['transporteExterno'] == true,
       categorias: List<String>.from(m['categorias'] as List? ?? []),
       documentos: rawDocs.map(
         (k, v) => MapEntry(k, DocAdjunto.fromMap(v as Map<String, dynamic>?)),
@@ -831,6 +864,7 @@ class ProveedorDoc {
     'ciudad': ciudad,
     'esLocal': esLocal,
     'esPequenoProductor': esPequenoProductor,
+    'transporteExterno': transporteExterno,
     'categorias': categorias,
     'documentos': documentos.map((k, v) => MapEntry(k, v.toMap())),
     'createdAt': createdAt,
@@ -856,6 +890,7 @@ class ProveedorDoc {
     String? ciudad,
     bool? esLocal,
     bool? esPequenoProductor,
+    bool? transporteExterno,
     List<String>? categorias,
     Map<String, DocAdjunto>? documentos,
     Timestamp? createdAt,
@@ -878,6 +913,7 @@ class ProveedorDoc {
     ciudad: ciudad ?? this.ciudad,
     esLocal: esLocal ?? this.esLocal,
     esPequenoProductor: esPequenoProductor ?? this.esPequenoProductor,
+    transporteExterno: transporteExterno ?? this.transporteExterno,
     categorias: categorias ?? this.categorias,
     documentos: documentos ?? this.documentos,
     createdAt: createdAt ?? this.createdAt,

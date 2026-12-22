@@ -491,6 +491,50 @@ List<FichaTecnicaDoc> fichasTecnicasDelProveedor(
     });
 }
 
+/// Proveedor al que apunta una ficha: por identificador, por NIT (registros
+/// antiguos) y, como último respaldo, por nombre si no hay dos iguales.
+ProveedorDoc? buscarProveedorEnlazado(
+  Iterable<ProveedorDoc> proveedores, {
+  required String id,
+  String nombre = '',
+}) {
+  final clave = id.trim();
+  if (clave.isNotEmpty) {
+    for (final p in proveedores) {
+      if (p.id == clave) return p;
+    }
+    for (final p in proveedores) {
+      if (p.nit.trim() == clave) return p;
+    }
+  }
+  final buscado = normalizarClaveCatalogoCompras(nombre);
+  if (buscado.isEmpty) return null;
+  final iguales = proveedores
+      .where((p) => normalizarClaveCatalogoCompras(p.razonSocial) == buscado)
+      .toList();
+  return iguales.length == 1 ? iguales.single : null;
+}
+
+/// Producto al que apunta una ficha: por identificador y luego por nombre.
+ProductoDoc? buscarProductoEnlazado(
+  Iterable<ProductoDoc> productos, {
+  required String id,
+  String nombre = '',
+}) {
+  final clave = id.trim();
+  if (clave.isNotEmpty) {
+    for (final p in productos) {
+      if (p.id == clave) return p;
+    }
+  }
+  final buscado = normalizarClaveCatalogoCompras(nombre);
+  if (buscado.isEmpty) return null;
+  final iguales = productos
+      .where((p) => normalizarClaveCatalogoCompras(p.nombre) == buscado)
+      .toList();
+  return iguales.length == 1 ? iguales.single : null;
+}
+
 /// Ficha ya registrada para proveedor + producto + marca + presentación. Un
 /// producto sin marca se representa con `marcaId` y `marcaNombre` vacíos; una
 /// ficha sin presentación, con `presentacion` vacía.

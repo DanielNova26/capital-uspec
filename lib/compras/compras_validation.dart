@@ -5,6 +5,14 @@ const List<String> kDocumentosProveedorObligatorios = [
   kDocCertExistencia,
 ];
 
+/// Obligatorios de un proveedor según cómo transporta.
+List<String> documentosObligatoriosProveedor({
+  bool transporteExterno = false,
+}) => [
+  ...kDocumentosProveedorObligatorios,
+  if (transporteExterno) kDocCertTransporteExterno,
+];
+
 /// Documentos cuya carga debe incluir una fecha "Vigente hasta".
 const Set<String> kDocumentosConVigenciaObligatoria = {
   'rut',
@@ -82,34 +90,52 @@ String? validarVigenciasDocumentales(
 }
 
 String? validarVigenciasDocumentalesProveedor(
-  Map<String, DocAdjunto> documentos,
-) => validarVigenciasDocumentales(
+  Map<String, DocAdjunto> documentos, {
+  bool transporteExterno = false,
+}) => validarVigenciasDocumentales(
   Map.fromEntries(
     documentos.entries.where(
-      (entry) => !kDocProveedorOcultos.contains(entry.key),
+      (entry) => documentoProveedorAplica(
+        entry.key,
+        transporteExterno: transporteExterno,
+      ),
     ),
   ),
   labels: kDocProveedorLabels,
 );
 
 String? validarDocumentosObligatoriosProveedor(
-  Map<String, DocAdjunto> documentos,
-) {
-  final faltantes = kDocumentosProveedorObligatorios
-      .where((key) => documentos[key]?.tieneDoc != true)
-      .map((key) => kDocProveedorLabels[key] ?? key)
-      .toList();
+  Map<String, DocAdjunto> documentos, {
+  bool transporteExterno = false,
+}) {
+  final faltantes =
+      documentosObligatoriosProveedor(transporteExterno: transporteExterno)
+          .where((key) => documentos[key]?.tieneDoc != true)
+          .map((key) => kDocProveedorLabels[key] ?? key)
+          .toList();
   if (faltantes.isEmpty) return null;
-  return 'Adjunta los documentos obligatorios: ${faltantes.join(' y ')}.';
+  final lista = faltantes.length < 3
+      ? faltantes.join(' y ')
+      : '${faltantes.take(faltantes.length - 1).join(', ')} y ${faltantes.last}';
+  return 'Adjunta los documentos obligatorios: $lista.';
 }
 
 String? resumenPendientesDocumentalesProveedor(
-  Map<String, DocAdjunto> documentos,
-) {
+  Map<String, DocAdjunto> documentos, {
+  bool transporteExterno = false,
+}) {
   final pendientes = <String>[
-    if (validarDocumentosObligatoriosProveedor(documentos) case final error?)
+    if (validarDocumentosObligatoriosProveedor(
+          documentos,
+          transporteExterno: transporteExterno,
+        )
+        case final error?)
       error,
-    if (validarVigenciasDocumentalesProveedor(documentos) case final error?)
+    if (validarVigenciasDocumentalesProveedor(
+          documentos,
+          transporteExterno: transporteExterno,
+        )
+        case final error?)
       error,
   ];
   return pendientes.isEmpty ? null : pendientes.join(' ');

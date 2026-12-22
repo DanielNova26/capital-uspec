@@ -27,6 +27,7 @@ import 'compras_excel_export.dart';
 import 'compras_document_scanner_stub.dart'
     if (dart.library.io) 'compras_document_scanner_io.dart'
     as document_scanner;
+import 'compras_proveedor_widgets.dart';
 import 'compras_recepcion_logic.dart';
 import 'compras_service.dart';
 import 'compras_catalog_import_screen.dart';
@@ -1471,7 +1472,7 @@ class _VencimientosScreenState extends State<_VencimientosScreen> {
     for (final raw in snapshots[0].docs) {
       final proveedor = ProveedorDoc.fromMap(raw.id, raw.data());
       for (final entry in proveedor.documentos.entries.where(
-        (entry) => !kDocProveedorOcultos.contains(entry.key),
+        (entry) => proveedor.aplicaDocumento(entry.key),
       )) {
         agregar(
           entry.key,
@@ -5704,6 +5705,8 @@ class _ProveedorFormScreenState extends State<_ProveedorFormScreen> {
   String? _catalogoError;
   bool _esLocal = false;
   bool _esPequenoProductor = false;
+  bool _transporteExterno = false;
+  bool _guardandoTransporte = false;
   List<String> _categorias = [];
   Map<String, DocAdjunto> _documentos = {};
   bool _guardando = false;
@@ -5742,6 +5745,7 @@ class _ProveedorFormScreenState extends State<_ProveedorFormScreen> {
     _ciudadCod = p?.ciudadCod;
     _esLocal = p?.esLocal ?? false;
     _esPequenoProductor = p?.esPequenoProductor ?? false;
+    _transporteExterno = p?.transporteExterno ?? false;
     _categorias = List.from(p?.categorias ?? []);
     _documentos = Map.from(p?.documentos ?? {});
     _cargarDepartamentos();
@@ -5896,7 +5900,10 @@ class _ProveedorFormScreenState extends State<_ProveedorFormScreen> {
 
   Future<void> _guardar() async {
     if (!_formKey.currentState!.validate()) return;
-    final pendientes = resumenPendientesDocumentalesProveedor(_documentos);
+    final pendientes = resumenPendientesDocumentalesProveedor(
+      _documentos,
+      transporteExterno: _transporteExterno,
+    );
     setState(() => _guardando = true);
     try {
       final p = ProveedorDoc(
@@ -5913,6 +5920,7 @@ class _ProveedorFormScreenState extends State<_ProveedorFormScreen> {
         ciudad: _normalizarNombre(_ciudadCtrl.text),
         esLocal: _esLocal,
         esPequenoProductor: _esPequenoProductor,
+        transporteExterno: _transporteExterno,
         categorias: _categorias,
         documentos: _documentos,
         createdAt: widget.existing?.createdAt ?? Timestamp.now(),
@@ -5951,6 +5959,34 @@ class _ProveedorFormScreenState extends State<_ProveedorFormScreen> {
       }
     } finally {
       if (mounted) setState(() => _guardando = false);
+    }
+  }
+
+  /// Los documentos que ya no aplican se conservan: solo dejan de pedirse.
+  Future<void> _cambiarTransporteExterno(bool valor) async {
+    if (_guardandoTransporte || valor == _transporteExterno) return;
+    setState(() {
+      _transporteExterno = valor;
+      _guardandoTransporte = !isNew;
+    });
+    // Un proveedor nuevo lo guarda al crear el registro.
+    if (isNew) return;
+    try {
+      await widget.svc.cambiarTransporteExternoProveedor(
+        proveedorId: widget.existing!.id,
+        transporteExterno: valor,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _transporteExterno = !valor);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo guardar el tipo de transporte: $error'),
+          backgroundColor: kComprasRed,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _guardandoTransporte = false);
     }
   }
 
@@ -6441,130 +6477,22 @@ class _ProveedorFormScreenState extends State<_ProveedorFormScreen> {
                       ),
                     ),
                   ],
-                  ...kDocProveedorLabels.entries
-                      .where((e) => !kDocProveedorOcultos.contains(e.key))
-                      .map((e) {
-                        final key = e.key;
-                        final label = e.value;
-                        final isReq =
-                            key == kDocRut || key == kDocCertExistencia;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _DocAttachButton(
-                            label: label,
-                            required_: isReq,
-                            doc: _documentos[key],
-                            onAttach: () => _adjuntarDoc(key),
-                            onView: _documentos[key]?.tieneDoc == true
-                                ? () =>
-                                      _abrirUrl(context, _documentos[key]!.url)
-                                : null,
-                            onDelete: _documentos[key]?.tieneDoc == true
-                                ? () => setState(
-                                    () => _documentos = {
-                                      ..._documentos,
-                                      key: const DocAdjunto(),
-                                    },
-                                  )
-                                : null,
-                            onRevertir:
-                                (widget.esAdmin &&
-                                    !isNew &&
-                                    (_documentos[key]?.aprobado == true ||
-                                        _documentos[key]?.rechazado == true))
-                                ? () => _revertirAprobacion(key)
-                                : null,
-                            showCalendar: documentoRequiereVigencia(key),
-                            onDateChanged: (date) =>
-                                _actualizarVigenciaDocumento(key, date),
-                            onRequirementUpload:
-                                !isNew &&
-                                    _documentos[key]
-                                            ?.aprobadoConRequerimientos ==
-                                        true
-                                ? (bytes, name) async {
-                                    final ext = name
-                                        .toLowerCase()
-                                        .split('.')
-                                        .last;
-                                    final actualizado = await widget.svc
-                                        .agregarSoporteRequerimiento(
-                                          empresaId: widget.empresaId,
-                                          tipo: 'proveedor',
-                                          entidadId: widget.existing!.id,
-                                          docKey: key,
-                                          userId: widget.userId,
-                                          bytes: bytes,
-                                          nombre: name,
-                                          contentType: ext == 'pdf'
-                                              ? 'application/pdf'
-                                              : 'image/$ext',
-                                        );
-                                    if (mounted) {
-                                      setState(
-                                        () => _documentos = {
-                                          ..._documentos,
-                                          key: actualizado,
-                                        },
-                                      );
-                                    }
-                                  }
-                                : null,
-                            onWebUpload: (bytes, name) async {
-                              final ext = name.toLowerCase().split('.').last;
-                              final ct = ext == 'pdf'
-                                  ? 'application/pdf'
-                                  : 'image/$ext';
-                              final doc = await widget.svc.subirBytes(
-                                bytes: bytes,
-                                empresaId: widget.empresaId,
-                                carpeta: 'proveedores',
-                                nombre:
-                                    '${_nitCtrl.text}_${kDocProveedorLabels[key] ?? key}_$name',
-                                contentType: ct,
-                              );
-                              if (!mounted || !context.mounted) return;
-                              DateTime? vigencia;
-                              if (documentoRequiereVigencia(key)) {
-                                vigencia =
-                                    await _solicitarVigenciaDespuesDeCargar(
-                                      context,
-                                      docKey: key,
-                                      labels: kDocProveedorLabels,
-                                    );
-                              }
-                              if (!mounted) return;
-                              // Registrar quién subió el doc y marcarlo pendiente de revisión.
-                              final docFinal =
-                                  prepararDocumentoPendienteCalidad(
-                                    doc,
-                                    subidoPor: widget.userId,
-                                    fechaVencimiento: vigencia == null
-                                        ? null
-                                        : Timestamp.fromDate(vigencia),
-                                  );
-                              setState(
-                                () => _documentos = {
-                                  ..._documentos,
-                                  key: docFinal,
-                                },
-                              );
-                              // Auto-guardar en Firestore inmediatamente para que
-                              // Revisión de Calidad lo vea sin tener que pulsar Guardar
-                              if (!isNew) {
-                                await widget.svc.actualizarDocProveedor(
-                                  proveedorId: widget.existing!.id,
-                                  docKey: key,
-                                  doc: docFinal,
-                                );
-                                if (_esDocumentoCorreccion(key)) {
-                                  await _enviarCorreccionARevision(docFinal);
-                                }
-                              }
-                            },
-                          ),
-                        );
-                      }),
+                  for (final key in kDocProveedorLabels.keys)
+                    if (!_esDocumentoTransporte(key) && _mostrarDocumento(key))
+                      _documentoProveedor(key),
+                  ProveedorTransporteExternoCard(
+                    transporteExterno: _transporteExterno,
+                    guardando: _guardandoTransporte,
+                    documentosConservados: _transporteExterno
+                        ? kDocsTransportePropio
+                              .where((k) => _documentos[k]?.tieneDoc == true)
+                              .length
+                        : 0,
+                    onChanged: _cambiarTransporteExterno,
+                  ),
+                  for (final key in kDocProveedorLabels.keys)
+                    if (_esDocumentoTransporte(key) && _mostrarDocumento(key))
+                      _documentoProveedor(key),
                   // ── Fichas técnicas por producto ────────────────
                   _sectionHeader('Fichas técnicas por producto'),
                   if (isNew)
@@ -6590,6 +6518,113 @@ class _ProveedorFormScreenState extends State<_ProveedorFormScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  bool _esDocumentoTransporte(String key) =>
+      key == kDocCertTransporteExterno || kDocsTransportePropio.contains(key);
+
+  /// Una corrección pedida por Calidad siempre deja ver su documento.
+  bool _mostrarDocumento(String key) =>
+      documentoProveedorAplica(key, transporteExterno: _transporteExterno) ||
+      _esDocumentoCorreccion(key);
+
+  Widget _documentoProveedor(String key) {
+    final label = kDocProveedorLabels[key] ?? key;
+    final isReq = documentosObligatoriosProveedor(
+      transporteExterno: _transporteExterno,
+    ).contains(key);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _DocAttachButton(
+        label: label,
+        required_: isReq,
+        doc: _documentos[key],
+        onAttach: () => _adjuntarDoc(key),
+        onView: _documentos[key]?.tieneDoc == true
+            ? () => _abrirUrl(context, _documentos[key]!.url)
+            : null,
+        onDelete: _documentos[key]?.tieneDoc == true
+            ? () => setState(
+                () => _documentos = {..._documentos, key: const DocAdjunto()},
+              )
+            : null,
+        onRevertir:
+            (widget.esAdmin &&
+                !isNew &&
+                (_documentos[key]?.aprobado == true ||
+                    _documentos[key]?.rechazado == true))
+            ? () => _revertirAprobacion(key)
+            : null,
+        showCalendar: documentoRequiereVigencia(key),
+        onDateChanged: (date) => _actualizarVigenciaDocumento(key, date),
+        onRequirementUpload:
+            !isNew && _documentos[key]?.aprobadoConRequerimientos == true
+            ? (bytes, name) async {
+                final ext = name.toLowerCase().split('.').last;
+                final actualizado = await widget.svc
+                    .agregarSoporteRequerimiento(
+                      empresaId: widget.empresaId,
+                      tipo: 'proveedor',
+                      entidadId: widget.existing!.id,
+                      docKey: key,
+                      userId: widget.userId,
+                      bytes: bytes,
+                      nombre: name,
+                      contentType: ext == 'pdf'
+                          ? 'application/pdf'
+                          : 'image/$ext',
+                    );
+                if (mounted) {
+                  setState(
+                    () => _documentos = {..._documentos, key: actualizado},
+                  );
+                }
+              }
+            : null,
+        onWebUpload: (bytes, name) async {
+          final ext = name.toLowerCase().split('.').last;
+          final ct = ext == 'pdf' ? 'application/pdf' : 'image/$ext';
+          final doc = await widget.svc.subirBytes(
+            bytes: bytes,
+            empresaId: widget.empresaId,
+            carpeta: 'proveedores',
+            nombre: '${_nitCtrl.text}_${kDocProveedorLabels[key] ?? key}_$name',
+            contentType: ct,
+          );
+          if (!mounted || !context.mounted) return;
+          DateTime? vigencia;
+          if (documentoRequiereVigencia(key)) {
+            vigencia = await _solicitarVigenciaDespuesDeCargar(
+              context,
+              docKey: key,
+              labels: kDocProveedorLabels,
+            );
+          }
+          if (!mounted) return;
+          // Registrar quién subió el doc y marcarlo pendiente de revisión.
+          final docFinal = prepararDocumentoPendienteCalidad(
+            doc,
+            subidoPor: widget.userId,
+            fechaVencimiento: vigencia == null
+                ? null
+                : Timestamp.fromDate(vigencia),
+          );
+          setState(() => _documentos = {..._documentos, key: docFinal});
+          // Auto-guardar en Firestore inmediatamente para que
+          // Revisión de Calidad lo vea sin tener que pulsar Guardar
+          if (!isNew) {
+            await widget.svc.actualizarDocProveedor(
+              proveedorId: widget.existing!.id,
+              docKey: key,
+              doc: docFinal,
+            );
+            if (_esDocumentoCorreccion(key)) {
+              await _enviarCorreccionARevision(docFinal);
+            }
+          }
+        },
       ),
     );
   }
@@ -14301,6 +14336,33 @@ _ConsultaDocEstado _estadoDocumentoConsulta(
   );
 }
 
+FichaVinculada _fichaVinculada(
+  BuildContext context,
+  FichaTecnicaDoc ficha, {
+  required String titulo,
+  required String tooltip,
+  required VoidCallback? onAbrirEntidad,
+  required _AbrirEnlaceConsulta onVerFicha,
+}) {
+  final doc = documentoVisibleFichaTecnica(ficha);
+  final estado = _estadoDocumentoConsulta('fichaTecnica', doc);
+  return FichaVinculada(
+    titulo: titulo,
+    detalle: [
+      ficha.marcaNombre.trim().isEmpty ? 'Sin marca' : ficha.marcaNombre,
+      if (ficha.presentacion.trim().isNotEmpty) ficha.presentacion,
+    ].join(' · '),
+    estado: estado.label,
+    color: estado.color,
+    tooltipEntidad: tooltip,
+    onAbrirEntidad: onAbrirEntidad,
+    onVerFicha: () => onVerFicha(id: ficha.id, nombre: ficha.productoNombre),
+    onVerDocumento: doc?.tieneDoc == true
+        ? () => _abrirUrl(context, doc!.url)
+        : null,
+  );
+}
+
 Widget _consultaDocumentoChip(
   String key,
   String label,
@@ -14497,6 +14559,32 @@ class _ConsultasOverviewCounts {
   }
 }
 
+/// Registro al que se salta desde otra pestaña de Consultas.
+class _ConsultaEnlace {
+  final int tab;
+  final String id;
+  final String nombre;
+
+  /// Distingue saltos sucesivos para reconstruir la pestaña de destino.
+  final int serie;
+
+  const _ConsultaEnlace({
+    required this.tab,
+    required this.id,
+    required this.nombre,
+    required this.serie,
+  });
+}
+
+typedef _AbrirEnlaceConsulta =
+    void Function({required String id, required String nombre});
+
+void _avisarEnlaceNoEncontrado(BuildContext context, String mensaje) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(mensaje), backgroundColor: const Color(0xFFB45309)),
+  );
+}
+
 class _ConsultasScreen extends StatefulWidget {
   final String empresaId;
   final ComprasService svc;
@@ -14562,6 +14650,13 @@ class _ConsultasScreenState extends State<_ConsultasScreen>
   late final Future<_ConsultasOverviewCounts> _overviewFuture;
   int _selectedTabIndex = 0;
 
+  static const int _tabProveedores = 0;
+  static const int _tabProductos = 1;
+  static const int _tabFichas = 4;
+
+  _ConsultaEnlace? _enlace;
+  int _serieEnlace = 0;
+
   bool get _isDesktop => MediaQuery.of(context).size.width >= 1180;
   _ConsultaTabMeta get _activeTab => _tabs[_selectedTabIndex];
 
@@ -14576,14 +14671,47 @@ class _ConsultasScreenState extends State<_ConsultasScreen>
   void _handleTabChange() {
     if (!mounted || _tabCtrl.indexIsChanging) return;
     if (_selectedTabIndex == _tabCtrl.index) return;
-    setState(() => _selectedTabIndex = _tabCtrl.index);
+    setState(() => _seleccionarTab(_tabCtrl.index));
+  }
+
+  void _seleccionarTab(int index) {
+    _selectedTabIndex = index;
+    // Al cambiar de pestaña a mano se vuelve a la consulta completa.
+    if (_enlace != null && _enlace!.tab != index) _enlace = null;
   }
 
   void _changeTab(int index) {
     if (_selectedTabIndex == index) return;
-    setState(() => _selectedTabIndex = index);
+    setState(() => _seleccionarTab(index));
     _tabCtrl.animateTo(index);
   }
+
+  void _abrirEnlace(int tab, {required String id, required String nombre}) {
+    setState(() {
+      _enlace = _ConsultaEnlace(
+        tab: tab,
+        id: id,
+        nombre: nombre,
+        serie: ++_serieEnlace,
+      );
+      _selectedTabIndex = tab;
+    });
+    _tabCtrl.animateTo(tab);
+  }
+
+  void _abrirProveedor({required String id, required String nombre}) =>
+      _abrirEnlace(_tabProveedores, id: id, nombre: nombre);
+
+  void _abrirProducto({required String id, required String nombre}) =>
+      _abrirEnlace(_tabProductos, id: id, nombre: nombre);
+
+  void _abrirFicha({required String id, required String nombre}) =>
+      _abrirEnlace(_tabFichas, id: id, nombre: nombre);
+
+  _ConsultaEnlace? _enlaceDe(int tab) => _enlace?.tab == tab ? _enlace : null;
+
+  Key _llaveTab(int tab) =>
+      ValueKey('consulta-$tab-${_enlaceDe(tab)?.serie ?? 0}');
 
   Future<_ConsultasOverviewCounts> _loadOverviewCounts() async {
     final db = FirebaseFirestore.instance;
@@ -14623,14 +14751,22 @@ class _ConsultasScreenState extends State<_ConsultasScreen>
   List<Widget> _buildTabViews() {
     return [
       _ConsultaProveedoresTab(
+        key: _llaveTab(_tabProveedores),
         empresaId: widget.empresaId,
         svc: widget.svc,
         canExport: widget.canExport,
+        enlace: _enlaceDe(_tabProveedores),
+        onAbrirProducto: _abrirProducto,
+        onAbrirFicha: _abrirFicha,
       ),
       _ConsultaProductosTab(
+        key: _llaveTab(_tabProductos),
         empresaId: widget.empresaId,
         svc: widget.svc,
         canExport: widget.canExport,
+        enlace: _enlaceDe(_tabProductos),
+        onAbrirProveedor: _abrirProveedor,
+        onAbrirFicha: _abrirFicha,
       ),
       _ConsultaMarcasTab(
         empresaId: widget.empresaId,
@@ -14643,8 +14779,12 @@ class _ConsultasScreenState extends State<_ConsultasScreen>
         canExport: widget.canExport,
       ),
       _ConsultaFichasTab(
+        key: _llaveTab(_tabFichas),
         empresaId: widget.empresaId,
         svc: widget.svc,
+        enlace: _enlaceDe(_tabFichas),
+        onAbrirProveedor: _abrirProveedor,
+        onAbrirProducto: _abrirProducto,
         esAdmin: widget.esAdmin,
         canExport: widget.canExport,
         userId: widget.userId,
@@ -15244,7 +15384,14 @@ class _ConsultaProveedoresTab extends StatefulWidget {
   final String empresaId;
   final ComprasService svc;
   final bool canExport;
+  final _ConsultaEnlace? enlace;
+  final _AbrirEnlaceConsulta onAbrirProducto;
+  final _AbrirEnlaceConsulta onAbrirFicha;
   const _ConsultaProveedoresTab({
+    super.key,
+    this.enlace,
+    required this.onAbrirProducto,
+    required this.onAbrirFicha,
     required this.empresaId,
     required this.svc,
     this.canExport = false,
@@ -15259,6 +15406,19 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
   List<ProveedorDoc>? _todos;
   bool _loading = false;
   bool _exportando = false;
+  Map<String, List<FichaTecnicaDoc>> _fichasPorProveedor = {};
+  bool _fichasNoDisponibles = false;
+
+  /// Proveedor abierto desde un enlace; se limpia al usar el buscador.
+  String? _enlazadoId;
+
+  bool _coincide(ProveedorDoc p, String q) {
+    if (_enlazadoId != null) return p.id == _enlazadoId;
+    return q.isEmpty ||
+        p.razonSocial.toLowerCase().contains(q) ||
+        p.nit.contains(q) ||
+        p.ciudad.toLowerCase().contains(q);
+  }
 
   @override
   void initState() {
@@ -15278,18 +15438,52 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
       _todos = null;
     });
     try {
+      // Sin las fichas, el expediente del proveedor se sigue consultando.
+      final fichasFuture = widget.svc
+          .getFichasTecnicas(widget.empresaId)
+          .then<List<FichaTecnicaDoc>?>((fichas) => fichas)
+          .catchError((_) => null);
       final snap = await FirebaseFirestore.instance
           .collection('TBL_COMPRAS_PROVEEDORES')
           .where('empresaId', isEqualTo: widget.empresaId)
           .get();
+      final fichas = await fichasFuture;
       if (!mounted) return;
       final lista =
           snap.docs.map((d) => ProveedorDoc.fromMap(d.id, d.data())).toList()
             ..sort((a, b) => a.razonSocial.compareTo(b.razonSocial));
+      final visibles = (fichas ?? const <FichaTecnicaDoc>[])
+          .where(fichaTecnicaVisibleEnConsultas)
+          .toList();
+      final enlace = widget.enlace;
+      final enlazado = enlace == null
+          ? null
+          : buscarProveedorEnlazado(
+              lista,
+              id: enlace.id,
+              nombre: enlace.nombre,
+            );
       setState(() {
         _todos = lista;
+        _fichasNoDisponibles = fichas == null;
+        _fichasPorProveedor = {
+          for (final p in lista)
+            p.id: fichasTecnicasDelProveedor(
+              visibles,
+              proveedorId: p.id,
+              nit: p.nit,
+            ),
+        };
+        _enlazadoId = enlazado?.id;
+        if (enlazado != null) _searchCtrl.text = enlazado.razonSocial;
         _loading = false;
       });
+      if (enlace != null && enlazado == null) {
+        _avisarEnlaceNoEncontrado(
+          context,
+          'No se encontró el proveedor ${enlace.nombre} en el catálogo.',
+        );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -15305,15 +15499,7 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
     setState(() => _exportando = true);
     try {
       final q = _searchCtrl.text.toLowerCase();
-      final exportados = _todos!
-          .where(
-            (p) =>
-                q.isEmpty ||
-                p.razonSocial.toLowerCase().contains(q) ||
-                p.nit.contains(q) ||
-                p.ciudad.toLowerCase().contains(q),
-          )
-          .toList();
+      final exportados = _todos!.where((p) => _coincide(p, q)).toList();
       final docKeys = kDocProveedorLabels.keys.toList();
       final columnas = [
         'NIT',
@@ -15325,7 +15511,9 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
         'Ciudad',
         'Es Local',
         'Pequeño productor agropecuario',
+        'Transporte externo',
         'Categorías',
+        'Fichas técnicas',
         ...docKeys.expand(
           (k) => [
             '${kDocProveedorLabels[k]} · Estado',
@@ -15349,13 +15537,25 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
               p.ciudad,
               p.esLocal ? 'Sí' : 'No',
               p.esPequenoProductor ? 'Sí' : 'No',
+              p.transporteExterno ? 'Sí' : 'No',
               p.categorias.join(', '),
+              _fichasNoDisponibles
+                  ? 'No disponible'
+                  : '${_fichasPorProveedor[p.id]?.length ?? 0}',
               ...docKeys.expand((k) {
                 final doc = p.documentos[k];
+                // Documentos que no se piden a este proveedor: los propios del
+                // transporte si es externo, o la certificación si no lo es.
+                if (!p.aplicaDocumento(k) &&
+                    !kDocProveedorOcultos.contains(k)) {
+                  return const ['No aplica', '—', '—', '—', '—', '—'];
+                }
                 final estado = _estadoDocumentoConsulta(
                   k,
                   doc,
-                  requerido: kDocumentosProveedorObligatorios.contains(k),
+                  requerido: documentosObligatoriosProveedor(
+                    transporteExterno: p.transporteExterno,
+                  ).contains(k),
                 );
                 return [
                   estado.label,
@@ -15399,15 +15599,7 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
   @override
   Widget build(BuildContext context) {
     final q = _searchCtrl.text.toLowerCase();
-    final lista = (_todos ?? [])
-        .where(
-          (p) =>
-              q.isEmpty ||
-              p.razonSocial.toLowerCase().contains(q) ||
-              p.nit.contains(q) ||
-              p.ciudad.toLowerCase().contains(q),
-        )
-        .toList();
+    final lista = (_todos ?? []).where((p) => _coincide(p, q)).toList();
 
     return Column(
       children: [
@@ -15415,7 +15607,7 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
           _ConsultasToolbar(
             searchCtrl: _searchCtrl,
             hint: 'Buscar por nombre, NIT o ciudad...',
-            onSearchChanged: () => setState(() {}),
+            onSearchChanged: () => setState(() => _enlazadoId = null),
             total: lista.length,
             exportando: _exportando,
             onExportar: _exportar,
@@ -15436,25 +15628,43 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
                   itemCount: lista.length,
                   itemBuilder: (_, i) {
                     final p = lista[i];
-                    final docsSubidos = kDocProveedorLabels.keys
+                    final docsAplicables = kDocProveedorLabels.keys
+                        .where(p.aplicaDocumento)
+                        .toList();
+                    final docsSubidos = docsAplicables
                         .where((k) => p.documentos[k]?.tieneDoc == true)
                         .length;
-                    final totalDocs = kDocProveedorLabels.length;
-                    final requeridosCompletos = kDocumentosProveedorObligatorios
-                        .every(
-                          (key) =>
-                              _estadoDocumentoConsulta(
-                                key,
-                                p.documentos[key],
-                              ).label ==
-                              'Completo',
-                        );
+                    final totalDocs = docsAplicables.length;
+                    // Los soportes históricos se muestran solo si existen.
+                    final docsVisibles = [
+                      ...docsAplicables,
+                      ...kDocProveedorOcultos.where(
+                        (k) =>
+                            kDocProveedorLabels.containsKey(k) &&
+                            p.documentos[k]?.tieneDoc == true,
+                      ),
+                    ];
+                    final obligatorios = documentosObligatoriosProveedor(
+                      transporteExterno: p.transporteExterno,
+                    );
+                    final fichas =
+                        _fichasPorProveedor[p.id] ?? const <FichaTecnicaDoc>[];
+                    final requeridosCompletos = obligatorios.every(
+                      (key) =>
+                          _estadoDocumentoConsulta(
+                            key,
+                            p.documentos[key],
+                          ).label ==
+                          'Completo',
+                    );
                     return Card(
+                      key: ValueKey(p.id),
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: ExpansionTile(
+                        initiallyExpanded: p.id == _enlazadoId,
                         tilePadding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 4,
@@ -15474,7 +15684,14 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
                           ),
                         ),
                         subtitle: Text(
-                          'NIT: ${p.nit}  •  ${p.ciudad}',
+                          [
+                            'NIT: ${p.nit}',
+                            if (p.ciudad.isNotEmpty) p.ciudad,
+                            if (!_fichasNoDisponibles)
+                              fichas.length == 1
+                                  ? '1 ficha técnica'
+                                  : '${fichas.length} fichas técnicas',
+                          ].join('  •  '),
                           style: const TextStyle(
                             fontFamily: _kFont,
                             fontSize: 12,
@@ -15546,6 +15763,13 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
                             'Pequeño productor agropecuario',
                             p.esPequenoProductor ? 'Sí' : 'No',
                           ),
+                          _InfoRow(
+                            Icons.local_shipping_outlined,
+                            'Transporte',
+                            p.transporteExterno
+                                ? 'Externo contratado'
+                                : 'Propio',
+                          ),
                           if (p.categorias.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             Wrap(
@@ -15566,14 +15790,13 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          ...kDocProveedorLabels.entries.map((e) {
-                            final doc = p.documentos[e.key];
+                          ...docsVisibles.map((key) {
+                            final doc = p.documentos[key];
                             final tiene = doc?.tieneDoc == true;
                             final estado = _estadoDocumentoConsulta(
-                              e.key,
+                              key,
                               doc,
-                              requerido: kDocumentosProveedorObligatorios
-                                  .contains(e.key),
+                              requerido: obligatorios.contains(key),
                             );
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 4),
@@ -15587,7 +15810,7 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      e.value,
+                                      kDocProveedorLabels[key] ?? key,
                                       style: TextStyle(
                                         fontFamily: _kFont,
                                         fontSize: 12,
@@ -15621,6 +15844,27 @@ class _ConsultaProveedoresTabState extends State<_ConsultaProveedoresTab> {
                               ),
                             );
                           }),
+                          const SizedBox(height: 10),
+                          FichasVinculadasSection(
+                            titulo: 'Fichas técnicas de sus productos',
+                            mensajeVacio: _fichasNoDisponibles
+                                ? 'No se pudieron cargar las fichas técnicas. Vuelve a abrir la consulta.'
+                                : 'Este proveedor aún no tiene fichas técnicas cargadas.',
+                            fichas: [
+                              for (final f in fichas)
+                                _fichaVinculada(
+                                  context,
+                                  f,
+                                  titulo: f.productoNombre,
+                                  tooltip: 'Ver producto',
+                                  onAbrirEntidad: () => widget.onAbrirProducto(
+                                    id: f.productoId,
+                                    nombre: f.productoNombre,
+                                  ),
+                                  onVerFicha: widget.onAbrirFicha,
+                                ),
+                            ],
+                          ),
                         ],
                       ),
                     );
@@ -15639,7 +15883,14 @@ class _ConsultaProductosTab extends StatefulWidget {
   final String empresaId;
   final ComprasService svc;
   final bool canExport;
+  final _ConsultaEnlace? enlace;
+  final _AbrirEnlaceConsulta onAbrirProveedor;
+  final _AbrirEnlaceConsulta onAbrirFicha;
   const _ConsultaProductosTab({
+    super.key,
+    this.enlace,
+    required this.onAbrirProveedor,
+    required this.onAbrirFicha,
     required this.empresaId,
     required this.svc,
     this.canExport = false,
@@ -15655,6 +15906,9 @@ class _ConsultaProductosTabState extends State<_ConsultaProductosTab> {
   List<FichaTecnicaDoc> _fichasTecnicas = [];
   bool _loading = false;
   bool _exportando = false;
+
+  /// Producto abierto desde un enlace; se limpia al usar el buscador.
+  String? _enlazadoId;
 
   @override
   void initState() {
@@ -15701,8 +15955,14 @@ class _ConsultaProductosTabState extends State<_ConsultaProductosTab> {
                   ? proveedor
                   : a.marcaNombre.compareTo(b.marcaNombre);
             });
+      final enlace = widget.enlace;
+      final enlazado = enlace == null
+          ? null
+          : buscarProductoEnlazado(lista, id: enlace.id, nombre: enlace.nombre);
       setState(() {
         _todos = lista;
+        _enlazadoId = enlazado?.id;
+        if (enlazado != null) _searchCtrl.text = enlazado.nombre;
         _marcasPorId = {
           for (final doc in marcasSnap.docs)
             doc.id: MarcaDoc.fromMap(doc.id, doc.data()),
@@ -15710,6 +15970,12 @@ class _ConsultaProductosTabState extends State<_ConsultaProductosTab> {
         _fichasTecnicas = fichas;
         _loading = false;
       });
+      if (enlace != null && enlazado == null) {
+        _avisarEnlaceNoEncontrado(
+          context,
+          'No se encontró el producto ${enlace.nombre} en el catálogo.',
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -15744,6 +16010,7 @@ class _ConsultaProductosTabState extends State<_ConsultaProductosTab> {
       );
 
   bool _coincideProducto(ProductoDoc producto, String consulta) {
+    if (_enlazadoId != null) return producto.id == _enlazadoId;
     if (consulta.isEmpty) return true;
     return producto.nombre.toLowerCase().contains(consulta) ||
         producto.codigo.toLowerCase().contains(consulta) ||
@@ -15919,7 +16186,7 @@ class _ConsultaProductosTabState extends State<_ConsultaProductosTab> {
           _ConsultasToolbar(
             searchCtrl: _searchCtrl,
             hint: 'Buscar producto, código, categoría, marca o proveedor...',
-            onSearchChanged: () => setState(() {}),
+            onSearchChanged: () => setState(() => _enlazadoId = null),
             total: lista.length,
             exportando: _exportando,
             onExportar: _exportar,
@@ -15969,11 +16236,13 @@ class _ConsultaProductosTabState extends State<_ConsultaProductosTab> {
                       EstadoFichaMarca.sinFicha => kComprasRed,
                     };
                     return Card(
+                      key: ValueKey(p.id),
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: ExpansionTile(
+                        initiallyExpanded: p.id == _enlazadoId,
                         tilePadding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 4,
@@ -16027,115 +16296,31 @@ class _ConsultaProductosTabState extends State<_ConsultaProductosTab> {
                             p.esPerecedero ? 'Sí' : 'No',
                           ),
                           const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.description_outlined,
-                                size: 16,
-                                color: kComprasPrimary,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Fichas técnicas por proveedor (${fichasProducto.length})',
-                                style: const TextStyle(
-                                  fontFamily: _kFont,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: kComprasPrimary,
+                          FichasVinculadasSection(
+                            titulo: 'Fichas técnicas por proveedor',
+                            mensajeVacio:
+                                'No hay fichas técnicas asociadas a este producto.',
+                            fichas: [
+                              for (final f in fichasProducto)
+                                _fichaVinculada(
+                                  context,
+                                  f,
+                                  titulo: f.proveedorNombre.trim().isEmpty
+                                      ? 'Proveedor sin nombre'
+                                      : f.proveedorNombre,
+                                  tooltip: 'Ver proveedor',
+                                  onAbrirEntidad:
+                                      f.proveedorId.trim().isEmpty &&
+                                          f.proveedorNombre.trim().isEmpty
+                                      ? null
+                                      : () => widget.onAbrirProveedor(
+                                          id: f.proveedorId,
+                                          nombre: f.proveedorNombre,
+                                        ),
+                                  onVerFicha: widget.onAbrirFicha,
                                 ),
-                              ),
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          if (fichasProducto.isEmpty)
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: const Color(0xFFE2E8F0),
-                                ),
-                              ),
-                              child: const Text(
-                                'No hay fichas técnicas asociadas a este producto.',
-                                style: TextStyle(
-                                  fontFamily: _kFont,
-                                  fontSize: 11,
-                                  color: Colors.black45,
-                                ),
-                              ),
-                            )
-                          else
-                            ...fichasProducto.map((ficha) {
-                              final doc = documentoVisibleFichaTecnica(ficha);
-                              final estado = _estadoDocumentoConsulta(
-                                'fichaTecnica',
-                                doc,
-                              );
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: estado.color.withValues(alpha: 0.06),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: estado.color.withValues(alpha: 0.25),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            ficha.proveedorNombre.isEmpty
-                                                ? 'Proveedor sin nombre'
-                                                : ficha.proveedorNombre,
-                                            style: const TextStyle(
-                                              fontFamily: _kFont,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          Text(
-                                            ficha.marcaNombre.isEmpty
-                                                ? 'Marca sin identificar'
-                                                : ficha.marcaNombre,
-                                            style: const TextStyle(
-                                              fontFamily: _kFont,
-                                              fontSize: 11,
-                                              color: Colors.black54,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    _ConsultaLegendChip(
-                                      color: estado.color,
-                                      label: estado.label,
-                                    ),
-                                    if (doc?.tieneDoc == true)
-                                      IconButton(
-                                        onPressed: () =>
-                                            _abrirUrl(context, doc!.url),
-                                        icon: const Icon(
-                                          Icons.open_in_new,
-                                          size: 16,
-                                        ),
-                                        tooltip: 'Ver ficha técnica',
-                                        color: kComprasPrimary,
-                                      ),
-                                  ],
-                                ),
-                              );
-                            }),
                           if (p.marcas.isNotEmpty) ...[
                             const SizedBox(height: 6),
                             const Text(
@@ -17800,7 +17985,14 @@ class _ConsultaFichasTab extends StatefulWidget {
   final bool canExport;
   final String userId;
   final bool puedeEliminarPropias;
+  final _ConsultaEnlace? enlace;
+  final _AbrirEnlaceConsulta onAbrirProveedor;
+  final _AbrirEnlaceConsulta onAbrirProducto;
   const _ConsultaFichasTab({
+    super.key,
+    this.enlace,
+    required this.onAbrirProveedor,
+    required this.onAbrirProducto,
     required this.empresaId,
     required this.svc,
     this.esAdmin = false,
@@ -17817,6 +18009,13 @@ class _ConsultaFichasTabState extends State<_ConsultaFichasTab> {
   List<FichaTecnicaDoc>? _todos;
   bool _loading = false;
   bool _exportando = false;
+
+  /// Ficha abierta desde un enlace; se limpia al usar el buscador.
+  String? _enlazadoId;
+
+  bool _coincide(FichaTecnicaDoc ficha, String q) => _enlazadoId != null
+      ? ficha.id == _enlazadoId
+      : fichaTecnicaCoincideBusqueda(ficha, q);
 
   @override
   void initState() {
@@ -17898,10 +18097,20 @@ class _ConsultaFichasTabState extends State<_ConsultaFichasTab> {
           return fb.compareTo(fa);
         });
       if (!mounted) return;
+      final enlace = widget.enlace;
+      final hallada = enlace != null && filtradas.any((f) => f.id == enlace.id);
       setState(() {
         _todos = filtradas;
+        _enlazadoId = hallada ? enlace.id : null;
+        if (hallada) _searchCtrl.text = enlace.nombre;
         _loading = false;
       });
+      if (enlace != null && !hallada) {
+        _avisarEnlaceNoEncontrado(
+          context,
+          'La ficha técnica de ${enlace.nombre} ya no está disponible.',
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -17934,9 +18143,7 @@ class _ConsultaFichasTabState extends State<_ConsultaFichasTab> {
         'Versiones en Historial',
       ];
       final q = _searchCtrl.text;
-      final lista = _todos!
-          .where((ficha) => fichaTecnicaCoincideBusqueda(ficha, q))
-          .toList();
+      final lista = _todos!.where((ficha) => _coincide(ficha, q)).toList();
       final filas = lista.map((f) {
         final doc = documentoVisibleFichaTecnica(f);
         String estado = '—';
@@ -18003,18 +18210,15 @@ class _ConsultaFichasTabState extends State<_ConsultaFichasTab> {
   Widget build(BuildContext context) {
     final q = _searchCtrl.text;
     // Ordenar por fecha de última actualización de la ficha (más reciente primero)
-    final lista =
-        (_todos ?? [])
-            .where((ficha) => fichaTecnicaCoincideBusqueda(ficha, q))
-            .toList()
-          ..sort((a, b) {
-            final fa = a.documentoActual?.fechaSubida;
-            final fb = b.documentoActual?.fechaSubida;
-            if (fa == null && fb == null) return 0;
-            if (fa == null) return 1;
-            if (fb == null) return -1;
-            return fb.compareTo(fa);
-          });
+    final lista = (_todos ?? []).where((ficha) => _coincide(ficha, q)).toList()
+      ..sort((a, b) {
+        final fa = a.documentoActual?.fechaSubida;
+        final fb = b.documentoActual?.fechaSubida;
+        if (fa == null && fb == null) return 0;
+        if (fa == null) return 1;
+        if (fb == null) return -1;
+        return fb.compareTo(fa);
+      });
 
     // Últimas actualizadas (fichas con doc cargado ordenadas por fecha, top 5)
     final ultimasActualizadas =
@@ -18037,7 +18241,7 @@ class _ConsultaFichasTabState extends State<_ConsultaFichasTab> {
           _ConsultasToolbar(
             searchCtrl: _searchCtrl,
             hint: 'Buscar por producto, marca o proveedor...',
-            onSearchChanged: () => setState(() {}),
+            onSearchChanged: () => setState(() => _enlazadoId = null),
             total: lista.length,
             exportando: _exportando,
             onExportar: _exportar,
@@ -18172,11 +18376,13 @@ class _ConsultaFichasTabState extends State<_ConsultaFichasTab> {
                       }
                     }
                     return Card(
+                      key: ValueKey(f.id),
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: ExpansionTile(
+                        initiallyExpanded: f.id == _enlazadoId,
                         tilePadding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 4,
@@ -18278,6 +18484,42 @@ class _ConsultaFichasTabState extends State<_ConsultaFichasTab> {
                           ],
                         ),
                         children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  if (f.proveedorId.trim().isNotEmpty ||
+                                      f.proveedorNombre.trim().isNotEmpty)
+                                    OutlinedButton.icon(
+                                      onPressed: () => widget.onAbrirProveedor(
+                                        id: f.proveedorId,
+                                        nombre: f.proveedorNombre,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.business,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Ver proveedor'),
+                                    ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => widget.onAbrirProducto(
+                                      id: f.productoId,
+                                      nombre: f.productoNombre,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.inventory_2_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Ver producto'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                           if (doc != null && doc.tieneDoc) ...[
                             _InfoRow(Icons.link, 'Documento actual', ''),
                             Row(
@@ -20058,7 +20300,7 @@ class _CalidadScreenState extends State<_CalidadScreen> {
   }) {
     return proveedor.documentos.entries.any(
       (entry) =>
-          !kDocProveedorOcultos.contains(entry.key) &&
+          proveedor.aplicaDocumento(entry.key) &&
           (showRejectedOnly
               ? _docRechazadoVisible(entry.value)
               : _docPendiente(entry.value)),
@@ -20842,11 +21084,19 @@ class _ResumenDocumental {
       // Requeridos: motor de reglas por categoría; si la empresa aún no lo
       // configura, al menos los obligatorios de siempre (RUT y Cámara).
       final reqKeys = (engine != null && !engine.isEmpty)
-          ? engine.docsProveedor(p.categorias).map((r) => r.keyApp).toList()
-          : List<String>.of(kDocumentosProveedorObligatorios);
+          ? engine
+                .docsProveedor(
+                  p.categorias,
+                  transporteExterno: p.transporteExterno,
+                )
+                .map((r) => r.keyApp)
+                .toList()
+          : documentosObligatoriosProveedor(
+              transporteExterno: p.transporteExterno,
+            );
       final faltan = <String>[];
       for (final key in reqKeys) {
-        if (kDocProveedorOcultos.contains(key)) continue;
+        if (!p.aplicaDocumento(key)) continue;
         if (p.documentos[key]?.tieneDoc != true) {
           faltan.add(kDocProveedorLabels[key] ?? key);
         }
@@ -20857,7 +21107,7 @@ class _ResumenDocumental {
       }
 
       for (final e in p.documentos.entries) {
-        if (kDocProveedorOcultos.contains(e.key)) continue;
+        if (!p.aplicaDocumento(e.key)) continue;
         final d = e.value;
         if (!d.tieneDoc) continue;
         final etiqueta =
@@ -21755,7 +22005,7 @@ class _AprobadosAdminTab extends StatelessWidget {
               .where(
                 (p) => p.documentos.entries.any(
                   (e) =>
-                      !kDocProveedorOcultos.contains(e.key) &&
+                      p.aplicaDocumento(e.key) &&
                       e.value.aprobado &&
                       e.value.tieneDoc,
                 ),
@@ -21777,7 +22027,7 @@ class _AprobadosAdminTab extends StatelessWidget {
                   subtitulo: 'NIT ${p.nit}',
                   filas: [
                     for (final e in p.documentos.entries)
-                      if (!kDocProveedorOcultos.contains(e.key) &&
+                      if (p.aplicaDocumento(e.key) &&
                           e.value.aprobado &&
                           e.value.tieneDoc)
                         _AprobadoFila(
@@ -24523,7 +24773,10 @@ class _ProveedorCalidadCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final engine = reqEngine;
     final requeridos = (engine != null && !engine.isEmpty)
-        ? engine.docsProveedor(proveedor.categorias)
+        ? engine.docsProveedor(
+            proveedor.categorias,
+            transporteExterno: proveedor.transporteExterno,
+          )
         : <ReqDocAplic>[];
 
     // Docs subidos no en la lista de requeridos
@@ -24533,7 +24786,7 @@ class _ProveedorCalidadCard extends StatelessWidget {
           (e) =>
               _matchesDocFilter(e.value) &&
               !keysRequeridos.contains(e.key) &&
-              !kDocProveedorOcultos.contains(e.key),
+              proveedor.aplicaDocumento(e.key),
         )
         .toList();
 
@@ -24545,7 +24798,7 @@ class _ProveedorCalidadCard extends StatelessWidget {
     final rechazadosCount = proveedor.documentos.entries
         .where(
           (entry) =>
-              !kDocProveedorOcultos.contains(entry.key) &&
+              proveedor.aplicaDocumento(entry.key) &&
               _matchesDocFilter(entry.value),
         )
         .length;

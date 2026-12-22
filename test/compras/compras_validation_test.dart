@@ -40,6 +40,106 @@ void main() {
     expect(engine.docsProveedor(['Servicios']), isEmpty);
   });
 
+  group('contratación de transporte externo', () {
+    final vigencia = Timestamp.fromDate(DateTime(2027, 7, 28));
+    final basicos = {
+      kDocRut: DocAdjunto(
+        url: 'https://example.test/rut.pdf',
+        fechaVencimiento: vigencia,
+      ),
+      kDocCertExistencia: DocAdjunto(
+        url: 'https://example.test/camara.pdf',
+        fechaVencimiento: vigencia,
+      ),
+    };
+
+    test('la certificación reemplaza solo los documentos del transporte', () {
+      List<String> aplican(bool externo) => kDocProveedorLabels.keys
+          .where((k) => documentoProveedorAplica(k, transporteExterno: externo))
+          .toList();
+      expect(aplican(false), [
+        'rut',
+        'camaraComercio',
+        'actaIvcPlanta',
+        'actaIvcVehiculo',
+        'examenMedico',
+        'cursoManipulacion',
+      ]);
+      expect(aplican(true), [
+        'rut',
+        'camaraComercio',
+        'actaIvcPlanta',
+        kDocCertTransporteExterno,
+      ]);
+    });
+
+    test('la matriz pide la certificación y retira vehículo y conductor', () {
+      final engine = ReqEngine([
+        for (final key in ['rut', 'actaIvcVehiculo', 'cursoManipulacion'])
+          ReqDocumentoDoc.fromMap(key, {
+            'empresaId': 'E1',
+            'nivel': 'PROVEEDOR',
+            'categoriaApp': 'Todas',
+            'origen': 'AMBOS',
+            'etapa': 'INICIAL',
+            'documentoRequerido': key,
+            'keyApp': key,
+            'obligatorio': 'SI',
+            'activo': true,
+          }),
+      ]);
+      expect(engine.docsProveedor(const ['Frutas']).map((d) => d.keyApp), [
+        'rut',
+        'actaIvcVehiculo',
+        'cursoManipulacion',
+      ]);
+      final externo = engine.docsProveedor(const [
+        'Frutas',
+      ], transporteExterno: true);
+      expect(externo.map((d) => d.keyApp), ['rut', kDocCertTransporteExterno]);
+      expect(externo.last.esMandatorio, isTrue);
+    });
+
+    test('exige la certificación, sin pedirle fecha de vigencia', () {
+      expect(
+        resumenPendientesDocumentalesProveedor(
+          basicos,
+          transporteExterno: true,
+        ),
+        contains('Certificación de transporte externo'),
+      );
+      expect(
+        resumenPendientesDocumentalesProveedor({
+          ...basicos,
+          kDocCertTransporteExterno: const DocAdjunto(
+            url: 'https://example.test/cert.pdf',
+          ),
+          // Cargado antes de contratar el transporte: se conserva sin exigirse.
+          'actaIvcVehiculo': const DocAdjunto(
+            url: 'https://example.test/vehiculo.pdf',
+          ),
+        }, transporteExterno: true),
+        isNull,
+      );
+    });
+
+    test('se guarda y se lee; los proveedores anteriores quedan en propio', () {
+      final mapa = {'empresaId': 'E1', 'nit': '1', 'razonSocial': 'P'};
+      final anterior = ProveedorDoc.fromMap('p1', mapa);
+      expect(anterior.transporteExterno, isFalse);
+      final externo = anterior.copyWith(transporteExterno: true);
+      expect(externo.toMap()['transporteExterno'], isTrue);
+      expect(externo.aplicaDocumento('examenMedico'), isFalse);
+      expect(
+        ProveedorDoc.fromMap('p1', {
+          ...mapa,
+          'transporteExterno': true,
+        }).transporteExterno,
+        isTrue,
+      );
+    });
+  });
+
   group('documentos obligatorios del proveedor', () {
     test('exige RUT y Cámara de Comercio', () {
       expect(

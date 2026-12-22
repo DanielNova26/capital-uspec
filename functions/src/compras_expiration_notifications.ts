@@ -13,6 +13,14 @@ const EXPIRING_DOCUMENT_KEYS = new Set([
   "cursoManipulacion",
 ]);
 
+// Con transporte externo contratado, los documentos propios del vehículo y del
+// conductor dejan de aplicar: no deben generar avisos de vencimiento.
+const OWN_TRANSPORT_DOCUMENT_KEYS = new Set([
+  "actaIvcVehiculo",
+  "examenMedico",
+  "cursoManipulacion",
+]);
+
 type JsonMap = Record<string, unknown>;
 
 interface ExpiringDocument {
@@ -162,6 +170,8 @@ function collectProviderDocuments(
 
     for (const [key, value] of Object.entries(documents)) {
       if (!EXPIRING_DOCUMENT_KEYS.has(key)) continue;
+      if (data.transporteExterno === true &&
+        OWN_TRANSPORT_DOCUMENT_KEYS.has(key)) continue;
       const document = documentData(value, fallbackUploader);
       if (!document) continue;
       result.push({
