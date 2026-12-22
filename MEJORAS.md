@@ -5,7 +5,8 @@
 - Por decisión del usuario se agregó «Servicios» a `kCategoriasCompras`. Aparece en proveedores, productos, filtros y la plantilla de Excel de todas las empresas. No hereda documentos de alimentos; siguen aplicando el RUT y la cámara de comercio.
 - En `EMPRESA_001` se asignó a Andinas de Servicios, Bios, Explosión Creativa, Fumigaciones 7 24 y Fumy Ecologi. Yazmin Villamil sigue sin categoría. Esto reemplaza ese pendiente de la entrada siguiente; el listado queda en 433 puntos.
 - Validación: 215 pruebas de Compras aprobadas, análisis sin incidencias en los archivos tocados y relectura de producción con 697 registros intactos.
-- **Pendiente:** publicar la Web y las versiones móviles para que la opción aparezca en pantalla. No se revisó visualmente en Web, Android ni iPhone.
+- Publicada la Web **2.8.62 (116)** el 22 dic 2026. Los cuatro archivos principales coinciden por SHA-256 con la compilación en ambos dominios. No se desplegaron funciones ni reglas.
+- **Pendiente:** distribuir las versiones móviles. No se revisó la pantalla de Compras con sesión en Web, Android ni iPhone.
 
 ## 2026-12-22 — Compras: datos y documentos de proveedores desde la carpeta de Drive (Claude)
 
