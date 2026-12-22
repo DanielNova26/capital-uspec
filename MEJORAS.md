@@ -7,8 +7,8 @@
 - No se copiaron los accesos (`TBL_COMPRAS_ROLES`) ni la única recepción de Capital: son propios de cada empresa.
 - La herramienta es `tool/copiar_compras_empresa.cjs`: vista previa por defecto, un solo commit y repetible. A diferencia de `adminSincronizarMaestros`, duplica los adjuntos de cada documento y llena vacíos de lo existente.
 - Validación: 7 pruebas de la herramienta, 443 de 443 archivos con el mismo SHA-256, sin referencias rotas ni códigos de marca repetidos, los demás registros previos de Alfa intactos y Capital sin cambios. No se revisó la pantalla con sesión de Alfa.
-- **Pendiente de Compras en Alfa:** El Gran Langostino y Jairo Mora Veloza están dos veces; un Langostino (`8350012116-8`) y Comercializadora Agro Y&K (`9020697008-5`) tienen un dígito de más en el NIT. No se corrigieron ni se unieron.
-- **Riesgo previo:** 24 documentos que Alfa recibió en octubre todavía apuntan a archivos de la carpeta de Capital; si Capital los elimina, Alfa los pierde.
+- Por decisión del usuario se corrigió después el NIT de dos proveedores de Alfa (un El Gran Langostino a `835001216-8` y Comercializadora Agro Y&K a `902069708-5`), y los 24 documentos que Alfa recibió en octubre con archivos de la carpeta de Capital pasaron a copias propias con el mismo SHA-256. Solo cambiaron `nit`, `path`, `url` y `updatedAt` en 10 registros. Los valores anteriores están en `outputs/support/alfa_nit_archivos_20261222-antes.json` (local).
+- **Pendiente de Compras en Alfa:** El Gran Langostino y Jairo Mora Veloza siguen dos veces; hay que decidir cuál registro queda. No se unieron.
 
 ## 2026-12-22 — Compras: transporte externo, enlaces en Consultas y documentos de transporte (Claude)
 
