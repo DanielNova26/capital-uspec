@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-22 — Compras: NIT de proveedores completados desde las planillas de pago (Claude)
+
+- Por decisión del usuario se guardó el NIT de 31 proveedores de `EMPRESA_001` y se agregó el dígito de verificación a otro. Salieron de los 461 Excel de planillas de la misma empresa, de los que solo se extrajeron nombre y NIT. Seis dígitos venían en las planillas de los proveedores sin NIT; los demás se calcularon con la fórmula de la DIAN.
+- Validación: escritura atómica, solo cambiaron `nit` y `updatedAt` en 32 registros, los otros 20 proveedores quedaron intactos y no hay NIT repetidos. Los valores anteriores están en `outputs/support/nit_proveedores_20261222-antes.json` (local).
+- **Reemplaza el pendiente de NIT de la entrada de carga desde ZIP:** quedan 4 sin NIT. Tres tienen candidato por confirmar porque el nombre no es idéntico y Redpez no aparece en las planillas.
+- **Para Tesorería:** 13 planillas históricas muestran los NIT corridos entre dos grupos de tres proveedores, y un NIT aparece con dos razones sociales. No se corrigieron ni se revisó a quién se pagó.
+
 ## 2026-12-22 — Compras: carga de proveedores y documentos desde ZIP en Capital USPEC (Claude)
 
 - Se cargaron en `EMPRESA_001` 45 proveedores, 97 marcas, 220 productos y 283 fichas técnicas, con 303 archivos en Storage. Cinco proveedores que ya existían recibieron solo fichas; sus registros no se modificaron. `marcaSeq` pasó de 11 a 108. No cambió ninguna otra empresa.
