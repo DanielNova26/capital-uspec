@@ -5,6 +5,12 @@ Proyecto: `integra360-94704` · Scopes solicitados: `gmail.readonly` y
 El usuario autorizó el 22 dic 2026 lectura, borradores y envío.
 Los textos van en inglés: el equipo de revisión de Google trabaja en inglés.
 
+**Estado (22 dic 2026):** la marca está verificada. Los dos permisos, la función
+«Productividad del correo electrónico» y la justificación están guardados en
+Google Auth Platform. Solo falta el video; la solicitud no se ha enviado. Hay un
+único cliente OAuth («To-Do – Correo»). La consola se abre con
+`desarrollo.software.it.2025@gmail.com`, la única persona con acceso al proyecto.
+
 ---
 
 ## 1. Justificación de los permisos
@@ -40,7 +46,9 @@ El texto para el formulario (máximo 1000 caracteres) está en
 
 Cuenta: el Gmail de desarrollo, por decisión del usuario (22 dic 2026). Antes de
 grabar, revisar que la bandeja no muestre información privada. Súbelo a YouTube
-como **no listado**, hablado o rotulado en inglés. Orden:
+como **no listado**, hablado o rotulado en inglés. Conviene grabar en la empresa
+`DEMO_EMPRESA_APP_REVIEW`: las demás tienen correspondencia real. La pantalla de
+«app no verificada» debe verse en el video. Orden:
 
 1. Entrar a To-Do y abrir **Admin › Correo › Conectar Gmail**.
 2. La **pantalla de consentimiento real**, en inglés, con el nombre "To-Do", los
