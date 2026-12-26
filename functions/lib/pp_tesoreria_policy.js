@@ -13,6 +13,8 @@ exports.claveFactura = claveFactura;
 exports.sumarCentavos = sumarCentavos;
 exports.seleccionarCuentas = seleccionarCuentas;
 exports.normalizarEmpresaExcel = normalizarEmpresaExcel;
+exports.proyectarCentros = proyectarCentros;
+exports.resolverCentro = resolverCentro;
 exports.digitoVerificacionNit = digitoVerificacionNit;
 exports.digitoTercero = digitoTercero;
 exports.tipoIdBanco = tipoIdBanco;
@@ -92,7 +94,7 @@ function gerenciaPresupuestoVigente(u, empresaId, config, rol) {
 exports.ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
     "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
     "prepararFirma", "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
-    "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut"];
+    "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto"];
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
 exports.TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];
 function permisoTesoreria(nivel, accion, operacionHabilitada = false, gerenciaAutorizada = false) {
@@ -151,6 +153,26 @@ function seleccionarCuentas(ids, cuentas, periodo) {
 }
 function normalizarEmpresaExcel(v) {
     return String(v ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
+}
+// ─── Centros de costo ────────────────────────────────────────────────────────
+// Mismo maestro de la empresa (TBL_CENTROS_COSTOS); Tesorería solo lo consulta.
+function proyectarCentros(docs) {
+    return docs.map((c) => {
+        const codigo = String(c.codigo ?? "").trim();
+        return { id: String(c.id), centroId: String(c.centroId ?? c.id).trim(), codigo,
+            nombre: String(c.nombre || c.descripcion || codigo || c.id).trim(),
+            activo: c.enabled !== false && c.activo !== false };
+    }).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+}
+// Reconoce un centro escrito en el Excel por nombre o código. Si dos centros
+// coinciden no se adivina: la factura conserva el texto del archivo.
+function resolverCentro(valor, centros) {
+    const v = normalizarEmpresaExcel(valor);
+    if (!v)
+        return undefined;
+    const candidatos = centros.filter((c) => c.activo && [c.id, c.centroId, c.codigo, c.nombre,
+        `${c.codigo} - ${c.nombre}`].some((x) => normalizarEmpresaExcel(x) === v));
+    return candidatos.length === 1 ? candidatos[0] : undefined;
 }
 // ─── Terceros ────────────────────────────────────────────────────────────────
 exports.TIPOS_DOCUMENTO = ["NIT", "CC", "CE", "PA"];

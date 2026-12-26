@@ -4,12 +4,11 @@
 // pendientes se seleccionan para preparar una planilla o agregarlas a una
 // planilla en borrador.
 
-import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'tesoreria_excel.dart';
 import 'tesoreria_graficos.dart';
@@ -19,13 +18,23 @@ import 'tesoreria_planillas.dart';
 import 'tesoreria_reportes_pdf.dart';
 import 'tesoreria_revision_cuentas.dart';
 import 'tesoreria_service.dart';
+import 'tesoreria_ventana_pdf.dart';
 import 'tesoreria_widgets.dart';
 
 enum FiltroCuentas { pendientes, enPlanilla, pagadas, todas }
 
 enum VistaCuentas { facturas, edades, anticipos }
 
-enum _OrdenFactura { tercero, factura, fecha, vencimiento, edad, valor, saldo }
+enum _OrdenFactura {
+  tercero,
+  factura,
+  fecha,
+  vencimiento,
+  edad,
+  valor,
+  saldo,
+  centro,
+}
 
 class CuentasTab extends StatefulWidget {
   const CuentasTab({super.key, required this.ctx, this.onIrPlanillas});
@@ -50,6 +59,7 @@ class _CuentasTabState extends State<CuentasTab> {
   var _ordenEdades = 'Edad';
   var _ascEdades = true;
   String? _categoria;
+  String? _centro;
   var _ocupado = false;
   final _sel = <String>{};
 
@@ -77,15 +87,56 @@ class _CuentasTabState extends State<CuentasTab> {
     }
   }
 
-  Future<void> _guardarArchivo(String nombre, FutureOr<Uint8List> bytes, {MimeType tipo = MimeType.microsoftExcel, String ext = 'xlsx'}) =>
+  Future<void> _guardarExcel(String nombre, Uint8List bytes) =>
       _ejecutar(() async {
         await FileSaver.instance.saveFile(
           name: nombre,
-          bytes: await bytes,
-          fileExtension: ext,
-          mimeType: tipo,
+          bytes: bytes,
+          fileExtension: 'xlsx',
+          mimeType: MimeType.microsoftExcel,
         );
       });
+
+  /// El reporte se abre aparte para no perder la pantalla de Tesorería.
+  Future<void> _abrirPdf(
+    String nombre,
+    Future<Uint8List> Function() generar,
+  ) async {
+    if (_ocupado) return;
+    final ventana = VentanaPdf();
+    await _ejecutar(() async {
+      try {
+        final abrir = await ventana.mostrar(await generar(), nombre);
+        if (abrir == null || !mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (dctx) => AlertDialog(
+            title: const Text('Tu reporte está listo'),
+            content: const Text(
+              'El navegador bloqueó la ventana nueva. Ábrelo desde aquí.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dctx),
+                child: const Text('Cerrar'),
+              ),
+              FilledButton.icon(
+                onPressed: () {
+                  abrir();
+                  Navigator.pop(dctx);
+                },
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('Abrir PDF'),
+              ),
+            ],
+          ),
+        );
+      } catch (_) {
+        ventana.cerrar();
+        rethrow;
+      }
+    });
+  }
 
   Set<String> get _nombresEmpresa => {
     ctx.empresaId,
@@ -113,6 +164,7 @@ class _CuentasTabState extends State<CuentasTab> {
       r,
       cuentas: filasTesoreria(datos['cuentas']),
       terceros: filasTesoreria(datos['terceros']),
+      centros: ctx.centrosActivos,
     );
     if (filas == null || !mounted) return;
     var creadas = 0;
@@ -156,6 +208,7 @@ class _CuentasTabState extends State<CuentasTab> {
     final valor = TextEditingController();
     final saldo = TextEditingController();
     final centro = TextEditingController();
+    var centroId = '';
     var fechaFactura = ctx.hoyIso;
     var vencimiento = ctx.hoyIso;
     final form = GlobalKey<FormState>();
@@ -229,7 +282,7 @@ class _CuentasTabState extends State<CuentasTab> {
                     child: TextFormField(
                       controller: valor,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      inputFormatters: formatoPesosTesoreria,
                       decoration: const InputDecoration(labelText: 'Valor factura', prefixText: r'$ '),
                       validator: (v) => (centavosDesdeTexto(v ?? '') ?? 0) > 0 ? null : 'Valor',
                     ),
@@ -239,7 +292,7 @@ class _CuentasTabState extends State<CuentasTab> {
                     child: TextFormField(
                       controller: saldo,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      inputFormatters: formatoPesosTesoreria,
                       decoration: const InputDecoration(
                         labelText: 'Saldo por pagar',
                         prefixText: r'$ ',
@@ -253,10 +306,21 @@ class _CuentasTabState extends State<CuentasTab> {
                 ],
               ),
               const SizedBox(height: 12),
-              TextFormField(
-                controller: centro,
-                decoration: const InputDecoration(labelText: 'Centro de costo (opcional)'),
-              ),
+              if (ctx.centrosActivos.isEmpty)
+                TextFormField(
+                  controller: centro,
+                  maxLength: 160,
+                  decoration: const InputDecoration(
+                    labelText: 'Centro de costo o unidad de negocio (opcional)',
+                    counterText: '',
+                  ),
+                )
+              else
+                CampoCentroCosto(
+                  ctx: ctx,
+                  centroId: centroId,
+                  onChanged: (v) => centroId = v,
+                ),
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -293,6 +357,7 @@ class _CuentasTabState extends State<CuentasTab> {
                           'valorFacturaCentavos': v,
                           'saldoCentavos': s,
                           'centroCosto': centro.text.trim(),
+                          if (centroId.isNotEmpty) 'centroCostoId': centroId,
                         },
                       ],
                     });
@@ -361,7 +426,7 @@ class _CuentasTabState extends State<CuentasTab> {
                 child: TextField(
                   controller: valor,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                  inputFormatters: formatoPesosTesoreria,
                   decoration: const InputDecoration(labelText: 'Valor', prefixText: r'$ '),
                 ),
               ),
@@ -488,7 +553,7 @@ class _CuentasTabState extends State<CuentasTab> {
           TextField(
             controller: valor,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+            inputFormatters: formatoPesosTesoreria,
             decoration: const InputDecoration(
               labelText: 'Valor a cruzar',
               prefixText: r'$ ',
@@ -558,20 +623,125 @@ class _CuentasTabState extends State<CuentasTab> {
     widget.onIrPlanillas?.call();
   }
 
-  List<TesoreriaDato> get _cuentasPorCategoria {
-    final categorias = ctx.categoriasPorNit;
-    return _cuentas.where((c) => _categoria == null ||
-        categoriasCartera(categorias, c['nit']).contains(_categoria)).toList();
+  Future<void> _asignarCentro(List<TesoreriaDato> facturas) async {
+    final ids = [for (final c in facturas) '${c['id']}'];
+    var centroId = '${facturas.first['centroCostoId'] ?? ''}';
+    if (facturas.any((c) => '${c['centroCostoId'] ?? ''}' != centroId)) centroId = '';
+    var guardando = false;
+    String? error;
+    final r = await mostrarFormularioTesoreria<bool>(
+      context,
+      titulo: 'Centro de costo',
+      cuerpo: (dctx, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            ids.length == 1
+                ? 'Factura ${facturas.single['factura']} · ${facturas.single['proveedorNombre']}'
+                : '${ids.length} facturas seleccionadas',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 12),
+          CampoCentroCosto(
+            ctx: ctx,
+            centroId: centroId,
+            onChanged: (v) => centroId = v,
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(error!, style: TextStyle(color: Theme.of(dctx).colorScheme.error)),
+            ),
+        ],
+      ),
+      acciones: (dctx, setLocal) => [
+        TextButton(
+          onPressed: guardando ? null : () => Navigator.pop(dctx),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton.icon(
+          onPressed: guardando
+              ? null
+              : () async {
+                  setLocal(() {
+                    guardando = true;
+                    error = null;
+                  });
+                  try {
+                    for (var i = 0; i < ids.length; i += 150) {
+                      await ctx.operar('asignarCentroCosto', {
+                        'ids': ids.skip(i).take(150).toList(),
+                        'centroCostoId': centroId,
+                      });
+                    }
+                    await ctx.recargar();
+                    if (dctx.mounted) Navigator.pop(dctx, true);
+                  } catch (e) {
+                    error = mensajeErrorTesoreria(e);
+                  } finally {
+                    if (dctx.mounted) setLocal(() => guardando = false);
+                  }
+                },
+          icon: const Icon(Icons.save_outlined),
+          label: const Text('Guardar'),
+        ),
+      ],
+    );
+    if (r == true && mounted) {
+      setState(_sel.clear);
+      avisoTesoreria(context, 'Centro de costo actualizado.');
+    }
   }
 
-  Widget _filtroCategoria() => FiltroCategoriaCompras(
-    ctx: ctx,
-    categoria: _categoria,
-    onChanged: (v) => setState(() {
-      _categoria = v;
-      _sel.clear();
-    }),
-  );
+  bool get _puedeAsignarCentro =>
+      ctx.puedeOperar && ctx.centrosActivos.isNotEmpty;
+
+  List<TesoreriaDato> get _cuentasFiltradas {
+    final categorias = ctx.categoriasPorNit;
+    return _cuentas
+        .where(
+          (c) =>
+              (_categoria == null ||
+                  categoriasCartera(categorias, c['nit']).contains(_categoria)) &&
+              (_centro == null || centroCartera(c) == _centro),
+        )
+        .toList();
+  }
+
+  /// Buscador, categoría y centro: juntos en una fila cuando hay ancho.
+  List<Widget> _filtrosPrincipales(bool amplia) {
+    // En el teléfono los dos selectores comparten fila, salvo con texto grande.
+    final ancho = amplia
+        ? 200.0
+        : MediaQuery.textScalerOf(context).scale(14) > 17
+        ? 340.0
+        : ((MediaQuery.sizeOf(context).width - 24 - 8) / 2).clamp(150.0, 340.0);
+    return [
+    SizedBox(
+      width: amplia ? 230 : double.infinity,
+      child: _buscadorFacturas(),
+    ),
+    FiltroCategoriaCompras(
+      ctx: ctx,
+      categoria: _categoria,
+      ancho: ancho,
+      onChanged: (v) => setState(() {
+        _categoria = v;
+        _sel.clear();
+      }),
+    ),
+    FiltroCentroCosto(
+      ctx: ctx,
+      centro: _centro,
+      ancho: ancho,
+      onChanged: (v) => setState(() {
+        _centro = v;
+        _sel.clear();
+      }),
+    ),
+    _filtroEdad(),
+    ];
+  }
 
   bool _pasa(TesoreriaDato c) {
     final estado = '${c['estado']}';
@@ -589,7 +759,7 @@ class _CuentasTabState extends State<CuentasTab> {
   bool _pasaBusqueda(TesoreriaDato c) {
     final q = _busqueda.text.trim().toLowerCase();
     return q.isEmpty ||
-        '${c['nit']} ${c['proveedorNombre']} ${c['factura']} ${c['deudor']}'
+        '${c['nit']} ${c['proveedorNombre']} ${c['factura']} ${c['deudor']} ${c['centroCosto'] ?? ''}'
             .toLowerCase()
             .contains(q);
   }
@@ -683,6 +853,7 @@ class _CuentasTabState extends State<CuentasTab> {
 
   List<String> get _filtrosCartera => [
     _categoria == null ? 'Todas las categorías' : 'Categoría: $_categoria',
+    _centro == null ? 'Todos los centros de costo' : 'Centro de costo: $_centro',
     _edadesTexto(_edades),
     if (_busqueda.text.trim().isNotEmpty) 'Búsqueda: ${_busqueda.text.trim()}',
   ];
@@ -703,6 +874,7 @@ class _CuentasTabState extends State<CuentasTab> {
     _OrdenFactura.edad => 'Edad',
     _OrdenFactura.valor => 'Valor factura',
     _OrdenFactura.saldo => 'Saldo',
+    _OrdenFactura.centro => 'Centro de costo',
   };
 
   Comparable<Object> _valorOrden(TesoreriaDato c) => switch (_ordenFactura) {
@@ -714,6 +886,7 @@ class _CuentasTabState extends State<CuentasTab> {
     _OrdenFactura.valor =>
       (c['valorFacturaCentavos'] ?? c['saldoCentavos'] ?? 0) as num,
     _OrdenFactura.saldo => (c['saldoCentavos'] ?? 0) as num,
+    _OrdenFactura.centro => centroCartera(c),
   };
 
   Widget _ordenCompacto<T>(
@@ -777,7 +950,9 @@ class _CuentasTabState extends State<CuentasTab> {
             '31-60 y más de 60 días vencida. Un pago parcial (abono) deja '
             'la factura pendiente con su nuevo saldo. Anticipos: saldo a '
             'favor del tercero (del Excel con saldo negativo, registrado o '
-            'pagado en planilla) que se cruza con sus facturas.',
+            'pagado en planilla) que se cruza con sus facturas. El centro de '
+            'costo o unidad de negocio se asigna al registrar la factura, desde '
+            'el Excel o tocándolo en la lista.',
         acciones: [
           if (ctx.puedeOperar)
             FilledButton.icon(
@@ -802,14 +977,14 @@ class _CuentasTabState extends State<CuentasTab> {
           PopupMenuButton<String>(
             tooltip: 'Descargas',
             onSelected: (v) => v == 'plantilla'
-                ? _guardarArchivo(
+                ? _guardarExcel(
                     'plantilla_cuentas_por_pagar',
                     plantillaCuentasTesoreria(ctx.empresaNombre),
                   )
-                : _guardarArchivo(
+                : _guardarExcel(
                     'cuentas_por_pagar_por_edades_${ctx.hoyIso}',
                     informeCarteraTesoreria(
-                          _cuentasPorCategoria.where((c) => _pasaEdad(c) && _pasaBusqueda(c)).toList(),
+                          _cuentasFiltradas.where((c) => _pasaEdad(c) && _pasaBusqueda(c)).toList(),
                       hoy: ctx.hoy,
                       categoriasPorNit: ctx.categoriasPorNit,
                       categoria: _categoria,
@@ -924,7 +1099,7 @@ class _CuentasTabState extends State<CuentasTab> {
         icono: Icons.account_balance_wallet_outlined,
       ),
       KpiTesoreria(
-        titulo: 'Saldo vencido pendiente',
+        titulo: 'Vencido pendiente',
         compacto: true,
         valor: copTesoreria(
           sumaCentavos(vencidas, 'saldoCentavos'),
@@ -1002,6 +1177,12 @@ class _CuentasTabState extends State<CuentasTab> {
                       label: Text('Agregar a planilla N.º…'),
                     ),
                   ),
+                if (_puedeAsignarCentro)
+                  OutlinedButton.icon(
+                    onPressed: () => _asignarCentro(seleccion),
+                    icon: const Icon(Icons.account_tree_outlined),
+                    label: const Text('Centro de costo'),
+                  ),
                 TextButton(
                   onPressed: () => setState(_sel.clear),
                   child: const Text('Limpiar'),
@@ -1018,7 +1199,7 @@ class _CuentasTabState extends State<CuentasTab> {
     controller: _busqueda,
     decoration: const InputDecoration(
       isDense: true,
-      labelText: 'Buscar tercero, NIT o factura',
+      labelText: 'Buscar tercero, NIT, factura o centro',
       prefixIcon: Icon(Icons.search),
     ),
     onChanged: (_) => setState(() {}),
@@ -1036,7 +1217,7 @@ class _CuentasTabState extends State<CuentasTab> {
     List<Widget> navegacion,
     EdgeInsets padding,
   ) {
-    final todas = _cuentasPorCategoria;
+    final todas = _cuentasFiltradas;
     final lista = todas.where(_pasa).toList()
       ..sort(
         (a, b) => _ascFactura
@@ -1098,14 +1279,13 @@ class _CuentasTabState extends State<CuentasTab> {
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          _filtroCategoria(),
-          _filtroEdad(),
+          ..._filtrosPrincipales(amplia),
           _botonPdf(
             lista.isEmpty
                 ? null
-                : () => _guardarArchivo(
+                : () => _abrirPdf(
                     'facturas_por_pagar_${ctx.hoyIso}',
-                    informeCarteraPdf(
+                    () => informeCarteraPdf(
                       empresa: ctx.empresaNombre,
                       corte: ctx.hoy,
                       facturas: lista,
@@ -1114,8 +1294,6 @@ class _CuentasTabState extends State<CuentasTab> {
                         'Estado: ${_nombreFiltroFactura(_filtro)}',
                       ],
                     ),
-                    tipo: MimeType.pdf,
-                    ext: 'pdf',
                   ),
           ),
           if (!amplia)
@@ -1140,8 +1318,6 @@ class _CuentasTabState extends State<CuentasTab> {
             ),
         ],
       ),
-      const SizedBox(height: 6),
-      _buscadorFacturas(),
       const SizedBox(height: 8),
     ];
     return ListadoTesoreria(
@@ -1150,6 +1326,7 @@ class _CuentasTabState extends State<CuentasTab> {
         _filtro,
         _edadesTexto(_edades),
         _categoria,
+        _centro,
         _busqueda.text,
         _ordenFactura,
         _ascFactura,
@@ -1170,8 +1347,9 @@ class _CuentasTabState extends State<CuentasTab> {
                 96,
                 98,
                 97,
-                127,
-                127,
+                120,
+                120,
+                120,
                 100,
                 90,
                 if (ctx.puedeEliminar) 48,
@@ -1253,6 +1431,19 @@ class _CuentasTabState extends State<CuentasTab> {
                         ),
                       ),
                       DataCell(
+                        TextoCeldaTesoreria(
+                          centroCartera(c),
+                          estilo: TextStyle(
+                            color: cuentaUsada(c) || centroCartera(c) == sinCentroCartera
+                                ? gris
+                                : null,
+                          ),
+                        ),
+                        onTap: _puedeAsignarCentro && !_ocupado
+                            ? () => _asignarCentro([c])
+                            : null,
+                      ),
+                      DataCell(
                         Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1296,6 +1487,31 @@ class _CuentasTabState extends State<CuentasTab> {
                                   : null,
                             ),
                           ),
+                          if (_puedeAsignarCentro)
+                            InkWell(
+                              onTap: _ocupado ? null : () => _asignarCentro([c]),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.account_tree_outlined, size: 16),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        centroCartera(c),
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else if ('${c['centroCosto'] ?? ''}'.isNotEmpty)
+                            Text(
+                              centroCartera(c),
+                              style: const TextStyle(fontSize: 12),
+                            ),
                           if ('${c['observacion'] ?? ''}'.isNotEmpty)
                             Text('Observación · ${c['observacion']}'),
                           const SizedBox(height: 4),
@@ -1321,8 +1537,13 @@ class _CuentasTabState extends State<CuentasTab> {
                         ],
                       );
                       return Card(
+                        margin: const EdgeInsets.symmetric(vertical: 3),
                         child: ctx.puedeOperar && !usada
                             ? CheckboxListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
                                 value: _sel.contains(c['id']),
                                 onChanged: (v) => setState(
                                   () => v == true
@@ -1427,9 +1648,9 @@ class _CuentasTabState extends State<CuentasTab> {
           _botonPdf(
             lista.isEmpty
                 ? null
-                : () => _guardarArchivo(
+                : () => _abrirPdf(
                     'anticipos_por_antiguedad_${ctx.hoyIso}',
-                    informeAnticiposPdf(
+                    () => informeAnticiposPdf(
                       empresa: ctx.empresaNombre,
                       corte: ctx.hoy,
                       anticipos: lista,
@@ -1440,8 +1661,6 @@ class _CuentasTabState extends State<CuentasTab> {
                         _edadesTexto(_edadesAnticipo, anticipos: true),
                       ],
                     ),
-                    tipo: MimeType.pdf,
-                    ext: 'pdf',
                   ),
           ),
           if (ctx.puedeOperar)
@@ -1590,7 +1809,7 @@ class _CuentasTabState extends State<CuentasTab> {
     List<Widget> navegacion,
     EdgeInsets padding,
   ) {
-    final cuentas = _cuentasPorCategoria
+    final cuentas = _cuentasFiltradas
         .where(
           (c) =>
               _pasaEdad(c) &&
@@ -1610,11 +1829,19 @@ class _CuentasTabState extends State<CuentasTab> {
     final vencido = total - corriente;
     final porTercero = _agrupacion == AgrupacionCartera.tercero;
     final porTramo = _agrupacion == AgrupacionCartera.edad;
+    final titulo = switch (_agrupacion) {
+      AgrupacionCartera.edad => 'Edad',
+      AgrupacionCartera.categoria => 'Categoría',
+      AgrupacionCartera.centro => 'Centro de costo',
+      AgrupacionCartera.tercero => 'Tercero',
+    };
+    const participacion = '% del total';
     final encabezados = [
-      if (porTramo) 'Edad' else if (porTercero) 'Tercero' else 'Categoría',
+      titulo,
       if (porTercero) 'Categoría',
       if (!porTramo) ...kEdadesCartera,
       'Total',
+      participacion,
     ];
     final filas =
         (porTramo
@@ -1634,9 +1861,11 @@ class _CuentasTabState extends State<CuentasTab> {
             .toList();
     final orden = encabezados.contains(_ordenEdades) ? _ordenEdades : 'Total';
     Comparable<Object> valor(FilaCartera fila) {
-      if (orden == 'Total') return fila.total;
+      if (orden == 'Total' || orden == participacion) return fila.total;
       if (orden == 'Edad') return kEdadesCartera.indexOf(fila.clave);
-      if (orden == 'Tercero') return fila.clave.toUpperCase();
+      if (orden == 'Tercero' || orden == 'Centro de costo') {
+        return fila.clave.toUpperCase();
+      }
       if (orden == 'Categoría') {
         return porTercero
             ? fila.detalle.toUpperCase()
@@ -1659,6 +1888,7 @@ class _CuentasTabState extends State<CuentasTab> {
     for (final c in cuentas.where((c) => c['estado'] == 'pendiente')) {
       final claves = switch (_agrupacion) {
         AgrupacionCartera.edad => [edadCartera(c['vencimiento'], ctx.hoy)],
+        AgrupacionCartera.centro => [centroCartera(c)],
         AgrupacionCartera.tercero => ['${c['nit'] ?? ''}'],
         AgrupacionCartera.categoria => categoriasCartera(categorias, c['nit']),
       };
@@ -1715,8 +1945,7 @@ class _CuentasTabState extends State<CuentasTab> {
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          _filtroCategoria(),
-          _filtroEdad(),
+          ..._filtrosPrincipales(amplia),
           if (!amplia)
             _ordenCompacto(
               orden,
@@ -1737,6 +1966,7 @@ class _CuentasTabState extends State<CuentasTab> {
               label: Text(switch (grupo) {
                 AgrupacionCartera.edad => 'Por edad',
                 AgrupacionCartera.categoria => 'Por categoría',
+                AgrupacionCartera.centro => 'Por centro de costo',
                 AgrupacionCartera.tercero => 'Por tercero',
               }),
               selected: _agrupacion == grupo,
@@ -1751,9 +1981,9 @@ class _CuentasTabState extends State<CuentasTab> {
           _botonPdf(
             filas.isEmpty
                 ? null
-                : () => _guardarArchivo(
+                : () => _abrirPdf(
                     'cartera_por_edades_${ctx.hoyIso}',
-                    informeCarteraPdf(
+                    () => informeCarteraPdf(
                       empresa: ctx.empresaNombre,
                       corte: ctx.hoy,
                       facturas: cuentas,
@@ -1761,13 +1991,10 @@ class _CuentasTabState extends State<CuentasTab> {
                       agrupacion: _agrupacion,
                       grupos: filas,
                     ),
-                    tipo: MimeType.pdf,
-                    ext: 'pdf',
                   ),
           ),
         ],
       ),
-      _buscadorFacturas(),
       if (total > 0)
         Card(
           child: ExpansionTile(
@@ -1802,6 +2029,7 @@ class _CuentasTabState extends State<CuentasTab> {
       criterio: (
         _agrupacion,
         _categoria,
+        _centro,
         _edadesTexto(_edades),
         _busqueda.text,
         orden,
@@ -1811,6 +2039,7 @@ class _CuentasTabState extends State<CuentasTab> {
       etiqueta: switch (_agrupacion) {
         AgrupacionCartera.edad => 'edades',
         AgrupacionCartera.categoria => 'categorías',
+        AgrupacionCartera.centro => 'centros',
         AgrupacionCartera.tercero => 'terceros',
       },
       padding: padding,
@@ -1826,6 +2055,7 @@ class _CuentasTabState extends State<CuentasTab> {
                 if (porTercero) 130,
                 if (!porTramo) ...List.filled(kEdadesCartera.length, 103.0),
                 120,
+                100,
               ],
               columnaOrden: encabezados.indexOf(orden),
               seleccion: ctx.puedeOperar,
@@ -1839,7 +2069,10 @@ class _CuentasTabState extends State<CuentasTab> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     tooltip: e,
-                    numeric: e == 'Total' || kEdadesCartera.contains(e),
+                    numeric:
+                        e == 'Total' ||
+                        e == participacion ||
+                        kEdadesCartera.contains(e),
                     onSort: (_, asc) => ordenar(e, asc),
                   ),
               ],
@@ -1876,6 +2109,14 @@ class _CuentasTabState extends State<CuentasTab> {
                               const TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
+                      DataCell(
+                        TextoCeldaTesoreria(
+                          porcentajeTesoreria(f.total, total),
+                          estilo:
+                              (porTramo ? resalte(f.clave) : null) ??
+                              const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
                     ],
                   ),
               ],
@@ -1907,7 +2148,7 @@ class _CuentasTabState extends State<CuentasTab> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            copTesoreria(f.total, entero: true),
+                            '${copTesoreria(f.total, entero: true)} · ${porcentajeTesoreria(f.total, total)}',
                             style: porTramo ? resalte(f.clave) : null,
                           ),
                           if (f.detalle.isNotEmpty) Text(f.detalle),

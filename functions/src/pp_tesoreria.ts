@@ -11,7 +11,7 @@ import {TESORERIA_TABLAS as tablas, TesoreriaDato as Dato,
   tipoDocumentoDe, correoValido, codigoBanco, faltantesTercero, nombreConcepto,
   siguienteCodigoConcepto, siguienteNumeroPlanilla, estadoPlanilla, planillaAnulable,
   hoyBogota, resumenPresupuesto, edadCartera, liquidarLinea, disponibleAnticipo, asignarAnticipos,
-  TIPOS_ELIMINABLES} from "./pp_tesoreria_policy";
+  TIPOS_ELIMINABLES, proyectarCentros, resolverCentro} from "./pp_tesoreria_policy";
 import {leerRutPdf} from "./pp_rut";
 import {enviarCorreoDesdeCuenta} from "./correo";
 import {sendWhatsAppRoute} from "./whatsapp";
@@ -21,6 +21,7 @@ const PROVEEDORES = "TBL_COMPRAS_PROVEEDORES";
 const BENEFICIARIOS = "TBL_PAGOS_BENEFICIARIOS";
 const NUMEROS = "TBL_PAGOS_BENEFICIARIOS_CUENTA";
 const PLANILLAS_FIRMA = "TBL_PP_PLANILLAS";
+const CENTROS = "TBL_CENTROS_COSTOS";
 const ENVIOS = "TBL_PP_TESORERIA_ENVIOS";
 const ROLES_BANCARIOS = ["tesoreria", "admin_doc", "desarrollador"];
 
@@ -513,7 +514,11 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const verNumero = ROLES_BANCARIOS.includes(nivel);
         const conceptos = await listar(tablas.conceptos);
         const planillas = await listar(tablas.borradores);
-        const cuentas = await listar(tablas.cuentas);
+        const centros = proyectarCentros(await listar(CENTROS));
+        const nombresCentro = new Map(centros.map((c) => [c.id, c.nombre]));
+        // Si el centro cambió de nombre en el maestro, la factura muestra el vigente.
+        const cuentas = (await listar(tablas.cuentas)).map((c) => ({...c,
+          centroCosto: nombresCentro.get(String(c.centroCostoId ?? "")) ?? String(c.centroCosto ?? "")})) as Dato[];
         const ultimaActualizacionCuentas = cuentas.reduce((max, c) =>
           Math.max(max, c.updatedAt?.toMillis?.() ?? 0, c.createdAt?.toMillis?.() ?? 0),
         config.cuentasActualizadasEn?.toMillis?.() ?? 0);
@@ -535,6 +540,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           conceptos, presupuesto: await listar(tablas.presupuesto), cuentas,
           cuentasActualizadasEn: ultimaActualizacionCuentas > 0 ? new Date(ultimaActualizacionCuentas).toISOString() : null,
           entradas: await listar(tablas.entradas),
+          centros,
           anticipos: (await listar(tablas.anticipos)).map((a) => ({...a, disponibleCentavos: disponibleAnticipo(a)})),
           borradores: planillas.map((p) => proyectarPlanilla(
             completarBorradorHistorico(p, cuentasPorId), porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId)),
@@ -704,6 +710,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         exigir(Array.isArray(d.filas) && d.filas.length > 0 && d.filas.length <= 150, "Carga entre 1 y 150 facturas por lote.");
         const proveedores = await listar(PROVEEDORES);
         const conceptos = await listar(tablas.conceptos);
+        const centros = proyectarCentros(await listar(CENTROS));
         const nombresEmpresa = [empresaId, config.empresaExcel, empresa.nombre, empresa.razonSocial, empresa.nombreCorto]
           .filter(Boolean).map(normalizarEmpresaExcel);
         const documentos = new Map<string, Dato>();
@@ -724,11 +731,15 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           const id = idDe(empresaId, nit, factura);
           exigir(!documentos.has(id), `Factura duplicada en el lote: ${factura}.`);
           const saldo = centavosTesoreria(f.saldoCentavos);
+          const centro = f.centroCostoId
+            ? centros.find((c) => c.id === f.centroCostoId && c.activo) : resolverCentro(f.centroCosto, centros);
+          exigir(!f.centroCostoId || centro, "Selecciona un centro de costo activo de esta empresa.");
           documentos.set(id, {proveedorId: proveedor?.id ?? "", proveedorNombre: nombre.slice(0, 160),
             nit, factura, deudor: String(f.empresaOrigen ?? "").trim().slice(0, 160) || empresaNombre,
             fechaFactura: f.fechaFactura ? fecha(f.fechaFactura) : "", vencimiento: fecha(f.vencimiento),
             valorFacturaCentavos: f.valorFacturaCentavos ? centavosTesoreria(f.valorFacturaCentavos) : saldo,
-            saldoCentavos: saldo, conceptoId, centroCosto: String(f.centroCosto ?? "").trim().slice(0, 160),
+            saldoCentavos: saldo, conceptoId, centroCostoId: centro?.id ?? "",
+            centroCosto: centro?.nombre ?? opcional(f.centroCosto),
             observacion: opcional(f.observacion, 500),
             estado: "pendiente", borradorId: "", origen: d.origen === "excel" ? "excel" : "manual"});
         }
@@ -740,6 +751,23 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         }
         auditar({creadas, omitidas: documentos.size - creadas, origen: d.origen === "excel" ? "excel" : "manual"});
         return {creadas, omitidas: documentos.size - creadas};
+      }
+
+      // Clasifica facturas ya registradas; no cambia saldos, reservas ni estados.
+      if (accion === "asignarCentroCosto") {
+        const ids = Array.isArray(d.ids) ? [...new Set<string>(d.ids.map(identificador))] : [];
+        exigir(ids.length > 0 && ids.length <= 150, "Selecciona entre 1 y 150 facturas.");
+        const centroCostoId = String(d.centroCostoId ?? "");
+        const centro = centroCostoId
+          ? proyectarCentros(await listar(CENTROS)).find((c) => c.id === centroCostoId && c.activo) : undefined;
+        exigir(!centroCostoId || centro, "Selecciona un centro de costo activo de esta empresa.");
+        const cuentas = await tx.getAll(...ids.map((id) => db.collection(tablas.cuentas).doc(id)));
+        exigir(cuentas.every((c) => c.data()?.empresaId === empresaId), "Hay facturas que no existen en esta empresa.");
+        const centroCosto = centro?.nombre ?? "";
+        for (const c of cuentas) guardar(tablas.cuentas, c.id, {centroCostoId, centroCosto});
+        auditar({cuentas: cuentas.map((c) => ({id: c.id, anterior: String(c.get("centroCosto") ?? "")})),
+          centroCostoId, centroCosto});
+        return {actualizadas: cuentas.length, centroCosto};
       }
 
       // ── Planillas ──────────────────────────────────────────────────────────

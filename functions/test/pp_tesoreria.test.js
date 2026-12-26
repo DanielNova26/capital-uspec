@@ -319,3 +319,19 @@ test('RUT escaneado: ignora imágenes con DecodeParms anidado y metadatos de idi
   const d = leerRutPdf(pdf);
   assert.equal(d.textoLeido, false); assert.equal(d.documento, ''); assert.equal(d.correo, '');
 });
+
+test('centro de costo: reconoce nombre o código, sin adivinar ni usar inactivos', () => {
+  const centros = p.proyectarCentros([
+    {id: 'A_1', centroId: '1', codigo: '10', nombre: 'Cómbita'},
+    {id: 'A_2', codigo: '20', nombre: 'Picota', enabled: false},
+    {id: 'A_3', codigo: '30', nombre: 'Sede Norte'}, {id: 'A_4', codigo: '40', nombre: 'SEDE NORTE'},
+  ]);
+  assert.equal(p.resolverCentro(' combita ', centros).id, 'A_1');
+  assert.equal(p.resolverCentro('10', centros).id, 'A_1');
+  assert.equal(p.resolverCentro('Picota', centros), undefined);
+  assert.equal(p.resolverCentro('Sede norte', centros), undefined);
+  assert.equal(p.resolverCentro('', centros), undefined);
+  assert.equal(p.permisoTesoreria('tesoreria', 'asignarCentroCosto', true), true);
+  assert.equal(p.permisoTesoreria('auditoria', 'asignarCentroCosto', true), false);
+  assert.equal(p.permisoTesoreria('gerencia', 'asignarCentroCosto', true, true), false);
+});

@@ -6,6 +6,7 @@
 
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../widgets/paged_list.dart';
 import '../../widgets/gd_ui_widgets.dart';
@@ -94,6 +95,23 @@ ThemeData temaTesoreria(ThemeData base) {
   );
 }
 
+TextInputFormatter _soloSi(bool Function(String) admite) =>
+    TextInputFormatter.withFunction((anterior, nuevo) {
+      // Al pegar "$ 1.250.000" se quitan el signo y los espacios.
+      final texto = nuevo.text.replaceAll(RegExp(r'[\s$]'), '');
+      if (!admite(texto)) return anterior;
+      return texto == nuevo.text
+          ? nuevo
+          : TextEditingValue(
+              text: texto,
+              selection: TextSelection.collapsed(offset: texto.length),
+            );
+    });
+
+/// Único filtro de los campos de dinero: rechaza letras y símbolos.
+final formatoPesosTesoreria = [_soloSi(pesosEscribibles)];
+final formatoPorcentajeTesoreria = [_soloSi(porcentajeEscribible)];
+
 typedef OperarTesoreria =
     Future<TesoreriaDato> Function(String accion, [TesoreriaDato datos]);
 
@@ -138,6 +156,10 @@ class TesoreriaCtx {
   List<TesoreriaDato> get anticipos => filas('anticipos');
   List<TesoreriaDato> get entradas => filas('entradas');
 
+  /// Centros de costo de la empresa. Los administra Talento Humano o Admin.
+  List<TesoreriaDato> get centrosActivos =>
+      filas('centros').where((c) => c['activo'] != false).toList();
+
   /// Saldo de anticipos del tercero que aún no está reservado en planillas.
   int anticipoDisponible(Object? nit) => anticipos
       .where((a) => a['nit'] == '$nit' && a['estado'] != 'anulado')
@@ -179,14 +201,96 @@ class TesoreriaCtx {
   };
 }
 
+/// Elige un centro de costo activo; vacío deja la factura sin centro.
+class CampoCentroCosto extends StatelessWidget {
+  const CampoCentroCosto({
+    super.key,
+    required this.ctx,
+    required this.centroId,
+    required this.onChanged,
+  });
+  final TesoreriaCtx ctx;
+  final String centroId;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => DropdownButtonFormField<String>(
+    initialValue: ctx.centrosActivos.any((c) => c['id'] == centroId) ? centroId : '',
+    isExpanded: true,
+    decoration: const InputDecoration(
+      labelText: 'Centro de costo o unidad de negocio',
+    ),
+    items: [
+      const DropdownMenuItem(value: '', child: Text('Sin centro de costo')),
+      for (final c in ctx.centrosActivos)
+        DropdownMenuItem(
+          value: '${c['id']}',
+          child: Text(
+            '${c['codigo'] ?? ''}'.isEmpty || c['codigo'] == c['nombre']
+                ? '${c['nombre']}'
+                : '${c['codigo']} · ${c['nombre']}',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ],
+    onChanged: (v) => onChanged(v ?? ''),
+  );
+}
+
+/// Filtra por los centros que ya tienen facturas.
+class FiltroCentroCosto extends StatelessWidget {
+  const FiltroCentroCosto({
+    super.key,
+    required this.ctx,
+    required this.centro,
+    required this.onChanged,
+    this.ancho = 340,
+  });
+  final TesoreriaCtx ctx;
+  final String? centro;
+  final ValueChanged<String?> onChanged;
+  final double ancho;
+
+  @override
+  Widget build(BuildContext context) {
+    final opciones = {
+      ...ctx.filas('cuentas').map(centroCartera),
+      ?centro,
+    }.toList()..sort();
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: ancho),
+      child: DropdownButtonFormField<String>(
+        key: ValueKey('centro_$centro'),
+        initialValue: centro ?? '',
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Centro de costo',
+          isDense: true,
+        ),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('Todos los centros', maxLines: 1, overflow: TextOverflow.ellipsis)),
+          for (final opcion in opciones)
+            DropdownMenuItem(
+              value: opcion,
+              child: Text(opcion, overflow: TextOverflow.ellipsis),
+            ),
+        ],
+        onChanged: (v) => onChanged(v == '' ? null : v),
+      ),
+    );
+  }
+}
+
 class FiltroCategoriaCompras extends StatelessWidget {
   const FiltroCategoriaCompras({
     super.key,
     required this.ctx,
     required this.categoria,
     required this.onChanged,
+    this.ancho = 340,
   });
 
+  final double ancho;
   final TesoreriaCtx ctx;
   final String? categoria;
   final ValueChanged<String?> onChanged;
@@ -199,14 +303,17 @@ class FiltroCategoriaCompras extends StatelessWidget {
       ?categoria,
     }.toList()..sort();
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 340),
+      constraints: BoxConstraints(maxWidth: ancho),
       child: DropdownButtonFormField<String>(
         key: ValueKey(categoria),
         initialValue: categoria ?? '',
         isExpanded: true,
-        decoration: const InputDecoration(labelText: 'Categoría de Compras'),
+        decoration: const InputDecoration(
+          labelText: 'Categoría de Compras',
+          isDense: true,
+        ),
         items: [
-          const DropdownMenuItem(value: '', child: Text('Todas las categorías')),
+          const DropdownMenuItem(value: '', child: Text('Todas las categorías', maxLines: 1, overflow: TextOverflow.ellipsis)),
           for (final opcion in opciones)
             DropdownMenuItem(
               value: opcion,
@@ -474,6 +581,8 @@ class KpiTesoreria extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   valor,
+                  maxLines: 1,
+                  softWrap: false,
                   style: (compacto ? Theme.of(context).textTheme.titleMedium : Theme.of(context).textTheme.titleLarge)?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: c,
@@ -491,11 +600,22 @@ class KpiTesoreria extends StatelessWidget {
               ],
               if (avance case final porcentaje?) ...[
                 const SizedBox(height: 8),
-                Text(
-                  '${porcentajeIndicadorTesoreria(porcentaje)} $etiquetaAvance',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: c,
-                    fontWeight: FontWeight.w800,
+                // El porcentaje es lo primero que se busca: va en grande.
+                Text.rich(
+                  TextSpan(
+                    text: porcentajeIndicadorTesoreria(porcentaje),
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      color: c,
+                      fontWeight: FontWeight.w900,
+                    ),
+                    children: [
+                      TextSpan(
+                        text: ' $etiquetaAvance',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -514,7 +634,7 @@ class KpiTesoreria extends StatelessWidget {
   }
 }
 
-/// Fila de indicadores que reparte el ancho disponible.
+/// Fila de indicadores que reparte el ancho disponible en tarjetas iguales.
 class FilaKpi extends StatelessWidget {
   const FilaKpi(this.hijos, {super.key, this.minimo = 200});
   final List<KpiTesoreria> hijos;
@@ -525,12 +645,24 @@ class FilaKpi extends StatelessWidget {
     builder: (context, c) {
       final anchoMinimo = MediaQuery.textScalerOf(context).scale(minimo / 10) * 10;
       final porFila = (c.maxWidth / anchoMinimo).floor().clamp(1, hijos.length);
-      final ancho = (c.maxWidth - 10 * (porFila - 1)) / porFila;
-      return Wrap(
-        spacing: 10,
-        runSpacing: 10,
+      return Column(
+        spacing: 4,
         children: [
-          for (final k in hijos) SizedBox(width: ancho, child: k),
+          for (var i = 0; i < hijos.length; i += porFila)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 4,
+                children: [
+                  for (var j = i; j < i + porFila; j++)
+                    Expanded(
+                      child: j < hijos.length
+                          ? hijos[j]
+                          : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
+            ),
         ],
       );
     },
@@ -572,75 +704,103 @@ class EstadoTesoreriaChip extends StatelessWidget {
   }
 }
 
-/// Selector de mes con calendario de 12 meses; nunca se escribe el período.
-Future<String?> elegirMesTesoreria(
+/// Selector de uno o varios meses; nunca se escribe el período. Tocar un mes
+/// lo elige de una vez; con "Varios meses" se marcan y se aplican juntos.
+Future<List<String>?> elegirMesesTesoreria(
   BuildContext context,
-  String actual, {
-  String titulo = 'Selecciona el mes',
-}) {
-  var anio = int.tryParse(actual.split('-').first) ?? DateTime.now().year;
-  return showDialog<String>(
+  List<String> actuales,
+) {
+  var anio = int.tryParse(actuales.last.split('-').first) ?? DateTime.now().year;
+  var varios = actuales.length > 1;
+  final sel = {...actuales};
+  String periodo(int mes) => '$anio-${mes.toString().padLeft(2, '0')}';
+  return showDialog<List<String>>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setLocal) => AlertDialog(
-        title: Text(titulo),
+        title: const Text('Selecciona el mes'),
         content: SizedBox(
           width: 340,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Año anterior',
-                    onPressed: () => setLocal(() => anio--),
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  Expanded(
-                    child: Text(
-                      '$anio',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(ctx).textTheme.titleMedium,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Varios meses'),
+                  value: varios,
+                  onChanged: (v) => setLocal(() => varios = v),
+                ),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Año anterior',
+                      onPressed: () => setLocal(() => anio--),
+                      icon: const Icon(Icons.chevron_left),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Año siguiente',
-                    onPressed: () => setLocal(() => anio++),
-                    icon: const Icon(Icons.chevron_right),
+                    Expanded(
+                      child: Text(
+                        '$anio',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(ctx).textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Año siguiente',
+                      onPressed: () => setLocal(() => anio++),
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 2.4,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (var m = 1; m <= 12; m++)
+                      Builder(
+                        builder: (_) {
+                          final p = periodo(m);
+                          final child = Text(
+                            kMesesTesoreria[m - 1].substring(0, 3).toUpperCase(),
+                          );
+                          void tocar() => varios
+                              ? setLocal(() {
+                                  if (!sel.remove(p)) sel.add(p);
+                                })
+                              : Navigator.pop(ctx, [p]);
+                          return sel.contains(p)
+                              ? FilledButton(onPressed: tocar, child: child)
+                              : OutlinedButton(onPressed: tocar, child: child);
+                        },
+                      ),
+                  ],
+                ),
+                if (varios) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => setLocal(
+                          () => sel.addAll([for (var m = 1; m <= 12; m++) periodo(m)]),
+                        ),
+                        child: Text('Todo $anio'),
+                      ),
+                      TextButton(
+                        onPressed: sel.isEmpty ? null : () => setLocal(sel.clear),
+                        child: const Text('Limpiar'),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-              const SizedBox(height: 8),
-              GridView.count(
-                crossAxisCount: 3,
-                shrinkWrap: true,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                childAspectRatio: 2.4,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  for (var m = 1; m <= 12; m++)
-                    Builder(
-                      builder: (_) {
-                        final p = '$anio-${m.toString().padLeft(2, '0')}';
-                        final sel = p == actual;
-                        final child = Text(
-                          kMesesTesoreria[m - 1].substring(0, 3).toUpperCase(),
-                        );
-                        return sel
-                            ? FilledButton(
-                                onPressed: () => Navigator.pop(ctx, p),
-                                child: child,
-                              )
-                            : OutlinedButton(
-                                onPressed: () => Navigator.pop(ctx, p),
-                                child: child,
-                              );
-                      },
-                    ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         actions: [
@@ -648,51 +808,63 @@ Future<String?> elegirMesTesoreria(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancelar'),
           ),
+          if (varios)
+            FilledButton(
+              onPressed: sel.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, sel.toList()..sort()),
+              child: Text(
+                'Aplicar ${sel.length} ${sel.length == 1 ? 'mes' : 'meses'}',
+              ),
+            ),
         ],
       ),
     ),
   );
 }
 
-/// Botón que muestra el mes y abre el calendario de meses.
+/// Botón que muestra los meses elegidos y abre el calendario. Las flechas
+/// avanzan de a un mes, así que solo aparecen con un mes.
 class BotonMesTesoreria extends StatelessWidget {
   const BotonMesTesoreria({
     super.key,
-    required this.periodo,
+    required this.periodos,
     required this.onChanged,
   });
-  final String periodo;
-  final ValueChanged<String> onChanged;
+  final List<String> periodos;
+  final ValueChanged<List<String>> onChanged;
 
   @override
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      IconButton(
-        tooltip: 'Mes anterior',
-        onPressed: () => onChanged(periodoAnterior(periodo)),
-        icon: const Icon(Icons.chevron_left),
-      ),
+      if (periodos.length == 1)
+        IconButton(
+          tooltip: 'Mes anterior',
+          onPressed: () => onChanged([periodoAnterior(periodos.single)]),
+          icon: const Icon(Icons.chevron_left),
+        ),
       Flexible(
         child: OutlinedButton.icon(
           onPressed: () async {
-            final p = await elegirMesTesoreria(context, periodo);
+            final p = await elegirMesesTesoreria(context, periodos);
             if (p != null) onChanged(p);
           },
           icon: const Icon(Icons.calendar_month_outlined),
           label: Text(
-            mesLargo(periodo),
+            periodosTexto(periodos),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
           ),
         ),
       ),
-      IconButton(
-        tooltip: 'Mes siguiente',
-        onPressed: () => onChanged(periodoAnterior(periodo, -1)),
-        icon: const Icon(Icons.chevron_right),
-      ),
+      if (periodos.length == 1)
+        IconButton(
+          tooltip: 'Mes siguiente',
+          onPressed: () => onChanged([periodoAnterior(periodos.single, -1)]),
+          icon: const Icon(Icons.chevron_right),
+        ),
     ],
   );
 }

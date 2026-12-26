@@ -72,7 +72,7 @@ class _EntradasTabState extends State<EntradasTab> {
       _referencia.clear();
       _observacion.clear();
       _solicitud = null;
-      avisoTesoreria(context, 'Entrada registrada.');
+      avisoTesoreria(context, 'Recibo de caja registrado.');
       await ctx.recargar();
     } catch (e) {
       if (mounted) setState(() => _error = mensajeErrorTesoreria(e));
@@ -138,6 +138,7 @@ class _EntradasTabState extends State<EntradasTab> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
+              inputFormatters: formatoPesosTesoreria,
               validator: (v) => (centavosDesdeTexto(v ?? '') ?? 0) > 0
                   ? null
                   : 'Escribe un valor mayor que cero',
@@ -174,7 +175,7 @@ class _EntradasTabState extends State<EntradasTab> {
             FilledButton.icon(
               onPressed: _guardando ? null : _guardar,
               icon: const Icon(Icons.check),
-              label: Text(_guardando ? 'Guardando…' : 'Registrar entrada'),
+              label: Text(_guardando ? 'Guardando…' : 'Registrar recibo'),
             ),
           ],
         ),
@@ -194,23 +195,23 @@ class _EntradasTabState extends State<EntradasTab> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         KpiTesoreria(
-          titulo: 'Entradas registradas · ${mesLargo(mes)}',
+          titulo: 'Recibos registrados · ${mesLargo(mes)}',
           valor: copTesoreria(totalMes),
           icono: Icons.south_west,
           ancho: double.infinity,
         ),
         const SizedBox(height: 12),
         Text(
-          'Historial de entradas',
+          'Historial de recibos',
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const SizedBox(height: 8),
         if (entradas.isEmpty)
-          const VacioTesoreria('Aún no hay entradas registradas.')
+          const VacioTesoreria('Aún no hay recibos registrados.')
         else if (amplia)
           tablaHorizontal(
             PagedDataTable(
-              etiqueta: 'entradas',
+              etiqueta: 'recibos',
               tabla: DataTable(
                 columns: const [
                   DataColumn(label: Text('Fecha')),
@@ -235,7 +236,7 @@ class _EntradasTabState extends State<EntradasTab> {
         else
           PagedListSection<TesoreriaDato>(
             items: entradas,
-            etiqueta: 'entradas',
+            etiqueta: 'recibos',
             itemBuilder: (context, e, _) => Card(
               child: ListTile(
                 title: Text(ctx.nombreConcepto(e['conceptoId'])),
@@ -274,7 +275,7 @@ class _EntradasTabState extends State<EntradasTab> {
         padding: EdgeInsets.all(amplia ? 24 : 16),
         children: [
           const EncabezadoTesoreria(
-            titulo: 'Nueva entrada',
+            titulo: 'Recibo de caja',
             ayuda:
                 'Registra ingresos recibidos. El valor suma al ejecutado del mes de ingreso.',
           ),

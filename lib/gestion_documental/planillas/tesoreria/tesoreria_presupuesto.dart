@@ -1,7 +1,8 @@
 // Presupuesto mensual: se edita en la celda, como en una hoja de cálculo.
 //
 // Ejecutado incluye entradas y erogaciones aprobadas por Gerencia.
-// En planillas muestra las erogaciones en trámite de firma.
+// En planillas muestra las erogaciones en trámite de firma. Con varios meses
+// los valores se suman y no se editan.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -123,7 +124,7 @@ class _CeldaMonedaTesoreriaState extends State<CeldaMonedaTesoreria> {
             enabled: !_guardando,
             textAlign: TextAlign.right,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+            inputFormatters: formatoPesosTesoreria,
             decoration: InputDecoration(
               isDense: true,
               prefixText: r'$ ',
@@ -181,7 +182,9 @@ class PresupuestoTab extends StatefulWidget {
 }
 
 class _PresupuestoTabState extends State<PresupuestoTab> {
-  late var _periodo = periodoDe(widget.ctx.hoy);
+  late var _periodos = [periodoDe(widget.ctx.hoy)];
+
+  bool get _unMes => _periodos.length == 1;
 
   /// Cambios ya guardados que aún no llegan en una recarga completa.
   final _parches = <String, TesoreriaDato>{};
@@ -214,20 +217,21 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
   );
 
   Future<void> _guardar(FilaPresupuesto f, String campo, int valor) async {
+    final periodo = _periodos.single;
     final accion = campo == 'valorCentavos' ? 'guardarPresupuesto' : 'guardarEjecutado';
     try {
       final r = await ctx.operar(accion, {
         'conceptoId': f.id,
-        'periodo': _periodo,
+        'periodo': periodo,
         'valorCentavos': valor,
         'revision': f.revision,
       });
-      final clave = '${f.id}|$_periodo';
+      final clave = '${f.id}|$periodo';
       setState(() {
         _parches[clave] = {
           ...?_parches[clave],
           'conceptoId': f.id,
-          'periodo': _periodo,
+          'periodo': periodo,
           if (campo == 'valorCentavos') 'valorCentavos': valor,
           if (campo == 'ejecutadoCentavos') 'ejecutadoCentavos': valor,
           'revision': (r['revision'] as num?)?.toInt() ?? f.revision + 1,
@@ -243,8 +247,8 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
 
   @override
   Widget build(BuildContext context) {
-    final r = _resumen(_periodo);
-    final esActual = _periodo == periodoDe(ctx.hoy);
+    final r = resumenPresupuestoMeses(_periodos, _resumen);
+    final actual = periodoDe(ctx.hoy);
     return LayoutBuilder(
       builder: (context, c) {
         final amplia = anchoAmplio(c, context);
@@ -262,22 +266,25 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
                   'Toca un valor para editarlo; Enter o salir de la celda guarda '
                   'y Escape cancela. El presupuesto lo editan Gerencia autorizada '
                   'y Desarrollo. Las planillas cuentan como ejecutadas desde la '
-                  'firma de Gerencia. Los ingresos de Nueva entrada y los ajustes '
+                  'firma de Gerencia. Los Recibos de caja y los ajustes '
                   'manuales también se reflejan en su mes. "En planillas" suma las '
-                  'que siguen en trámite: aún no es pago. Cada día a las 8:00 a. m. se envía '
+                  'que siguen en trámite: aún no es pago. Caja neta es entradas menos '
+                  'erogaciones. Al elegir varios meses los valores se suman; para '
+                  'editar, vuelve a un solo mes. Cada día a las 8:00 a. m. se envía '
                   'por WhatsApp el estado del mes con corte al día anterior, si '
                   'Desarrollo lo activó en Admin.',
               acciones: [
                 BotonMesTesoreria(
-                  periodo: _periodo,
-                  onChanged: (p) => setState(() => _periodo = p),
+                  periodos: _periodos,
+                  onChanged: (p) => setState(() => _periodos = p),
                 ),
                 if (ctx.puedeEliminar &&
-                    _presupuesto.any((p) => p['periodo'] == _periodo))
+                    _unMes &&
+                    _presupuesto.any((p) => p['periodo'] == _periodos.single))
                   BorrarTesoreria(
                     tooltip: 'Eliminar los valores de este mes (Desarrollo)',
                     onPressed: () async {
-                      final periodo = _periodo;
+                      final periodo = _periodos.single;
                       final ok = await eliminarTesoreria(
                         context,
                         ctx,
@@ -297,9 +304,11 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
             ),
             const SizedBox(height: 4),
             Text(
-              esActual
+              !_unMes
+                  ? 'Suma de ${_periodos.length} meses · ejecutado al ${fechaCorta(ctx.hoyIso)}'
+                  : _periodos.single == actual
                   ? 'Mes en curso · ejecutado al ${fechaCorta(ctx.hoyIso)}'
-                  : _periodo.compareTo(periodoDe(ctx.hoy)) < 0
+                  : _periodos.single.compareTo(actual) < 0
                   ? 'Mes cerrado · presupuesto y ejecución final'
                   : 'Mes futuro · presupuesto planeado',
               style: Theme.of(context).textTheme.bodySmall,
@@ -309,16 +318,22 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
               KpiTesoreria(
                 titulo: 'Entradas presupuestadas',
                 valor: copTesoreria(r.entradasPresupuesto),
-                detalle: 'Ejecutado ${copTesoreria(r.entradasEjecutado)}'
-                    '${r.entradasPresupuesto > 0 ? ' · ${(r.entradasEjecutado * 100 / r.entradasPresupuesto).round()} %' : ''}',
+                detalle: 'Ejecutado ${copTesoreria(r.entradasEjecutado)}',
+                avance: r.entradasPresupuesto > 0
+                    ? r.entradasEjecutado / r.entradasPresupuesto
+                    : null,
+                compacto: true,
                 icono: Icons.south_west,
                 color: colorPresupuesto(context),
               ),
               KpiTesoreria(
                 titulo: 'Erogaciones presupuestadas',
                 valor: copTesoreria(r.salidasPresupuesto),
-                detalle: 'Ejecutado ${copTesoreria(r.salidasEjecutado)}'
-                    '${r.salidasPresupuesto > 0 ? ' · ${(r.salidasEjecutado * 100 / r.salidasPresupuesto).round()} %' : ''}',
+                detalle: 'Ejecutado ${copTesoreria(r.salidasEjecutado)}',
+                avance: r.salidasPresupuesto > 0
+                    ? r.salidasEjecutado / r.salidasPresupuesto
+                    : null,
+                compacto: true,
                 icono: Icons.north_east,
                 color: colorEjecutado(context),
               ),
@@ -326,38 +341,37 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
                 titulo: 'En planillas · disponible',
                 valor: copTesoreria(r.salidasReservado),
                 detalle: 'Disponible ${copTesoreria(disponible)}',
+                compacto: true,
                 icono: Icons.playlist_add_check,
                 color: colorReservado(context),
               ),
               KpiTesoreria(
-                titulo: resultadoE >= 0 ? 'Superávit ejecutado' : 'Déficit ejecutado',
-                valor: copTesoreria(resultadoE.abs()),
-                detalle:
-                    '${resultadoP >= 0 ? 'Superávit' : 'Déficit'} presupuestado ${copTesoreria(resultadoP.abs())}',
+                titulo: 'Caja neta ejecutada',
+                valor: copTesoreria(resultadoE),
+                detalle: 'Caja neta presupuestada ${copTesoreria(resultadoP)}',
+                compacto: true,
                 icono: resultadoE >= 0 ? Icons.trending_up : Icons.trending_down,
                 color: resultadoE >= 0 ? colorBueno(context) : colorCritico(context),
               ),
-            ]),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Presupuesto y ejecución · ${mesLargo(_periodo)}',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    GraficoPresupuestoMes(r),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
+            ], minimo: 170),
+            const SizedBox(height: 12),
+            if (amplia)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _tarjeta('Presupuesto y ejecución', GraficoPresupuestoMes(r))),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _tarjeta('Distribución de erogaciones', GraficoDistribucionEgresos(r)),
+                  ),
+                ],
+              )
+            else ...[
+              _tarjeta('Presupuesto y ejecución', GraficoPresupuestoMes(r)),
+              const SizedBox(height: 12),
+              _tarjeta('Distribución de erogaciones', GraficoDistribucionEgresos(r)),
+            ],
+            const SizedBox(height: 12),
             if (r.filas.isEmpty)
               const VacioTesoreria(
                 'Crea los conceptos de entrada y salida para armar el presupuesto.',
@@ -391,6 +405,25 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
       },
     );
   }
+
+  Widget _tarjeta(String titulo, Widget contenido) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '$titulo · ${periodosTexto(_periodos)}',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 12),
+          contenido,
+        ],
+      ),
+    ),
+  );
 
   Widget _grupo(
     String titulo,
@@ -436,18 +469,20 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
     );
   }
 
-  bool _editaPresupuesto(FilaPresupuesto f) => ctx.editaPresupuesto && f.activo;
-  bool _editaEjecutado(FilaPresupuesto f) => ctx.registraEjecutado && f.activo;
+  bool _editaPresupuesto(FilaPresupuesto f) =>
+      _unMes && ctx.editaPresupuesto && f.activo;
+  bool _editaEjecutado(FilaPresupuesto f) =>
+      _unMes && ctx.registraEjecutado && f.activo;
 
   String _detalleEjecutado(FilaPresupuesto f) {
     final detalle = f.tipo == 'entrada'
-        ? 'Entradas registradas ${copTesoreria(f.entradasRegistradas)}'
+        ? 'Recibos de caja ${copTesoreria(f.entradasRegistradas)}'
         : 'Planillas firmadas por Gerencia ${copTesoreria(f.ejecutadoPlanillas)}';
     return '$detalle · Ajuste manual ${copTesoreria(f.ejecutadoManual)}';
   }
 
   Widget _celdaPresupuesto(FilaPresupuesto f, bool esTotal) => CeldaMonedaTesoreria(
-    key: ValueKey('p_${f.id}_$_periodo'),
+    key: ValueKey('p_${f.id}_${_periodos.join()}'),
     centavos: f.presupuesto,
     negrita: esTotal,
     editable: !esTotal && _editaPresupuesto(f),
@@ -455,7 +490,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
   );
 
   Widget _celdaEjecutado(FilaPresupuesto f, bool esTotal) => CeldaMonedaTesoreria(
-    key: ValueKey('e_${f.id}_$_periodo'),
+    key: ValueKey('e_${f.id}_${_periodos.join()}'),
     centavos: f.ejecutado,
     valorEdicion: f.ejecutadoManual,
     ayudaEdicion: 'Ajuste manual del mes',
@@ -508,10 +543,10 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
           ),
           _Col(child: _falta(f, esTotal)),
           SizedBox(
-            width: 120,
+            width: 140,
             child: Align(
               alignment: Alignment.centerRight,
-              child: AvanceTesoreria(f.porcentaje, ancho: 112),
+              child: AvanceTesoreria(f.porcentaje, ancho: 128),
             ),
           ),
         ],
@@ -523,13 +558,37 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
     final nombre = esTotal
         ? '${f.concepto['nombre']}'
         : '${f.concepto['codigo']} · ${f.concepto['nombre']}';
-    Widget par(String etiqueta, Widget valor) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(etiqueta, style: Theme.of(context).textTheme.labelSmall),
-        valor,
-      ],
+    // Todas las filas usan las mismas columnas y en el mismo orden; así los
+    // valores quedan alineados entre conceptos.
+    Widget par(String etiqueta, Widget valor) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(etiqueta, style: Theme.of(context).textTheme.labelSmall),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: valor,
+          ),
+        ],
+      ),
     );
+    Widget texto(Widget hijo) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: hijo,
+    );
+    final pares = [
+      par('Presupuesto', _celdaPresupuesto(f, esTotal)),
+      par('Ejecutado', _celdaEjecutado(f, esTotal)),
+      par(
+        'En planillas',
+        texto(Text(
+          f.tipo == 'entrada' ? '—' : copTesoreria(f.reservado),
+          style: TextStyle(fontWeight: esTotal ? FontWeight.w800 : null),
+        )),
+      ),
+      par('Falta', texto(_falta(f, esTotal))),
+    ];
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.all(10),
@@ -550,18 +609,23 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
             ),
           ),
           const SizedBox(height: 6),
-          Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            children: [
-              par('Presupuesto', _celdaPresupuesto(f, esTotal)),
-              par('Ejecutado', _celdaEjecutado(f, esTotal)),
-              if (f.tipo != 'entrada') par('En planillas', Text(copTesoreria(f.reservado))),
-              par('Falta', _falta(f, esTotal)),
-            ],
+          LayoutBuilder(
+            builder: (context, c) {
+              Widget fila(Iterable<Widget> hijos) => Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 8,
+                children: [...hijos],
+              );
+              return anchoAmplio(c, context, 560)
+                  ? fila(pares)
+                  : Column(
+                      spacing: 6,
+                      children: [fila(pares.take(2)), fila(pares.skip(2))],
+                    );
+            },
           ),
-          const SizedBox(height: 8),
-          AvanceTesoreria(f.porcentaje, ancho: 200),
+          const SizedBox(height: 6),
+          AvanceTesoreria(f.porcentaje, ancho: double.infinity),
         ],
       ),
     );
@@ -570,7 +634,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
   Widget _historial() {
     final actual = periodoDe(ctx.hoy);
     final periodos = periodosConDatos(_presupuesto, ctx.planillas, ctx.entradas)
-        .where((p) => p != _periodo)
+        .where((p) => !_periodos.contains(p))
         .toList();
     if (periodos.isEmpty) return const SizedBox.shrink();
     return Card(
@@ -599,7 +663,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
                     : r.resultadoEjecutado;
                 final color = res >= 0 ? colorBueno(context) : colorCritico(context);
                 return InkWell(
-                  onTap: () => setState(() => _periodo = p),
+                  onTap: () => setState(() => _periodos = [p]),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Row(
@@ -635,8 +699,8 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
                                   const SizedBox(width: 4),
                                   Flexible(
                                     child: Text(
-                                      '${sinEjecucion ? 'Presupuestado' : 'Ejecutado'}: '
-                                      '${res >= 0 ? 'superávit' : 'déficit'} ${copTesoreria(res.abs())}',
+                                      'Caja neta ${sinEjecucion ? 'presupuestada' : 'ejecutada'} '
+                                      '${copTesoreria(res)}',
                                       style: TextStyle(fontWeight: FontWeight.w700, color: color),
                                     ),
                                   ),
@@ -665,7 +729,10 @@ class _Col extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     width: 150,
-    child: Align(alignment: Alignment.centerRight, child: child),
+    child: Align(
+      alignment: Alignment.centerRight,
+      child: FittedBox(fit: BoxFit.scaleDown, child: child),
+    ),
   );
 }
 
@@ -686,7 +753,7 @@ class _CabeceraTabla extends StatelessWidget {
           col('EN PLANILLAS'),
           col('FALTA'),
           const SizedBox(
-            width: 120,
+            width: 140,
             child: Align(
               alignment: Alignment.centerRight,
               child: Text('% EJECUCIÓN', style: estilo),
@@ -710,34 +777,42 @@ class _FilaResultado extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // En la composición angosta el texto puede bajar de línea (Flexible);
-    // en la amplia va dentro de otra fila y conserva su ancho natural.
-    Widget valor(int v, {bool ajustable = false}) {
-      final texto = Text(
-        '${v >= 0 ? 'Superávit' : 'Déficit'} ${copTesoreria(v.abs())}',
-        style: TextStyle(
-          fontWeight: FontWeight.w900,
-          color: v >= 0 ? colorBueno(context) : colorCritico(context),
+    Widget valor(int v) {
+      final color = v >= 0 ? colorBueno(context) : colorCritico(context);
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              v >= 0 ? Icons.trending_up : Icons.trending_down,
+              size: 18,
+              color: color,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              copTesoreria(v),
+              style: TextStyle(fontWeight: FontWeight.w900, color: color),
+            ),
+          ],
         ),
       );
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            v >= 0 ? Icons.trending_up : Icons.trending_down,
-            size: 18,
-            color: v >= 0 ? colorBueno(context) : colorCritico(context),
-          ),
-          const SizedBox(width: 4),
-          if (ajustable) Flexible(child: texto) else texto,
-        ],
-      );
     }
+
     const titulo = Text(
-      'RESULTADO (ENTRADAS − EROGACIONES)',
+      'CAJA NETA (ENTRADAS − EROGACIONES)',
       style: TextStyle(fontWeight: FontWeight.w900),
     );
     if (!amplia) {
+      Widget par(String etiqueta, int v) => Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(etiqueta, style: Theme.of(context).textTheme.labelSmall),
+            valor(v),
+          ],
+        ),
+      );
       return Padding(
         padding: const EdgeInsets.all(8),
         child: Column(
@@ -745,26 +820,27 @@ class _FilaResultado extends StatelessWidget {
           children: [
             titulo,
             const SizedBox(height: 6),
-            Text('Presupuestado', style: Theme.of(context).textTheme.labelSmall),
-            valor(presupuestado, ajustable: true),
-            const SizedBox(height: 4),
-            Text('Ejecutado', style: Theme.of(context).textTheme.labelSmall),
-            valor(ejecutado, ajustable: true),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                par('Caja neta presupuestada', presupuestado),
+                par('Caja neta ejecutada', ejecutado),
+              ],
+            ),
           ],
         ),
       );
     }
-    final etiqueta = Theme.of(context).textTheme.labelMedium;
+    // Mismas columnas de la tabla: presupuesto y ejecutado.
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
           const Expanded(child: titulo),
-          Text('Presupuestado  ', style: etiqueta),
-          valor(presupuestado),
-          const SizedBox(width: 32),
-          Text('Ejecutado  ', style: etiqueta),
-          valor(ejecutado),
+          _Col(child: valor(presupuestado)),
+          _Col(child: valor(ejecutado)),
+          const SizedBox(width: 150 * 2 + 140),
         ],
       ),
     );

@@ -225,6 +225,34 @@ test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', a
   assert.ok(audit.size >= 7);
 });
 
+test('centro de costo: carga, asignación y aislamiento entre empresas', async () => {
+  await db.doc('TBL_CENTROS_COSTOS/A_c1').set({empresaId, centroId: 'c1', codigo: '10', nombre: 'Cómbita', enabled: true});
+  await db.doc('TBL_CENTROS_COSTOS/A_c2').set({empresaId, codigo: '20', nombre: 'Cerrado', enabled: false});
+  await db.doc('TBL_CENTROS_COSTOS/B_c1').set({empresaId: 'B', codigo: '10', nombre: 'Ajeno', enabled: true});
+  const fila = (factura, extra) => ({empresaOrigen: 'Empresa A', nit: '900777111', tercero: 'Prueba centros',
+    factura, vencimiento: '2026-12-01', saldoCentavos: 5000, ...extra});
+  await operar('tesoreria', 'importarCuentas', {filas: [fila('CC-1', {centroCosto: 'COMBITA'}),
+    fila('CC-2', {centroCosto: 'Otra unidad'}), fila('CC-3', {centroCostoId: 'A_c1'})]});
+  for (const id of ['A_c2', 'B_c1']) {
+    await assert.rejects(operar('tesoreria', 'importarCuentas', {filas: [fila('CC-4', {centroCostoId: id})]}), /centro de costo activo/);
+  }
+  const {cuentas, centros} = await operar('tesoreria', 'cargar');
+  assert.deepEqual(centros.map((c) => c.id).sort(), ['A_c1', 'A_c2']);
+  const por = (f) => cuentas.find((c) => c.factura === f);
+  assert.deepEqual([por('CC-1').centroCostoId, por('CC-1').centroCosto], ['A_c1', 'Cómbita']);
+  assert.deepEqual([por('CC-2').centroCostoId, por('CC-2').centroCosto], ['', 'Otra unidad']);
+  assert.equal(por('CC-3').centroCosto, 'Cómbita');
+  const ids = [por('CC-2').id];
+  await assert.rejects(operar('auditoria', 'asignarCentroCosto', {ids, centroCostoId: 'A_c1'}), /no permite/);
+  await assert.rejects(operar('tesoreria', 'asignarCentroCosto', {ids, centroCostoId: 'B_c1'}), /centro de costo activo/);
+  await db.doc('TBL_PP_CXP/ajena').set({empresaId: 'B', estado: 'pendiente', saldoCentavos: 1});
+  await assert.rejects(operar('tesoreria', 'asignarCentroCosto', {ids: ['ajena'], centroCostoId: 'A_c1'}), /no existen en esta empresa/);
+  await operar('tesoreria', 'asignarCentroCosto', {ids, centroCostoId: 'A_c1'});
+  const final = await leer(`TBL_PP_CXP/${ids[0]}`);
+  assert.deepEqual([final.centroCosto, final.saldoCentavos, final.estado], ['Cómbita', 5000, 'pendiente']);
+  for (const c of cuentas.filter((x) => x.factura.startsWith('CC-'))) await operar('dev', 'eliminar', {tipo: 'cuenta', id: c.id});
+});
+
 test('entradas idempotentes y códigos liberados por empresa', async () => {
   const c = await operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Recaudo de clientes'});
   const c2 = await operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Otro recaudo'});

@@ -112,14 +112,10 @@ class ResumenTab extends StatelessWidget {
                 color: colorEjecutado(context),
               ),
               KpiTesoreria(
-                titulo: resultado >= 0
-                    ? 'Superávit del mes'
-                    : 'Déficit del mes',
-                valor: copTesoreria(resultado.abs(), entero: true),
-                avance: r.entradasPresupuesto > 0
-                    ? resultado.abs() / r.entradasPresupuesto
-                    : null,
-                etiquetaAvance: 'del presupuesto de entradas',
+                titulo: 'Caja neta ejecutada',
+                valor: copTesoreria(resultado, entero: true),
+                detalle:
+                    'Caja neta presupuestada ${copTesoreria(r.resultadoPresupuestado, entero: true)}',
                 icono: resultado >= 0 ? Icons.trending_up : Icons.trending_down,
                 color: resultado >= 0
                     ? colorBueno(context)

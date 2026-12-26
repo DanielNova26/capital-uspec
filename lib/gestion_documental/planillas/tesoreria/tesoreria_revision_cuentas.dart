@@ -18,11 +18,22 @@ Future<List<TesoreriaDato>?> revisarFacturasTesoreria(
   ImportacionTesoreria importacion, {
   required List<TesoreriaDato> cuentas,
   required List<TesoreriaDato> terceros,
+  List<TesoreriaDato> centros = const [],
 }) {
   final registradas = {for (final f in cuentas) _clave(f): f};
   final porNit = {for (final t in terceros) t['documento']: t};
   final filas = importacion.filas.map(TesoreriaDato.from).toList();
   final omitidas = <String>{};
+  final centrosConocidos = {
+    for (final c in centros)
+      for (final v in [c['id'], c['centroId'], c['codigo'], c['nombre'], '${c['codigo']}${c['nombre']}'])
+        normalizarTesoreria(v),
+  };
+  bool centroSinMaestro(TesoreriaDato f) {
+    final centro = normalizarTesoreria(f['centroCosto']);
+    return centros.isNotEmpty && centro.isNotEmpty && !centrosConocidos.contains(centro);
+  }
+
 
   List<TesoreriaDato> seleccion() => filas
       .where(
@@ -47,6 +58,8 @@ Future<List<TesoreriaDato>?> revisarFacturasTesoreria(
         "Vencimiento registrado ${fechaCorta(actual['vencimiento'])} · Excel ${fechaCorta(f['vencimiento'])}.",
       if (actual == null && _nombre(f, porNit).isEmpty)
         'Falta el nombre del tercero. Corrige el Excel.',
+      if (actual == null && centroSinMaestro(f))
+        "El centro de costo ${f['centroCosto']} no está en el maestro. Se guarda como está escrito.",
       if (f['errorValor'] != null) '${f['errorValor']}',
       if (f['observacion'] case final String nota when nota.isNotEmpty) nota,
     ];
@@ -377,6 +390,7 @@ Future<TesoreriaDato?> _corregir(
               labelText: 'Valor de la factura (COP)',
             ),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: formatoPesosTesoreria,
             onChanged: (v) => valor = v,
             validator: (v) => (centavosDesdeTexto(v ?? '') ?? 0) > 0
                 ? null
@@ -389,6 +403,7 @@ Future<TesoreriaDato?> _corregir(
               labelText: 'Saldo por pagar (COP)',
             ),
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: formatoPesosTesoreria,
             onChanged: (v) => saldo = v,
             validator: (v) => (centavosDesdeTexto(v ?? '') ?? 0) > 0
                 ? null

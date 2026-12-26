@@ -121,7 +121,7 @@ Future<bool> _ajustarLinea(BuildContext context, _Linea l, {required int disponi
           TextField(
             controller: valor,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+            inputFormatters: formatoPesosTesoreria,
             decoration: InputDecoration(
               labelText: l.saldo == null ? 'Valor' : 'Valor a pagar de la factura',
               prefixText: r'$ ',
@@ -183,7 +183,7 @@ Future<bool> _ajustarLinea(BuildContext context, _Linea l, {required int disponi
                     child: TextField(
                       controller: filas[i].porcentaje,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      inputFormatters: formatoPorcentajeTesoreria,
                       decoration: const InputDecoration(labelText: '%', isDense: true),
                       onChanged: (v) => setLocal(() {
                         final pct = double.tryParse(v.replaceAll(',', '.'));
@@ -200,7 +200,7 @@ Future<bool> _ajustarLinea(BuildContext context, _Linea l, {required int disponi
                     child: TextField(
                       controller: filas[i].valor,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                      inputFormatters: formatoPesosTesoreria,
                       decoration: const InputDecoration(labelText: 'Valor', prefixText: r'$ ', isDense: true),
                       onChanged: (_) => setLocal(() {}),
                     ),
@@ -218,7 +218,7 @@ Future<bool> _ajustarLinea(BuildContext context, _Linea l, {required int disponi
             TextField(
               controller: anticipo,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+              inputFormatters: formatoPesosTesoreria,
               decoration: InputDecoration(
                 labelText: 'Anticipo a cruzar',
                 prefixText: r'$ ',
@@ -720,11 +720,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
-                            inputFormatters: [
-                              FilteringTextInputFormatter.allow(
-                                RegExp(r'[0-9.,]'),
-                              ),
-                            ],
+                            inputFormatters: formatoPesosTesoreria,
                             decoration: const InputDecoration(
                               labelText: 'Valor',
                               prefixText: r'$ ',
@@ -1372,8 +1368,8 @@ class _PlanillasTabState extends State<PlanillasTab> {
                   'agregar o liberar líneas. Generar PDF la '
                   'envía a Auditoría y firma de Gerencia (En firma). Firmada = '
                   'Aprobada para pago y suma al ejecutado. Confirmar el pago '
-                  'actualiza los saldos de las facturas. Después se '
-                  'envía el aviso de pago por correo a cada tercero. Si un número '
+                  'actualiza los saldos de las facturas. El correo a los terceros '
+                  'no sale solo: se envía con el botón de avisos. Si un número '
                   'de planilla tuvo un error, agrega las facturas a esa misma '
                   'planilla mientras esté en borrador.',
             ),
@@ -1779,6 +1775,31 @@ Future<void> enviarAvisosTesoreria(
     cuerpo: (dctx, setLocal) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                pagada
+                    ? 'Informa a cada tercero que su pago ya se hizo, con sus facturas, retenciones y neto.'
+                    : 'Informa a cada tercero que su pago está aprobado. La transferencia aún no se confirma.',
+              ),
+            ),
+            const AyudaTesoreria(
+              '1. Gerencia firma la planilla y queda aprobada para pago.\n\n'
+              '2. Desde ese momento puedes enviar el aviso PARA pago: el pago '
+              'está aprobado y la transferencia sigue pendiente.\n\n'
+              '3. Al confirmar el pago con su fecha, el aviso pasa a ser DE '
+              'pago y confirma la transferencia.\n\n'
+              'Los correos no salen solos: tú eliges a quién y cuándo. Cada '
+              'tercero recibe un solo correo con todas sus facturas de la '
+              'planilla, en su correo de pagos. Quien ya lo recibió queda como '
+              'Enviado y no se repite, salvo que lo selecciones de nuevo.',
+              titulo: '¿Cómo se envían las confirmaciones?',
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         if (!configurado)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),

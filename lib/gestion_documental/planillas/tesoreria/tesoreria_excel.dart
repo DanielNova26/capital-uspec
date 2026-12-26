@@ -77,6 +77,11 @@ Uint8List plantillaCuentasTesoreria(String empresaNombre) =>
           ['VALOR FACTURA', 'Valor total en pesos.'],
           ['SALDO', 'Lo que falta por pagar, en pesos. Si está vacío se usa el valor de la factura.'],
           [
+            'CENTRO DE COSTO',
+            'Opcional. Nombre o código del centro de costo o unidad de negocio, '
+                'como está en el maestro de la empresa.',
+          ],
+          [
             'Concepto',
             'No va en el Excel: se elige al preparar la planilla de pago.',
           ],
@@ -326,8 +331,8 @@ List<String> _filaEdades(FilaCartera f) => [
   copTesoreria(f.total),
 ];
 
-/// Informe de cuentas por pagar por edades: por edad, categoría y tercero,
-/// siempre de mayor a menor, más el detalle de facturas.
+/// Informe de cuentas por pagar por edades: por edad, categoría, centro de
+/// costo y tercero, más el detalle de facturas agrupado por edad.
 Uint8List informeCarteraTesoreria(
   List<TesoreriaDato> cuentas, {
   required DateTime hoy,
@@ -346,6 +351,11 @@ Uint8List informeCarteraTesoreria(
     por: AgrupacionCartera.categoria,
     categoriasPorNit: categoriasPorNit,
   );
+  final porCentro = agruparCartera(
+    cuentas,
+    hoy: hoy,
+    por: AgrupacionCartera.centro,
+  );
   final porTercero = agruparCartera(
     cuentas,
     hoy: hoy,
@@ -356,11 +366,16 @@ Uint8List informeCarteraTesoreria(
       cuentas
           .where((c) => ['pendiente', 'reservada'].contains(c['estado']))
           .toList()
-        ..sort(
-          (a, b) => ((b['saldoCentavos'] as num?) ?? 0).compareTo(
-            (a['saldoCentavos'] as num?) ?? 0,
-          ),
-        );
+        ..sort((a, b) {
+          int edad(TesoreriaDato c) =>
+              kEdadesCartera.indexOf(edadCartera(c['vencimiento'], hoy));
+          final orden = edad(a).compareTo(edad(b));
+          return orden != 0
+              ? orden
+              : ((b['saldoCentavos'] as num?) ?? 0).compareTo(
+                  (a['saldoCentavos'] as num?) ?? 0,
+                );
+        });
   final total = porEdad.fold<int>(0, (s, f) => s + f.total);
   return construirExcelHojas([
     HojaExcelConsulta(
@@ -387,6 +402,23 @@ Uint8List informeCarteraTesoreria(
       ],
     ),
     HojaExcelConsulta(
+      nombre: 'POR CENTRO DE COSTO',
+      columnas: const [
+        'CENTRO DE COSTO',
+        ...kEdadesCartera,
+        'TOTAL',
+        '% DEL TOTAL',
+      ],
+      filas: [
+        for (final f in porCentro)
+          [
+            f.clave,
+            ..._filaEdades(f),
+            porcentajeTesoreria(f.total, total, espacio: false),
+          ],
+      ],
+    ),
+    HojaExcelConsulta(
       nombre: 'POR TERCERO',
       columnas: const ['TERCERO', 'CATEGORÍA', ...kEdadesCartera, 'TOTAL'],
       filas: [
@@ -404,6 +436,7 @@ Uint8List informeCarteraTesoreria(
         'FECHA VENCIMIENTO',
         'DÍAS',
         'EDAD',
+        'CENTRO DE COSTO',
         'VALOR FACTURA',
         'SALDO',
         'ESTADO',
@@ -419,6 +452,7 @@ Uint8List informeCarteraTesoreria(
             fechaCorta(c['vencimiento']),
             '${diasVencidos(c['vencimiento'], hoy)}',
             edadCartera(c['vencimiento'], hoy),
+            centroCartera(c),
             copTesoreria(c['valorFacturaCentavos'] ?? c['saldoCentavos']),
             copTesoreria(c['saldoCentavos']),
             estadoEtiqueta(c['estado']),

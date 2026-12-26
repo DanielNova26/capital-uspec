@@ -1,5 +1,16 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-26 — Tesorería: 15 ajustes pedidos por el usuario (Claude)
+
+- **Navegación:** «Maestros» agrupa Terceros y Conceptos; «Nueva entrada» pasa a «Recibos de caja». «Atrás» del navegador o de Android recorre las pestañas visitadas antes de salir. En iPhone se conserva el gesto nativo de salida.
+- **Presupuesto:** varios meses sumados (solo lectura), caja neta ejecutada y presupuestada en lugar de superávit/déficit, porcentajes de ejecución más grandes, torta por concepto y columnas iguales en la vista compacta.
+- **Cuentas por pagar:** centro de costo o unidad de negocio con filtro, agrupación y asignación a facturas existentes. Reutiliza `TBL_CENTROS_COSTOS`; no hay maestro nuevo. Servidor: `cargar` devuelve `centros`, `importarCuentas` resuelve nombre o código y la acción nueva `asignarCentroCosto` valida empresa, centro activo y permiso de operación, con bitácora.
+- **Reportes:** % del total y detalle agrupado por edad en el PDF; el PDF abre en ventana nueva (`tesoreria_ventana_pdf*.dart`). Si el navegador la bloquea se ofrece un botón. Los demás archivos siguen con `FileSaver`.
+- Los campos de dinero usan un solo filtro, `formatoPesosTesoreria`. El envío de confirmaciones no cambió: sigue siendo manual y ahora se explica en la pantalla.
+- El WhatsApp diario de presupuesto conserva «superávit/déficit»: cambiarlo exige una plantilla nueva en Meta.
+- Validación: 338 pruebas de Gestión Documental y catálogo de maestros, 394 del servidor (1 omitida) y 11 con emulador de Firestore. Pestañas sin desbordes a 390, 768, 1024 y 1366 px con texto normal y doble. En Chrome, con la política de seguridad de producción, el PDF abrió en otra ventana.
+- **Pendiente:** desplegar `ppTesoreriaOperar` y publicar la Web (servidor primero; sin él no aparece la lista de centros). No se probó en Safari de iPad o iPhone ni en Android físico, ni con una sesión real. Las facturas ya cargadas conservan su centro como texto hasta asignarlo.
+
 ## 2026-12-22 — Plantillas de WhatsApp y verificación de Google: relevo de Codex (Claude)
 
 - Codex se detuvo por cuota en el chat «Solicitudes de tesorería y WhatsApp». Decisiones del usuario en ese chat: registrar las plantillas también en Servir, FYC y ALFA; avisar el borrador de planilla de Capital a la libreta `Aprob_auditoria`; enviar cartera y presupuesto solo a Daniel durante las pruebas; pedir a Google lectura, borradores y envío; grabar el video con el Gmail de desarrollo.

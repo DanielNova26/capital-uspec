@@ -64,6 +64,15 @@ int? centavosDesdeTexto(String texto) {
   return (v * 100).round();
 }
 
+/// Pesos mientras se escriben: solo dígitos, puntos y una coma con dos
+/// decimales. Vacío también vale para poder borrar.
+bool pesosEscribibles(String texto) =>
+    texto.isEmpty || RegExp(r'^\d[\d.]*(,\d{0,2})?$').hasMatch(texto);
+
+/// Porcentaje mientras se escribe: hasta tres enteros y cuatro decimales.
+bool porcentajeEscribible(String texto) =>
+    texto.isEmpty || RegExp(r'^\d{1,3}([.,]\d{0,4})?$').hasMatch(texto);
+
 // ─── Fechas ─────────────────────────────────────────────────────────────────
 
 const kMesesTesoreria = [
@@ -93,6 +102,25 @@ String mesLargo(String periodo) {
   if (p.length < 2) return periodo;
   final m = int.tryParse(p[1]) ?? 0;
   return m < 1 || m > 12 ? periodo : '${kMesesTesoreria[m - 1]} ${p[0]}';
+}
+
+/// Uno o varios meses en un texto corto: `Enero – Marzo 2026`, `Año 2026`,
+/// `Ene, Mar y Jun 2026`.
+String periodosTexto(List<String> periodos) {
+  final p = {...periodos}.toList()..sort();
+  if (p.isEmpty) return '';
+  if (p.length == 1) return mesLargo(p.single);
+  final anio = p.first.substring(0, 4);
+  final mismoAnio = p.last.startsWith(anio);
+  if (mismoAnio && p.length == 12) return 'Año $anio';
+  final seguidos = periodoAnterior(p.first, 1 - p.length) == p.last;
+  if (seguidos) {
+    final inicio = mesLargo(p.first);
+    return '${mismoAnio ? inicio.split(' ').first : inicio} – ${mesLargo(p.last)}';
+  }
+  if (!mismoAnio || p.length > 5) return '${p.length} meses';
+  final cortos = [for (final x in p) mesLargo(x).substring(0, 3)];
+  return '${cortos.take(cortos.length - 1).join(', ')} y ${cortos.last} $anio';
 }
 
 /// `2026-12-15` → `15/12/2026`.
@@ -294,7 +322,15 @@ class FilaCartera {
   int get vencido => total - porEdad[kEdadesCartera[0]]!;
 }
 
-enum AgrupacionCartera { edad, categoria, tercero }
+enum AgrupacionCartera { edad, categoria, centro, tercero }
+
+const sinCentroCartera = 'SIN CENTRO DE COSTO';
+
+/// Centro de costo o unidad de negocio de una factura, siempre con nombre.
+String centroCartera(TesoreriaDato c) {
+  final centro = '${c['centroCosto'] ?? ''}'.trim();
+  return centro.isEmpty ? sinCentroCartera : centro.toUpperCase();
+}
 
 const sinCategoriaCartera = 'SIN CATEGORÍA';
 
@@ -327,6 +363,7 @@ List<FilaCartera> agruparCartera(
       AgrupacionCartera.categoria => [
         for (final categoria in categorias) (categoria, ''),
       ],
+      AgrupacionCartera.centro => [(centroCartera(c), '')],
       AgrupacionCartera.tercero => [
         ('${c['proveedorNombre'] ?? nit}', categorias.join(', ')),
       ],
@@ -397,7 +434,7 @@ class ResumenPresupuesto {
   int get salidasEjecutado => suma(salidas, (f) => f.ejecutado);
   int get salidasReservado => suma(salidas, (f) => f.reservado);
 
-  /// Positivo = superávit; negativo = déficit.
+  /// Caja neta: entradas menos erogaciones. Negativa si se gasta más.
   int get resultadoPresupuestado => entradasPresupuesto - salidasPresupuesto;
   int get resultadoEjecutado => entradasEjecutado - salidasEjecutado;
 }
@@ -462,6 +499,59 @@ ResumenPresupuesto resumenPresupuestoMes({
       )
       .toList();
   return ResumenPresupuesto(periodo, visibles);
+}
+
+/// Suma de varios meses por concepto. Con uno solo es el resumen del mes.
+ResumenPresupuesto resumenPresupuestoMeses(
+  List<String> periodos,
+  ResumenPresupuesto Function(String periodo) resumenMes,
+) {
+  if (periodos.length == 1) return resumenMes(periodos.single);
+  final filas = <String, FilaPresupuesto>{};
+  for (final periodo in periodos) {
+    for (final f in resumenMes(periodo).filas) {
+      filas.putIfAbsent(f.id, () => FilaPresupuesto(f.concepto))
+        ..presupuesto += f.presupuesto
+        ..ejecutadoManual += f.ejecutadoManual
+        ..ejecutadoPlanillas += f.ejecutadoPlanillas
+        ..entradasRegistradas += f.entradasRegistradas
+        ..reservado += f.reservado;
+    }
+  }
+  return ResumenPresupuesto(
+    periodos.join(','),
+    filas.values.toList()
+      ..sort((a, b) => '${a.concepto['codigo']}'.compareTo('${b.concepto['codigo']}')),
+  );
+}
+
+typedef PorcionEgreso = ({String nombre, int valor, int? color});
+
+/// Distribución de las erogaciones por concepto, de mayor a menor. Hasta ocho
+/// conceptos se ven completos; con más, siete y el resto en OTROS. `color` es la
+/// posición por código, para que un concepto no cambie de color al reordenarse.
+List<PorcionEgreso> distribucionEgresos(
+  Iterable<FilaPresupuesto> salidas,
+  int Function(FilaPresupuesto) valor,
+) {
+  final todas = salidas.toList()
+    ..sort((a, b) => '${a.concepto['codigo']}'.compareTo('${b.concepto['codigo']}'));
+  final conValor = todas.where((f) => valor(f) > 0).toList()
+    ..sort((a, b) => valor(b).compareTo(valor(a)));
+  final visibles = conValor.length <= 8 ? conValor : conValor.take(7).toList();
+  final orden = todas.length <= 8
+      ? todas
+      : todas.where(visibles.contains).toList();
+  final otros = conValor.skip(visibles.length).fold<int>(0, (s, f) => s + valor(f));
+  return [
+    for (final f in visibles)
+      (
+        nombre: '${f.concepto['nombre']}',
+        valor: valor(f),
+        color: orden.indexOf(f),
+      ),
+    if (otros > 0) (nombre: 'OTROS', valor: otros, color: null),
+  ];
 }
 
 /// Meses con presupuesto o planillas, del más reciente al más antiguo.

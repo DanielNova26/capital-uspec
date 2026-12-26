@@ -255,6 +255,12 @@ Future<void> abrirPestana(WidgetTester tester, String titulo) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> abrirMaestro(WidgetTester tester, String clave) async {
+  await abrirPestana(tester, 'Maestros');
+  await tester.tap(find.byKey(ValueKey('maestro_$clave')));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   test(
     'formatos condicionales no remapean porcentajes y los IDs custom no colisionan',
@@ -501,7 +507,7 @@ void main() {
           categoriasPorNit: const {},
         ),
       );
-      expect(libro.tables.keys, containsAll(['POR EDAD', 'POR CATEGORIA', 'POR TERCERO', 'DETALLE']));
+      expect(libro.tables.keys, containsAll(['POR EDAD', 'POR CATEGORIA', 'POR CENTRO DE COSTO', 'POR TERCERO', 'DETALLE']));
       // La factura pagada no aparece en el detalle.
       expect(libro.tables['DETALLE']!.rows.length, 3);
     });
@@ -525,10 +531,9 @@ void main() {
             );
             expect(find.text('UNIÓN TEMPORAL DE PRUEBA'), findsOneWidget);
             for (final pestana in [
-              'Terceros',
-              'Conceptos',
+              'Maestros',
               'Presupuesto',
-              'Nueva entrada',
+              'Recibos de caja',
               'Cuentas por pagar',
               'Planillas',
               'Resumen',
@@ -538,6 +543,16 @@ void main() {
               await tester.pumpAndSettle();
               await tester.tap(tab);
               await tester.pumpAndSettle();
+              if (pestana == 'Maestros') {
+                await tester.tap(find.byKey(const ValueKey('maestro_conceptos')));
+                await tester.pumpAndSettle();
+              }
+              if (pestana == 'Cuentas por pagar') {
+                await tester.tap(find.text('Por edades'));
+                await tester.pumpAndSettle();
+                await tester.tap(find.text('Por centro de costo'));
+                await tester.pumpAndSettle();
+              }
               final error = tester.takeException();
 
               expect(
@@ -558,7 +573,7 @@ void main() {
       final d = datos('tesoreria');
       d['terceros'] = [for (var i = 0; i < cantidad; i++) tercero('90012345$i', 'PROVEEDOR $i')];
       await montar(tester, d, ancho: 1920);
-      await abrirPestana(tester, 'Terceros');
+      await abrirMaestro(tester, 'terceros');
       final tabla = find.byType(DataTable).last;
       expect(tester.getSize(tabla).width, greaterThanOrEqualTo(1868));
       if (cantidad > 20) {
@@ -593,7 +608,7 @@ void main() {
     await abrirPestana(tester, 'Cuentas por pagar');
     expect(find.text('Cargar desde Excel'), findsOneWidget);
     expect(find.text('17/12/2026 · 21:15 (Colombia)'), findsOneWidget);
-    await abrirPestana(tester, 'Terceros');
+    await abrirMaestro(tester, 'terceros');
     expect(find.text('PROVEEDOR LOCAL'), findsOneWidget);
     expect(find.text('SIN BANCO'), findsNothing);
     await tester.tap(find.textContaining('Por completar'));
@@ -694,6 +709,209 @@ void main() {
       await File('$salida/anticipos.pdf').writeAsBytes(anticiposPdf);
     }
   });
+
+  test('campos numéricos: pesos y porcentajes admitidos', () {
+    for (final v in ['', '1', '1.250.000', '1250000,5', '0,01']) {
+      expect(pesosEscribibles(v), isTrue, reason: v);
+    }
+    for (final v in ['a', '&&', '-5', ',5', '1,234', '1,2,3', '1 000']) {
+      expect(pesosEscribibles(v), isFalse, reason: v);
+    }
+    expect(porcentajeEscribible('0,966'), isTrue);
+    expect(porcentajeEscribible('12.5'), isTrue);
+    expect(porcentajeEscribible('1.234,5'), isFalse);
+  });
+
+  test('texto de uno o varios meses', () {
+    expect(periodosTexto(['2026-12']), 'Diciembre 2026');
+    expect(periodosTexto(['2026-03', '2026-01', '2026-02']), 'Enero – Marzo 2026');
+    expect(periodosTexto(['2025-12', '2026-01']), 'Diciembre 2025 – Enero 2026');
+    expect(periodosTexto(['2026-01', '2026-03', '2026-06']), 'Ene, Mar y Jun 2026');
+    expect(periodosTexto(['2025-01', '2026-03']), '2 meses');
+    expect(
+      periodosTexto([for (var m = 1; m <= 12; m++) '2026-${'$m'.padLeft(2, '0')}']),
+      'Año 2026',
+    );
+  });
+
+  test('distribución de erogaciones: orden, OTROS y color estable', () {
+    List<FilaPresupuesto> filas(int n) => [
+      for (var i = 0; i < n; i++)
+        FilaPresupuesto({'id': '$i', 'codigo': 'S${'$i'.padLeft(2, '0')}', 'nombre': 'C$i', 'tipo': 'salida'})
+          ..presupuesto = (i + 1) * 100
+          ..ejecutadoManual = i == 0 ? 900 : 0,
+    ];
+    final cuatro = distribucionEgresos(filas(4), (f) => f.presupuesto);
+    expect(cuatro.map((p) => p.nombre), ['C3', 'C2', 'C1', 'C0']);
+    expect(cuatro.last.color, 0);
+    expect(distribucionEgresos(filas(4), (f) => f.ejecutado).single.color, 0);
+    final diez = distribucionEgresos(filas(10), (f) => f.presupuesto);
+    expect(diez, hasLength(8));
+    expect(diez.last, (nombre: 'OTROS', valor: 600, color: null));
+    expect(diez.fold<int>(0, (s, p) => s + p.valor), 5500);
+  });
+
+  test('cartera por centro de costo une nombres iguales y marca los vacíos', () {
+    TesoreriaDato f(String centro, int saldo) => {
+      'nit': '1', 'estado': 'pendiente', 'vencimiento': '2026-12-01',
+      'saldoCentavos': saldo, 'centroCosto': centro,
+    };
+    final filas = agruparCartera(
+      [f('Cómbita', 100), f('CÓMBITA', 50), f('', 20)],
+      hoy: DateTime(2026, 12, 16),
+      por: AgrupacionCartera.centro,
+    );
+    expect(filas.map((x) => (x.clave, x.total)), [('CÓMBITA', 150), (sinCentroCartera, 20)]);
+  });
+
+  testWidgets('presupuesto suma varios meses, sin edición, y muestra la caja neta', (tester) async {
+    await montar(tester, datos('desarrollador'), alto: 3000);
+    await abrirPestana(tester, 'Presupuesto');
+    expect(find.text('Caja neta ejecutada'), findsOneWidget);
+    // Entradas 0 − (ajuste 1.000 + planilla pagada 99).
+    expect(find.text(r'-$ 1.099'), findsWidgets);
+    expect(find.textContaining('éficit'), findsNothing);
+    expect(find.textContaining('uperávit'), findsNothing);
+    expect(find.byType(BorrarTesoreria), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Diciembre 2026'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Varios meses'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('NOV'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Aplicar 2 meses'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OutlinedButton, 'Noviembre – Diciembre 2026'), findsOneWidget);
+    // 20.000 de diciembre y 15.000 de noviembre.
+    expect(
+      find.descendant(of: find.byType(CeldaMonedaTesoreria), matching: find.text(r'$ 35.000')),
+      findsWidgets,
+    );
+    expect(
+      tester.widgetList<CeldaMonedaTesoreria>(find.byType(CeldaMonedaTesoreria)).any((c) => c.editable),
+      isFalse,
+    );
+    expect(find.byType(BorrarTesoreria), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('presupuesto compacto: todas las filas comparten columnas', (tester) async {
+    for (final ancho in [390.0, 768.0]) {
+      await montar(tester, datos('tesoreria'), ancho: ancho, alto: 4000);
+      await abrirPestana(tester, 'Presupuesto');
+      for (final etiqueta in ['Ejecutado', 'Falta', 'En planillas']) {
+        final x = tester
+            .widgetList<Text>(find.text(etiqueta))
+            .where((t) => t.style == Theme.of(tester.element(find.byType(PresupuestoTab))).textTheme.labelSmall)
+            .length;
+        expect(x, 4, reason: etiqueta);
+      }
+      final posiciones = {
+        for (final e in find.text('Falta').evaluate())
+          (e.renderObject! as RenderBox).localToGlobal(Offset.zero).dx,
+      };
+      expect(posiciones, hasLength(1));
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('volver recorre las pestañas antes de salir del módulo', (tester) async {
+    for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
+      await montar(tester, datos('tesoreria'), platform: platform);
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+      nav.push(MaterialPageRoute<void>(
+        builder: (_) => TesoreriaWorkspace(
+          empresaId: 'A',
+          data: datos('tesoreria'),
+          onOperate: (_, [d = const {}]) async => {},
+          onReload: () async {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final tabs = tester.widget<TabBar>(find.byType(TabBar)).controller!;
+      final inicial = tabs.index;
+      await abrirPestana(tester, 'Presupuesto');
+      await abrirPestana(tester, 'Cuentas por pagar');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tabs.index, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tabs.index, inicial);
+      expect(nav.canPop(), isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(nav.canPop(), isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('la flecha del encabezado sale del módulo y el resumen abre su maestro', (tester) async {
+    await montar(tester, datos('tesoreria'), alto: 3000);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+    nav.push(MaterialPageRoute<void>(
+      builder: (_) => TesoreriaWorkspace(
+        empresaId: 'A',
+        data: datos('tesoreria'),
+        onOperate: (_, [d = const {}]) async => {},
+        onReload: () async {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await abrirMaestro(tester, 'conceptos');
+    await abrirPestana(tester, 'Resumen');
+    await tester.tap(find.textContaining('por completar'));
+    await tester.pumpAndSettle();
+    expect(find.text('PROVEEDOR LOCAL'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(nav.canPop(), isFalse);
+  });
+
+  for (final ancho in [390.0, 1366.0]) {
+    testWidgets('centro de costo: filtro y asignación a $ancho', (tester) async {
+      final llamadas = <(String, TesoreriaDato)>[];
+      final d = datos('tesoreria');
+      d['centros'] = [
+        {'id': 'A_1', 'codigo': '10', 'nombre': 'Cómbita', 'activo': true},
+        {'id': 'A_2', 'codigo': '20', 'nombre': 'Cerrado', 'activo': false},
+      ];
+      final base = (d['cuentas'] as List<TesoreriaDato>)[1];
+      d['cuentas'] = [
+        {...base, 'centroCosto': 'Cómbita', 'centroCostoId': 'A_1'},
+        {...base, 'id': 'f9', 'factura': 'FAC-009'},
+      ];
+      await montar(
+        tester, d, ancho: ancho, alto: 1600,
+        operar: (a, [x = const {}]) async {
+          llamadas.add((a, x));
+          return {};
+        },
+      );
+      await abrirPestana(tester, 'Cuentas por pagar');
+      expect(find.textContaining('FAC-002'), findsOneWidget);
+      await tester.tap(find.text('Todos los centros').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(sinCentroCartera).hitTestable().last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('FAC-002'), findsNothing);
+      expect(find.textContaining('FAC-009'), findsOneWidget);
+      await tester.tap(find.byType(Checkbox).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Centro de costo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sin centro de costo').hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('20 · Cerrado'), findsNothing);
+      await tester.tap(find.text('10 · Cómbita').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Guardar'));
+      await tester.pumpAndSettle();
+      expect(llamadas.single.$1, 'asignarCentroCosto');
+      expect(llamadas.single.$2, {'ids': ['f9'], 'centroCostoId': 'A_1'});
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('Firmas confirma el pago y el correo se envía con una acción aparte', (tester) async {
     var pagada = false;
@@ -822,7 +1040,7 @@ void main() {
         return {'id': 'x', 'codigo': 'S02'};
       },
     );
-    await abrirPestana(tester, 'Conceptos');
+    await abrirMaestro(tester, 'conceptos');
     await tester.tap(find.widgetWithText(FilledButton, 'Salida'));
     await tester.pumpAndSettle();
     expect(find.text('S02'), findsOneWidget);
@@ -929,13 +1147,13 @@ void main() {
     expect(enviado?['tercerosFirma'], d['terceros']);
   });
 
-  testWidgets('Nueva entrada registra concepto, valor y observación del ingreso', (tester) async {
+  testWidgets('Recibo de caja registra concepto, valor y observación del ingreso', (tester) async {
     final llamadas = <(String, TesoreriaDato)>[];
     await montar(tester, datos('tesoreria'), ancho: 390, alto: 844, operar: (a, [d = const {}]) async {
       llamadas.add((a, d));
       return {'id': 'entrada-1'};
     });
-    final tab = find.descendant(of: find.byType(TabBar), matching: find.text('Nueva entrada'));
+    final tab = find.descendant(of: find.byType(TabBar), matching: find.text('Recibos de caja'));
     await tester.ensureVisible(tab);
     await tester.tap(tab);
     await tester.pumpAndSettle();
@@ -943,10 +1161,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('E01 ·').last);
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextFormField, 'Valor recibido'), '1.234,56');
+    expect(find.text('Recibo de caja'), findsOneWidget);
+    final valor = find.widgetWithText(TextFormField, 'Valor recibido');
+    await tester.enterText(valor, '&&&&fffff');
+    expect(tester.widget<TextFormField>(valor).controller!.text, isEmpty);
+    await tester.enterText(valor, r'$ 1.234,56');
+    expect(tester.widget<TextFormField>(valor).controller!.text, '1.234,56');
+    await tester.enterText(valor, '1.234,56a');
+    expect(tester.widget<TextFormField>(valor).controller!.text, '1.234,56');
     await tester.enterText(find.widgetWithText(TextField, 'Observación (opcional)'), 'Consignación de cliente');
-    await tester.ensureVisible(find.text('Registrar entrada'));
-    await tester.tap(find.text('Registrar entrada'));
+    await tester.ensureVisible(find.text('Registrar recibo'));
+    await tester.tap(find.text('Registrar recibo'));
     await tester.pumpAndSettle();
     expect(llamadas.single.$1, 'registrarEntrada');
     expect(llamadas.single.$2['conceptoId'], 'entrada');
@@ -1277,7 +1502,7 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await montar(tester, datos('tesoreria'), ancho: ancho, alto: 1600, escala: escala);
-      for (final pestana in ['Terceros', 'Conceptos', 'Presupuesto', 'Cuentas por pagar', 'Planillas']) {
+      for (final pestana in ['Maestros', 'Presupuesto', 'Cuentas por pagar', 'Planillas']) {
         final tab = find.descendant(of: find.byType(TabBar), matching: find.text(pestana));
         await tester.ensureVisible(tab);
         await tester.pumpAndSettle();
@@ -1303,7 +1528,7 @@ void main() {
         };
       },
     );
-    await abrirPestana(tester, 'Terceros');
+    await abrirMaestro(tester, 'terceros');
     await tester.tap(find.textContaining('Traer datos de RUT (2)'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Traer datos'));

@@ -61,7 +61,7 @@ export function gerenciaPresupuestoVigente(u: TesoreriaDato, empresaId: string,
 export const ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
   "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
   "prepararFirma", "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
-  "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut"];
+  "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto"];
 
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
 export const TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];
@@ -127,6 +127,28 @@ export function seleccionarCuentas(ids: string[], cuentas: TesoreriaDato[], peri
 
 export function normalizarEmpresaExcel(v: unknown): string {
   return String(v ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ");
+}
+
+// ─── Centros de costo ────────────────────────────────────────────────────────
+
+// Mismo maestro de la empresa (TBL_CENTROS_COSTOS); Tesorería solo lo consulta.
+export function proyectarCentros(docs: TesoreriaDato[]): TesoreriaDato[] {
+  return docs.map((c) => {
+    const codigo = String(c.codigo ?? "").trim();
+    return {id: String(c.id), centroId: String(c.centroId ?? c.id).trim(), codigo,
+      nombre: String(c.nombre || c.descripcion || codigo || c.id).trim(),
+      activo: c.enabled !== false && c.activo !== false};
+  }).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+}
+
+// Reconoce un centro escrito en el Excel por nombre o código. Si dos centros
+// coinciden no se adivina: la factura conserva el texto del archivo.
+export function resolverCentro(valor: unknown, centros: TesoreriaDato[]): TesoreriaDato | undefined {
+  const v = normalizarEmpresaExcel(valor);
+  if (!v) return undefined;
+  const candidatos = centros.filter((c) => c.activo && [c.id, c.centroId, c.codigo, c.nombre,
+    `${c.codigo} - ${c.nombre}`].some((x) => normalizarEmpresaExcel(x) === v));
+  return candidatos.length === 1 ? candidatos[0] : undefined;
 }
 
 // ─── Terceros ────────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
-// Módulo de Tesorería: pestañas Terceros, Conceptos, Presupuesto, Cuentas por
-// pagar, Planillas, Firmas y Resumen, con el nombre de la empresa activa como
+// Módulo de Tesorería: pestañas Maestros (Terceros y Conceptos), Presupuesto,
+// Recibos de caja, Cuentas por pagar, Planillas, Firmas y Resumen, con el nombre de la empresa activa como
 // título.
 //
 // Todo dato y permiso viene del servidor (`ppTesoreriaOperar`); las pestañas
@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/guarded_module_page.dart';
@@ -364,14 +365,13 @@ class TesoreriaWorkspace extends StatefulWidget {
 class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
     with SingleTickerProviderStateMixin {
   late final List<_Pestana> _pestanas = [
-    const _Pestana('terceros', 'Terceros', Icons.people_alt_outlined),
-    const _Pestana('conceptos', 'Conceptos', Icons.category_outlined),
+    const _Pestana('maestros', 'Maestros', Icons.folder_shared_outlined),
     const _Pestana(
       'presupuesto',
       'Presupuesto',
       Icons.account_balance_wallet_outlined,
     ),
-    const _Pestana('entradas', 'Nueva entrada', Icons.add_card_outlined),
+    const _Pestana('entradas', 'Recibos de caja', Icons.add_card_outlined),
     const _Pestana('cuentas', 'Cuentas por pagar', Icons.receipt_long_outlined),
     const _Pestana('planillas', 'Planillas', Icons.playlist_add_check),
     if (widget.firmasBuilder != null)
@@ -382,10 +382,38 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
     length: _pestanas.length,
     vsync: this,
     initialIndex: _pestanas.indexWhere(
-      (p) => p.clave == (widget.abrirConceptos ? 'conceptos' : 'resumen'),
+      (p) => p.clave == (widget.abrirConceptos ? 'maestros' : 'resumen'),
     ),
-  );
+  )..addListener(_alCambiarPestana);
+  late var _maestro = widget.abrirConceptos ? 'conceptos' : 'terceros';
   var _recargando = false;
+
+  /// Pestañas visitadas: "atrás" del navegador o de Android vuelve por ellas
+  /// antes de salir al inicio.
+  final _visitadas = <int>[];
+  var _actual = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _actual = _tabs.index;
+  }
+
+  void _alCambiarPestana() {
+    if (_tabs.index == _actual) return;
+    setState(() {
+      _visitadas
+        ..remove(_tabs.index)
+        ..add(_actual);
+      _actual = _tabs.index;
+    });
+  }
+
+  void _volver() {
+    final anterior = _visitadas.removeLast();
+    setState(() => _actual = anterior);
+    _tabs.animateTo(anterior);
+  }
 
   @override
   void dispose() {
@@ -394,7 +422,11 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
   }
 
   void _irA(String clave) {
-    final i = _pestanas.indexWhere((p) => p.clave == clave);
+    final maestro = clave == 'terceros' || clave == 'conceptos';
+    if (maestro) setState(() => _maestro = clave);
+    final i = _pestanas.indexWhere(
+      (p) => p.clave == (maestro ? 'maestros' : clave),
+    );
     if (i >= 0) _tabs.animateTo(i);
   }
 
@@ -425,8 +457,11 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
     );
     Widget pestana(_Pestana p) => _MantenerVivo(
       child: switch (p.clave) {
-        'terceros' => TercerosTab(ctx: ctx),
-        'conceptos' => ConceptosTab(ctx: ctx),
+        'maestros' => _Maestros(
+          ctx: ctx,
+          actual: _maestro,
+          onChanged: (m) => setState(() => _maestro = m),
+        ),
         'presupuesto' => PresupuestoTab(ctx: ctx),
         'entradas' => EntradasTab(ctx: ctx),
         'cuentas' => CuentasTab(
@@ -443,10 +478,17 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
     );
     final escala = MediaQuery.textScalerOf(context);
     final altoTitulo = escala.scale(17) * 1.25 + escala.scale(12) * 1.4 + 16;
-    return Theme(
+    // En iPhone el gesto lateral cierra el módulo: bloquearlo lo dejaría sin
+    // salida natural. La flecha de arriba siempre sale del módulo.
+    final gestoIos =
+        !kIsWeb && Theme.of(context).platform == TargetPlatform.iOS;
+    final contenido = Theme(
       data: temaTesoreria(Theme.of(context)),
       child: Scaffold(
         appBar: AppBar(
+          leading: ModalRoute.of(context)?.canPop == true
+              ? BackButton(onPressed: () => Navigator.of(context).pop())
+              : null,
           toolbarHeight: altoTitulo > kToolbarHeight
               ? altoTitulo
               : kToolbarHeight,
@@ -535,7 +577,61 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
         ),
       ),
     );
+    return PopScope(
+      canPop: _visitadas.isEmpty || gestoIos,
+      onPopInvokedWithResult: (salio, _) {
+        if (!salio && _visitadas.isNotEmpty) _volver();
+      },
+      child: contenido,
+    );
   }
+}
+
+/// Terceros y Conceptos bajo una sola pestaña; cada uno conserva sus filtros.
+class _Maestros extends StatelessWidget {
+  const _Maestros({
+    required this.ctx,
+    required this.actual,
+    required this.onChanged,
+  });
+  final TesoreriaCtx ctx;
+  final String actual;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final (clave, titulo, icono) in const [
+              ('terceros', 'Terceros', Icons.people_alt_outlined),
+              ('conceptos', 'Conceptos', Icons.category_outlined),
+            ])
+              ChoiceChip(
+                key: ValueKey('maestro_$clave'),
+                selected: actual == clave,
+                showCheckmark: false,
+                avatar: Icon(icono, size: 18),
+                label: Text(titulo),
+                onSelected: (_) => onChanged(clave),
+              ),
+          ],
+        ),
+      ),
+      Expanded(
+        child: IndexedStack(
+          sizing: StackFit.expand,
+          index: actual == 'terceros' ? 0 : 1,
+          children: [TercerosTab(ctx: ctx), ConceptosTab(ctx: ctx)],
+        ),
+      ),
+    ],
+  );
 }
 
 class _MantenerVivo extends StatefulWidget {

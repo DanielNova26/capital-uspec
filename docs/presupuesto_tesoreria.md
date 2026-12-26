@@ -12,18 +12,21 @@ Antecedente: primera entrega «Presupuesto y tesorería · En ejecución» del
 Tesorería abre en **Resumen**. El encabezado muestra el **nombre de la empresa
 activa** y estas pestañas, en este orden:
 
-1. **Terceros**.
-2. **Conceptos**.
-3. **Presupuesto** mensual.
-4. **Nueva entrada** para registrar ingresos recibidos y consultar su historial.
-5. **Cuentas por pagar** con informe por edades.
-6. **Planillas** de Tesorería.
-7. **Firmas**, con verificación por tercero y avisos al abrir una planilla firmada.
-8. **Resumen** con avance de entradas y egresos, y barras de egresos por concepto.
+1. **Maestros**, que agrupa **Terceros** y **Conceptos**.
+2. **Presupuesto** mensual.
+3. **Recibos de caja** para registrar ingresos recibidos y consultar su historial.
+4. **Cuentas por pagar** con informe por edades.
+5. **Planillas** de Tesorería.
+6. **Firmas**, con verificación por tercero y avisos al abrir una planilla firmada.
+7. **Resumen** con avance de entradas y egresos, y barras de egresos por concepto.
 
 Si la empresa no tiene Tesorería habilitada para el nivel de la persona, la
 app abre el tablero de firmas como antes. Todos los valores se muestran como
 `$ 1.234.567`; meses y fechas se eligen en calendario, nunca se escriben.
+
+«Atrás» del navegador o de Android vuelve a la pestaña anterior y solo sale del
+módulo cuando ya no hay más. La flecha del encabezado siempre sale. Los campos
+de dinero rechazan letras y símbolos mientras se escribe.
 
 ## Permisos
 
@@ -83,11 +86,15 @@ propio. Los conceptos inactivos conservan su código e historial.
   avisa y se recarga.
 - Tabla gerencial: CONCEPTO, PRESUPUESTO, EJECUTADO, EN PLANILLAS, FALTA,
   % EJECUCIÓN, agrupada en **Entradas** y **Erogaciones**, con totales y
-  resultado: **superávit** (positivo) o **déficit** (negativo).
+  **caja neta** presupuestada y ejecutada (entradas menos erogaciones, con signo).
+- El calendario permite elegir **varios meses**: los valores se suman y no se
+  editan hasta volver a un solo mes.
+- Torta con el porcentaje de cada concepto en las erogaciones, ejecutadas o
+  presupuestadas. Con más de ocho conceptos, los menores se unen en OTROS.
 - Las planillas pasan a **Ejecutado** en la fecha de la firma de Gerencia.
   Confirmar el pago más tarde actualiza cartera y anticipos. «En planillas»
   recoge las erogaciones que siguen en el circuito de firma.
-- Los ingresos de **Nueva entrada** se imputan según su fecha de ingreso y
+- Los **Recibos de caja** se imputan según su fecha de ingreso y
   quedan asociados a un concepto, un valor y sus referencias. Los ajustes
   manuales se muestran por separado en el detalle del ejecutado. Para pagos
   históricos sin fecha de firma se usa la fecha de pago si está disponible.
@@ -96,7 +103,17 @@ propio. Los conceptos inactivos conservan su código e historial.
   Bogotá) con el estado del mes y corte al día anterior, si Admin lo activa y
   hay lista asignada en la ruta `tesoreria_presupuesto_diario`.
 
+  Este mensaje conserva «superávit/déficit» porque su texto está en Meta.
+
 ## Cuentas por pagar
+
+- **Centro de costo o unidad de negocio**: usa el maestro de la empresa
+  (`TBL_CENTROS_COSTOS`), que se administra fuera de Tesorería. Se asigna al
+  registrar la factura, por nombre o código en el Excel, o después desde la lista
+  (`asignarCentroCosto`). Un texto del Excel que no esté en el maestro se
+  conserva como llegó. Hay filtro, agrupación, columna y hoja de Excel por centro.
+- Los reportes PDF se abren en ventana nueva (visor del equipo en Android y
+  iPhone), con % del total y el detalle de facturas agrupado por edad.
 
 - Plantilla: EMPRESA (DEUDOR), NIT, TERCERO, FACTURA, FECHA FACTURA, FECHA
   VENCIMIENTO, VALOR FACTURA, SALDO, CENTRO DE COSTO. Ya no lleva código de
@@ -171,6 +188,7 @@ propio. Los conceptos inactivos conservan su código e historial.
   y enviar avisos con el buzón configurado en Admin. Antes de confirmar
   la transferencia, el correo comunica la aprobación para pago. Con el
   pago confirmado en Tesorería, el correo comunica la transferencia.
+  Ningún correo sale solo: se eligen los terceros y se envían.
   Cada envío registra el estado por tercero.
 - **Archivo plano**: una transferencia por tercero y cuenta (suma de sus
   líneas), código ACH exacto del banco (incluidos Nequi 0507 y Daviplata

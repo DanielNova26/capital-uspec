@@ -25,6 +25,20 @@ Color colorBueno(BuildContext c) =>
     _oscuro(c) ? const Color(0xFF53C556) : const Color(0xFF006C10);
 Color colorCritico(BuildContext c) => const Color(0xFFDC3C3D);
 
+/// Ocho tonos validados para distinguir conceptos, en orden fijo.
+Color colorConceptoEgreso(BuildContext c, int? posicion) {
+  if (posicion == null) return Theme.of(c).colorScheme.outline;
+  const claros = [
+    0xFF257DE0, 0xFFF47230, 0xFF00B894, 0xFFF2A600, //
+    0xFFEE7FAC, 0xFF008A17, 0xFF6A4CE2, 0xFFEC4647,
+  ];
+  const oscuros = [
+    0xFF338CED, 0xFFE76624, 0xFF00A888, 0xFFD28E05, //
+    0xFFE24D8B, 0xFF0AAC23, 0xFF9887EF, 0xFFEB6263,
+  ];
+  return Color((_oscuro(c) ? oscuros : claros)[posicion % 8]);
+}
+
 const _rampaEdades = [
   Color(0xFF84B9F3),
   Color(0xFF519CED),
@@ -288,6 +302,188 @@ class GraficoPresupuestoMes extends StatelessWidget {
   }
 }
 
+/// Torta con el peso de cada concepto en las erogaciones. La lista al lado da
+/// el nombre, el valor y el porcentaje exactos de cada porción.
+class GraficoDistribucionEgresos extends StatefulWidget {
+  const GraficoDistribucionEgresos(this.r, {super.key});
+  final ResumenPresupuesto r;
+
+  @override
+  State<GraficoDistribucionEgresos> createState() =>
+      _GraficoDistribucionEgresosState();
+}
+
+class _GraficoDistribucionEgresosState
+    extends State<GraficoDistribucionEgresos> {
+  bool? _presupuesto;
+  int? _tocada;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.r;
+    // Sin ejecución todavía, lo útil es ver cómo se reparte el presupuesto.
+    final presupuesto = _presupuesto ?? r.salidasEjecutado == 0;
+    final porciones = distribucionEgresos(
+      r.salidas,
+      presupuesto ? (f) => f.presupuesto : (f) => f.ejecutado,
+    );
+    final total = porciones.fold<int>(0, (s, p) => s + p.valor);
+    final tocada = _tocada != null && _tocada! < porciones.length
+        ? _tocada
+        : null;
+    final tema = Theme.of(context);
+
+    final torta = SizedBox.square(
+      dimension: 190,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          PieChart(
+            PieChartData(
+              startDegreeOffset: -90,
+              sectionsSpace: 2,
+              centerSpaceRadius: 46,
+              pieTouchData: PieTouchData(
+                touchCallback: (evento, respuesta) {
+                  final i = evento.isInterestedForInteractions
+                      ? respuesta?.touchedSection?.touchedSectionIndex
+                      : null;
+                  final nueva = i == null || i < 0 ? null : i;
+                  if (nueva != _tocada) setState(() => _tocada = nueva);
+                },
+              ),
+              sections: [
+                for (final (i, p) in porciones.indexed)
+                  PieChartSectionData(
+                    value: p.valor / 100,
+                    color: colorConceptoEgreso(context, p.color),
+                    radius: i == tocada ? 48 : 42,
+                    showTitle: false,
+                  ),
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 82,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                tocada == null
+                    ? copTesoreria(total, compacto: true, entero: true)
+                    : porcentajeTesoreria(porciones[tocada].valor, total),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final lista = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, p) in porciones.indexed)
+          Container(
+            color: i == tocada ? tema.colorScheme.surfaceContainerHighest : null,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 12,
+                  height: 12,
+                  margin: const EdgeInsets.only(top: 3, right: 8),
+                  decoration: BoxDecoration(
+                    color: colorConceptoEgreso(context, p.color),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(p.nombre),
+                      Text(
+                        copTesoreria(p.valor, entero: true),
+                        style: tema.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  porcentajeTesoreria(p.valor, total),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final (valor, nombre) in const [
+              (false, 'Ejecutado'),
+              (true, 'Presupuesto'),
+            ])
+              ChoiceChip(
+                selected: presupuesto == valor,
+                label: Text(nombre),
+                onSelected: (_) => setState(() {
+                  _presupuesto = valor;
+                  _tocada = null;
+                }),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (total == 0)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(
+              presupuesto
+                  ? 'Sin erogaciones presupuestadas.'
+                  : 'Sin erogaciones ejecutadas.',
+              textAlign: TextAlign.center,
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, c) =>
+                c.maxWidth >= MediaQuery.textScalerOf(context).scale(44) * 10
+                ? Row(
+                    children: [
+                      torta,
+                      const SizedBox(width: 20),
+                      Expanded(child: lista),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(child: torta),
+                      const SizedBox(height: 12),
+                      lista,
+                    ],
+                  ),
+          ),
+      ],
+    );
+  }
+}
+
 /// Cartera por edades: una barra por rango, de corriente a más de 60 días.
 class GraficoEdades extends StatelessWidget {
   const GraficoEdades(this.totales, {super.key, this.alto = 220});
@@ -389,13 +585,19 @@ class AvanceTesoreria extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 6),
-          Text(
-            f == null ? '—' : '${(f * 100).round()} %',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: excedido ? colorCritico(context) : null,
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: ancho * 0.6),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                f == null ? '—' : '${(f * 100).round()} %',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900,
+                  color: excedido ? colorCritico(context) : null,
+                ),
+              ),
             ),
           ),
         ],
