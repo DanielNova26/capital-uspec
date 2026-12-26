@@ -9,7 +9,8 @@
 - Los campos de dinero usan un solo filtro, `formatoPesosTesoreria`. El envío de confirmaciones no cambió: sigue siendo manual y ahora se explica en la pantalla.
 - El WhatsApp diario de presupuesto conserva «superávit/déficit»: cambiarlo exige una plantilla nueva en Meta.
 - Validación: 338 pruebas de Gestión Documental y catálogo de maestros, 394 del servidor (1 omitida) y 11 con emulador de Firestore. Pestañas sin desbordes a 390, 768, 1024 y 1366 px con texto normal y doble. En Chrome, con la política de seguridad de producción, el PDF abrió en otra ventana.
-- **Pendiente:** desplegar `ppTesoreriaOperar` y publicar la Web (servidor primero; sin él no aparece la lista de centros). No se probó en Safari de iPad o iPhone ni en Android físico, ni con una sesión real. Las facturas ya cargadas conservan su centro como texto hasta asignarlo.
+- Publicada la Web **2.8.64 (118)** el 26 dic 2026, después de desplegar solo `ppTesoreriaOperar`. Los cuatro archivos principales coinciden por SHA-256 con la compilación en ambos dominios y la función rechaza llamadas sin sesión. No se tocaron reglas, funciones de WhatsApp ni versiones móviles.
+- **Pendiente:** recorrer Tesorería con una sesión real; probar en Safari de iPad y iPhone y en Android físico; distribuir las versiones móviles. Las facturas ya cargadas conservan su centro como texto hasta asignarlo.
 
 ## 2026-12-22 — Plantillas de WhatsApp y verificación de Google: relevo de Codex (Claude)
 
