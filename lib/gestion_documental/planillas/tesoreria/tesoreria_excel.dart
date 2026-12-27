@@ -4,6 +4,7 @@ import '../../../compras/compras_excel_export.dart';
 import '../pp_excel_parser.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_service.dart';
+import 'tesoreria_movimientos.dart';
 
 // ─── Terceros ───────────────────────────────────────────────────────────────
 
@@ -40,6 +41,36 @@ Uint8List informeTercerosTesoreria(List<TesoreriaDato> terceros) =>
     ]);
 
 // ─── Cuentas por pagar ──────────────────────────────────────────────────────
+
+Uint8List informePresupuestoTesoreria({
+  required ResumenPresupuesto resumen,
+  required List<MovimientoPresupuesto> movimientos,
+  required List<String> periodos,
+}) {
+  final nombres = {for (final f in resumen.filas) f.id: '${f.concepto['codigo']} · ${f.concepto['nombre']}'};
+  HojaExcelConsulta detalle(String nombre, String? tipo, bool reservado) => HojaExcelConsulta(
+    nombre: nombre,
+    columnas: const ['FECHA O PERÍODO', 'CONCEPTO', 'ORIGEN', 'REFERENCIA', 'DETALLE', 'ESTADO', 'VALOR'],
+    columnasNumericas: const {6},
+    filas: [for (final m in movimientos)
+      if (m.reservado == reservado && (tipo == null || m.tipo == tipo))
+        [m.fechaTexto, nombres[m.conceptoId] ?? m.conceptoId, m.origen, m.referencia,
+          m.detalle, m.estado, (m.valorCentavos / 100).toString()]],
+  );
+  return construirExcelHojas([
+    HojaExcelConsulta(nombre: 'RESUMEN',
+      columnas: const ['PERÍODOS', 'TIPO', 'CONCEPTO', 'PRESUPUESTO', 'EJECUTADO', 'EN FIRMA', 'DISPONIBLE'],
+      columnasNumericas: const {3, 4, 5, 6},
+      filas: [for (final f in resumen.filas)
+        [periodosTexto(periodos), f.tipo == 'entrada' ? 'Ingreso' : 'Egreso', nombres[f.id]!,
+          (f.presupuesto / 100).toString(), (f.ejecutado / 100).toString(),
+          (f.reservado / 100).toString(), (f.falta / 100).toString()]],
+    ),
+    detalle('INGRESOS', 'entrada', false),
+    detalle('EGRESOS', 'salida', false),
+    detalle('EN FIRMA', null, true),
+  ]);
+}
 
 const columnasPlantillaCuentas = [
   'EMPRESA (DEUDOR)',
@@ -326,11 +357,6 @@ ImportacionTesoreria leerCuentasTesoreria(
 
 // ─── Cartera por edades ─────────────────────────────────────────────────────
 
-List<String> _filaEdades(FilaCartera f) => [
-  for (final e in kEdadesCartera) copTesoreria(f.porEdad[e]),
-  copTesoreria(f.total),
-];
-
 /// Informe de cuentas por pagar por edades: por edad, categoría, centro de
 /// costo y tercero, más el detalle de facturas agrupado por edad.
 Uint8List informeCarteraTesoreria(
@@ -380,29 +406,32 @@ Uint8List informeCarteraTesoreria(
   return construirExcelHojas([
     HojaExcelConsulta(
       nombre: 'POR EDAD',
+      columnasNumericas: const {1, 2},
       columnas: const ['EDAD', 'SALDO', '% DEL TOTAL'],
       filas: [
         for (final f in porEdad)
           [
             f.clave,
-            copTesoreria(f.total),
-            porcentajeTesoreria(f.total, total, espacio: false),
+            (f.total / 100).toString(),
+            (total == 0 ? 0 : f.total * 100 / total).toString(),
           ],
-        ['TOTAL', copTesoreria(total), '100%'],
+        ['TOTAL', (total / 100).toString(), '100'],
       ],
     ),
     HojaExcelConsulta(
       nombre: 'POR CATEGORIA',
+      columnasNumericas: const {1, 2, 3, 4, 5, 6, 7},
       columnas: const ['CATEGORÍA', ...kEdadesCartera, 'TOTAL DE LA CATEGORÍA'],
       filas: [
         for (final f in porCategoria)
-          if (categoria == null || f.clave == categoria) [f.clave, ..._filaEdades(f)],
+          if (categoria == null || f.clave == categoria) [f.clave, ...[for (final edad in kEdadesCartera) ((f.porEdad[edad] ?? 0) / 100).toString(), (f.total / 100).toString()]],
         if (categoria == null)
           ['Una factura puede aparecer en varias categorías. Total sin duplicados en POR EDAD.'],
       ],
     ),
     HojaExcelConsulta(
       nombre: 'POR CENTRO DE COSTO',
+      columnasNumericas: const {1, 2, 3, 4, 5, 6, 7, 8},
       columnas: const [
         'CENTRO DE COSTO',
         ...kEdadesCartera,
@@ -413,20 +442,22 @@ Uint8List informeCarteraTesoreria(
         for (final f in porCentro)
           [
             f.clave,
-            ..._filaEdades(f),
-            porcentajeTesoreria(f.total, total, espacio: false),
+            ...[for (final edad in kEdadesCartera) ((f.porEdad[edad] ?? 0) / 100).toString(), (f.total / 100).toString()],
+            (total == 0 ? 0 : f.total * 100 / total).toString(),
           ],
       ],
     ),
     HojaExcelConsulta(
       nombre: 'POR TERCERO',
+      columnasNumericas: const {2, 3, 4, 5, 6, 7, 8},
       columnas: const ['TERCERO', 'CATEGORÍA', ...kEdadesCartera, 'TOTAL'],
       filas: [
-        for (final f in porTercero) [f.clave, f.detalle, ..._filaEdades(f)],
+        for (final f in porTercero) [f.clave, f.detalle, ...[for (final edad in kEdadesCartera) ((f.porEdad[edad] ?? 0) / 100).toString(), (f.total / 100).toString()]],
       ],
     ),
     HojaExcelConsulta(
       nombre: 'DETALLE',
+      columnasNumericas: const {6, 9, 10},
       columnas: const [
         'DEUDOR',
         'NIT',
@@ -453,8 +484,8 @@ Uint8List informeCarteraTesoreria(
             '${diasVencidos(c['vencimiento'], hoy)}',
             edadCartera(c['vencimiento'], hoy),
             centroCartera(c),
-            copTesoreria(c['valorFacturaCentavos'] ?? c['saldoCentavos']),
-            copTesoreria(c['saldoCentavos']),
+            (((c['valorFacturaCentavos'] ?? c['saldoCentavos']) as num) / 100).toString(),
+            ((c['saldoCentavos'] as num) / 100).toString(),
             estadoEtiqueta(c['estado']),
           ],
       ],

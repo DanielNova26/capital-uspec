@@ -6,6 +6,7 @@
 
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'package:flutter/services.dart';
 
 import '../../../widgets/paged_list.dart';
@@ -175,6 +176,30 @@ class TesoreriaCtx {
         ? const ['Bancolombia', 'Bogotá', 'BBVA', 'Davivienda']
         : b;
   }
+
+  Map<String, String> opcionesBancoEmisor([TesoreriaDato? actual]) {
+    final opciones = {
+      for (final b in filas('bancos'))
+        if (b['activo'] != false && '${b['numeroCuenta'] ?? ''}'.isNotEmpty &&
+            '${b['tipoCuenta'] ?? ''}'.isNotEmpty)
+          '${b['id']}': '${b['codigo']} · ${b['nombreInterno']}',
+    };
+    if (opciones.isEmpty) {
+      for (final nombre in bancosEmisores) {
+        opciones['historico:$nombre'] = nombre;
+      }
+    }
+    if (actual != null) {
+      opciones.putIfAbsent(seleccionBancoEmisor(actual), () => '${actual['banco']}');
+    }
+    return opciones;
+  }
+
+  String seleccionBancoEmisor(TesoreriaDato planilla) =>
+      '${planilla['bancoId'] ?? ''}'.isNotEmpty ? '${planilla['bancoId']}' : 'historico:${planilla['banco']}';
+
+  TesoreriaDato datosBancoEmisor(String seleccion) => seleccion.startsWith('historico:')
+      ? {'banco': seleccion.substring('historico:'.length)} : {'bancoId': seleccion};
 
   TesoreriaDato? tercero(Object? documento) =>
       terceros.where((t) => t['documento'] == '$documento').firstOrNull;
@@ -879,6 +904,7 @@ Future<String?> elegirFechaTesoreria(
   final inicial = DateTime.tryParse(actual ?? '') ?? DateTime.now();
   final d = await showDatePicker(
     context: context,
+    builder: (context, child) => PointerInterceptor(child: child!),
     initialDate: inicial,
     firstDate: primera ?? DateTime(2020),
     lastDate: ultima ?? DateTime(DateTime.now().year + 2, 12, 31),
@@ -1018,7 +1044,7 @@ Future<bool> confirmarTesoreria(
 }) async =>
     await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => PointerInterceptor(child: AlertDialog(
         title: Text(titulo),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
@@ -1039,7 +1065,7 @@ Future<bool> confirmarTesoreria(
             child: Text(aceptar),
           ),
         ],
-      ),
+      )),
     ) ==
     true;
 

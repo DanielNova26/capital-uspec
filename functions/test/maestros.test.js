@@ -17,6 +17,13 @@ const {
 } = require('../lib/maestros');
 const {MODULOS_LIMPIEZA} = require('../lib/limpieza');
 
+test('la copia de bancos no traslada cuentas bancarias de otra empresa', () => {
+  const banco = MODULOS_MAESTROS.find((m) => m.id === 'planillas_pago').maestros
+    .find((m) => m.id === 'TBL_PP_TESORERIA_BANCOS');
+  assert.ok(banco.omitir.includes('numeroCuenta'));
+  assert.ok(banco.omitir.includes('tipoCuenta'));
+});
+
 test('la copia de grupos de empresa no arrastra establecimientos de origen', () => {
   const grupo = MODULOS_MAESTROS.flatMap((m) => m.maestros).find((m) => m.id === 'TBL_COMPRAS_GRUPOS');
   assert.ok(grupo.omitir.includes('centroIds'));

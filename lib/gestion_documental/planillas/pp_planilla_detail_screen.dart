@@ -759,7 +759,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
             final vinculada =
                 '${snap.data!.data()?['tesoreriaPlanillaId'] ?? ''}'.isNotEmpty;
             final panelPagos =
-                widget.avisosTesoreria && planilla.estado == PpEstado.firmada;
+                (widget.avisosTesoreria || vinculada) && planilla.estado == PpEstado.firmada;
             final mostrarDatos = panelPagos
                 ? _infoFirmadaVisible
                 : _infoPanelVisible;
@@ -875,8 +875,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
                                 ),
                                 empresaId: widget.empresaId,
                                 firmaId: planilla.planillaId,
-                                abiertoInicialmente:
-                                    isWeb && constraints.maxHeight > 500,
+                                abiertoInicialmente: constraints.maxHeight > 400,
                                 onPagoConfirmado: widget.onPagoConfirmado,
                               ),
                             ),

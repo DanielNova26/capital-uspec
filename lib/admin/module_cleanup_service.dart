@@ -146,7 +146,7 @@ const kModulosLimpieza = <ModuloLimpiezaInfo>[
     descripcion:
         'Planillas en firma y de Tesorería, cuentas por pagar, anticipos, '
         'presupuesto, lotes, flujo de firmas y sus tareas. Maestros: '
-        'beneficiarios, sus cuentas y conceptos. La bitácora se conserva.',
+        'beneficiarios, sus cuentas, conceptos y bancos emisores. La bitácora se conserva.',
     maestros: true,
   ),
   ModuloLimpiezaInfo(

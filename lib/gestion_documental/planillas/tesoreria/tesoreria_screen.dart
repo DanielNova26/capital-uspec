@@ -20,6 +20,7 @@ import '../pp_role_access.dart';
 import '../pp_service.dart';
 import 'tesoreria_conceptos.dart';
 import 'tesoreria_cuentas.dart';
+import 'tesoreria_bancos.dart';
 import 'tesoreria_entradas.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_planillas.dart';
@@ -611,6 +612,7 @@ class _Maestros extends StatelessWidget {
             for (final (clave, titulo, icono) in const [
               ('terceros', 'Terceros', Icons.people_alt_outlined),
               ('conceptos', 'Conceptos', Icons.category_outlined),
+              ('bancos', 'Bancos', Icons.account_balance_outlined),
             ])
               ChoiceChip(
                 key: ValueKey('maestro_$clave'),
@@ -626,8 +628,8 @@ class _Maestros extends StatelessWidget {
       Expanded(
         child: IndexedStack(
           sizing: StackFit.expand,
-          index: actual == 'terceros' ? 0 : 1,
-          children: [TercerosTab(ctx: ctx), ConceptosTab(ctx: ctx)],
+          index: actual == 'terceros' ? 0 : actual == 'conceptos' ? 1 : 2,
+          children: [TercerosTab(ctx: ctx), ConceptosTab(ctx: ctx), BancosTesoreriaTab(ctx: ctx)],
         ),
       ),
     ],

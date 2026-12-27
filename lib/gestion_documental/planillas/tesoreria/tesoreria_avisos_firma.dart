@@ -257,9 +257,9 @@ class _AvisosFirmaTesoreriaState extends State<AvisosFirmaTesoreria> {
             icon: const Icon(Icons.check_circle_outline),
             label: Text(_confirmando ? 'Confirmando…' : 'Confirmar pago'),
           ),
-        if (opera && grupos.isNotEmpty)
+        if (p['puedeEnviar'] == true && grupos.isNotEmpty)
           OutlinedButton.icon(
-            onPressed: _ocupado || _seleccionados.isEmpty
+            onPressed: !opera || _ocupado || _seleccionados.isEmpty
                 ? null
                 : () => _enviar(p, pagada: pagada),
             icon: const Icon(Icons.mail_outline),
@@ -279,7 +279,7 @@ class _AvisosFirmaTesoreriaState extends State<AvisosFirmaTesoreria> {
       if (grupos.isEmpty)
         const Text('Este PDF no tiene un detalle Excel utilizable.'),
       if (p['puedeEnviar'] == true && !configurado)
-        const Text('Selecciona el buzón de avisos en Admin → Tesorería.'),
+        const Text('Falta asignar el buzón remitente de esta empresa en Admin → Tesorería.'),
       if (opera && disponibles.isNotEmpty)
         CheckboxListTile(
           dense: true,

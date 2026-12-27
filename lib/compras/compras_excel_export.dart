@@ -38,12 +38,14 @@ class HojaExcelConsulta {
   final List<String> columnas;
   final List<List<String>> filas;
   final bool ajustarTexto;
+  final Set<int> columnasNumericas;
 
   const HojaExcelConsulta({
     required this.nombre,
     required this.columnas,
     required this.filas,
     this.ajustarTexto = false,
+    this.columnasNumericas = const {},
   });
 }
 
@@ -98,6 +100,17 @@ Uint8List construirExcelHojas(List<HojaExcelConsulta> hojas) {
     }
     for (final fila in h.filas) {
       sheet.appendRow(fila.map(xl.TextCellValue.new).toList());
+    }
+    for (var r = 0; r < h.filas.length; r++) {
+      for (final c in h.columnasNumericas) {
+        if (c >= h.filas[r].length) continue;
+        final valor = double.tryParse(h.filas[r][c]);
+        if (valor == null || !valor.isFinite) continue;
+        final cell = sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1));
+        cell.value = xl.DoubleCellValue(valor);
+        cell.cellStyle = xl.CellStyle(numberFormat: xl.NumFormat.standard_2,
+          horizontalAlign: xl.HorizontalAlign.Right);
+      }
     }
     if (h.ajustarTexto) {
       sheet.setRowHeight(0, 42);

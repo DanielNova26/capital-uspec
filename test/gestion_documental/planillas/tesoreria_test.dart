@@ -16,6 +16,8 @@ import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_screen.dar
 import 'package:todo/gestion_documental/planillas/pp_excel_parser.dart';
 import 'package:todo/gestion_documental/planillas/pp_archivo_plano.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_widgets.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_movimientos.dart';
+import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 final conceptos = <TesoreriaDato>[
   {
@@ -510,6 +512,42 @@ void main() {
       expect(libro.tables.keys, containsAll(['POR EDAD', 'POR CATEGORIA', 'POR CENTRO DE COSTO', 'POR TERCERO', 'DETALLE']));
       // La factura pagada no aparece en el detalle.
       expect(libro.tables['DETALLE']!.rows.length, 3);
+      final detalle = libro.tables['DETALLE']!.rows[1];
+      expect(detalle[1]!.value, isA<TextCellValue>());
+      expect(detalle[9]!.value, anyOf(isA<DoubleCellValue>(), isA<IntCellValue>()));
+      expect(detalle[10]!.value, anyOf(isA<DoubleCellValue>(), isA<IntCellValue>()));
+      expect(num.parse(detalle[10]!.value.toString()), 25);
+      expect(libro.tables['POR EDAD']!.rows[1][1]!.value, anyOf(isA<DoubleCellValue>(), isA<IntCellValue>()));
+    });
+
+    test('detalle presupuestal separa firmas y concilia ingresos y egresos exportados', () {
+      final d = datos('tesoreria');
+      final entradas = <TesoreriaDato>[
+        {'conceptoId': 'entrada', 'fecha': '2026-12-12', 'numeroRecibo': 'RC-01', 'valorCentavos': 12345},
+        {'conceptoId': 'entrada', 'fecha': '2026-12-17', 'valorCentavos': 999},
+      ];
+      final planillas = [
+        ...filasTesoreria(d['borradores']),
+        {'id': 'firma', 'fecha': '2026-12-14', 'estado': 'en_firma', 'lineas': [
+          {'conceptoId': 'salida', 'valorCentavos': 5000},
+        ]},
+      ];
+      final movimientos = movimientosPresupuesto(periodos: ['2026-12'], conceptos: conceptos,
+        presupuesto: filasTesoreria(d['presupuesto']), entradas: entradas,
+        planillas: planillas, corte: '2026-12-16');
+      expect(movimientos.where((m) => m.tipo == 'entrada').single.referencia, 'RC-01');
+      expect(movimientos.where((m) => m.reservado).single.valorCentavos, 5000);
+      expect(movimientos.where((m) => m.tipo == 'salida' && !m.reservado)
+        .fold<int>(0, (s, m) => s + m.valorCentavos), 109900);
+      final resumen = resumenPresupuestoMes(periodo: '2026-12', conceptos: conceptos,
+        presupuesto: filasTesoreria(d['presupuesto']), entradas: entradas, planillas: planillas,
+        corte: '2026-12-16');
+      final libro = Excel.decodeBytes(informePresupuestoTesoreria(
+        resumen: resumen, movimientos: movimientos, periodos: ['2026-12']));
+      expect(libro.tables.keys, containsAll(['RESUMEN', 'INGRESOS', 'EGRESOS', 'EN FIRMA']));
+      expect(libro.tables['INGRESOS']!.rows[1].any((c) => c?.value.toString() == 'RC-01'), isTrue);
+      expect(libro.tables['EGRESOS']!.rows.length, 3);
+      expect(libro.tables['EN FIRMA']!.rows.length, 2);
     });
   });
 
@@ -545,6 +583,8 @@ void main() {
               await tester.pumpAndSettle();
               if (pestana == 'Maestros') {
                 await tester.tap(find.byKey(const ValueKey('maestro_conceptos')));
+                await tester.pumpAndSettle();
+                await tester.tap(find.byKey(const ValueKey('maestro_bancos')));
                 await tester.pumpAndSettle();
               }
               if (pestana == 'Cuentas por pagar') {
@@ -945,6 +985,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
+    expect(find.ancestor(of: find.widgetWithText(FilledButton, 'Confirmar pago'),
+      matching: find.byType(PointerInterceptor)), findsWidgets);
     await tester.tap(find.widgetWithText(FilledButton, 'Confirmar pago').hitTestable());
     await tester.pumpAndSettle();
     expect(operaciones.singleWhere((o) => o.$1 == 'confirmarPago').$2,
@@ -1170,6 +1212,7 @@ void main() {
     await tester.enterText(valor, '1.234,56a');
     expect(tester.widget<TextFormField>(valor).controller!.text, '1.234,56');
     await tester.enterText(find.widgetWithText(TextField, 'Observación (opcional)'), 'Consignación de cliente');
+    await tester.enterText(find.widgetWithText(TextField, 'Número de recibo'), 'RC-008');
     await tester.ensureVisible(find.text('Registrar recibo'));
     await tester.tap(find.text('Registrar recibo'));
     await tester.pumpAndSettle();
@@ -1177,7 +1220,41 @@ void main() {
     expect(llamadas.single.$2['conceptoId'], 'entrada');
     expect(llamadas.single.$2['valorCentavos'], 123456);
     expect(llamadas.single.$2['observacion'], 'Consignación de cliente');
+    expect(llamadas.single.$2['numeroRecibo'], 'RC-008');
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1200));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Nuevo'));
+    await tester.tap(find.text('Nuevo'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.widgetWithText(TextField, 'Número de recibo')).controller!.text, isEmpty);
+    expect(llamadas.length, 1);
   });
+
+  for (final ancho in [390.0, 1366.0]) {
+    testWidgets('banco emisor se registra con cuenta y ceros iniciales a $ancho', (tester) async {
+      final llamadas = <(String, TesoreriaDato)>[];
+      await montar(tester, datos('tesoreria'), ancho: ancho, alto: 844, escala: 2,
+        operar: (a, [d = const {}]) async { llamadas.add((a, d)); return {'id': 'banco-1'}; });
+      await abrirMaestro(tester, 'bancos');
+      await tester.tap(find.text('Nuevo banco'));
+      await tester.pumpAndSettle();
+      for (final (campo, valor) in const [
+        ('Código interno', 'PAGOS-01'), ('Código Superfinanciera', '0007'),
+        ('Nombre del banco', 'Banco de prueba'), ('Nombre interno de la cuenta', 'Pagos proveedores'),
+        ('Número de cuenta', '00123456789'),
+      ]) {
+        final finder = find.widgetWithText(TextFormField, campo);
+        await tester.ensureVisible(finder);
+        await tester.enterText(finder, valor);
+      }
+      await tester.tap(find.text('Guardar banco'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(llamadas.single.$1, 'guardarBanco');
+      expect(llamadas.single.$2['numeroCuenta'], '00123456789');
+      expect(llamadas.single.$2['codigoSuperfinanciera'], '0007');
+    });
+  }
 
   testWidgets('Revisar facturas permite corregir un importe con observación antes de guardar', (tester) async {
     await montar(tester, datos('tesoreria'), ancho: 390, alto: 844);

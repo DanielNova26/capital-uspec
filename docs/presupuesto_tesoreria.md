@@ -71,6 +71,14 @@ Gerencia general de cada empresa), no el nivel de firma «Gerencia».
 - Informe Excel: NIT, RAZÓN SOCIAL, CORREO PAGOS, BANCO, TIPO CUENTA,
   No CUENTA (el número solo con nivel bancario).
 
+## Bancos emisores
+
+En **Maestros → Bancos**, Tesorería crea las cuentas emisoras de la empresa:
+código interno único, código Superfinanciera, nombre del banco, nombre interno,
+tipo y número de cuenta. Se seleccionan al crear la planilla y conservan sus
+datos históricos aunque el maestro cambie o se inactive. La copia desde Admin
+solo lleva la definición del banco: nunca el número ni el tipo de cuenta.
+
 ## Conceptos
 
 Los conceptos se pueden editar o copiar dentro de la empresa activa. La
@@ -80,6 +88,13 @@ eliminado libera su código y el nuevo registro recibe un identificador
 propio. Los conceptos inactivos conservan su código e historial.
 
 ## Presupuesto mensual
+
+Tocar **Ejecutado** abre una ventana con fecha, origen, referencia e importe
+de los movimientos del rubro, incluidos los ajustes manuales. El lápiz edita
+el ajuste manual cuando el nivel lo permite. **Excel** exporta los meses
+seleccionados en Resumen, Ingresos, Egresos y En firma, con importes numéricos.
+Los Recibos de caja admiten número de recibo y **Nuevo** limpia el formulario
+sin crear un registro.
 
 - Mes por calendario; valores editados **en la celda** (Enter o salir guarda,
   Escape cancela) con revisión optimista: si otra persona cambió el valor, se
@@ -235,6 +250,13 @@ por el cliente. `TBL_PP_CONCEPTOS`, `TBL_PP_PRESUPUESTO`, `TBL_PP_CXP`,
 `TBL_PP_BORRADORES` y `TBL_PP_TESORERIA_*` (entradas, auditoría, configuración y
 envíos) están cerradas al cliente. El número de cuenta solo llega a niveles
 bancarios; la bitácora guarda valores enmascarados.
+
+## Buzones de Tesorería
+
+Los buzones `tesoreria@capitaluspec.com`, `tesoreria@serviruspec.com` y
+`tesoreria@utalfa.com` quedaron autorizados en Microsoft y asignados a sus
+empresas el 27 dic 2026. La comprobación confirmó `Mail.Send`; queda pendiente
+una entrega real autorizada desde Firmas a un destinatario definido.
 
 ## Pendientes
 

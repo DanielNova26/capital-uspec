@@ -18,6 +18,7 @@ class EntradasTab extends StatefulWidget {
 class _EntradasTabState extends State<EntradasTab> {
   final _form = GlobalKey<FormState>();
   final _valor = TextEditingController();
+  final _numero = TextEditingController();
   final _referencia = TextEditingController();
   final _observacion = TextEditingController();
   final _aleatorio = Random.secure();
@@ -30,6 +31,7 @@ class _EntradasTabState extends State<EntradasTab> {
   @override
   void dispose() {
     _valor.dispose();
+    _numero.dispose();
     _referencia.dispose();
     _observacion.dispose();
     super.dispose();
@@ -44,6 +46,7 @@ class _EntradasTabState extends State<EntradasTab> {
     final ctx = widget.ctx;
     final datos = <String, dynamic>{
       'conceptoId': _concepto,
+      'numeroRecibo': _numero.text.trim(),
       'fecha': _fecha,
       'valorCentavos': centavosDesdeTexto(_valor.text),
       'referencia': _referencia.text.trim(),
@@ -69,6 +72,7 @@ class _EntradasTabState extends State<EntradasTab> {
       await ctx.operar('registrarEntrada', _solicitud!);
       if (!mounted) return;
       _valor.clear();
+      _numero.clear();
       _referencia.clear();
       _observacion.clear();
       _solicitud = null;
@@ -81,6 +85,22 @@ class _EntradasTabState extends State<EntradasTab> {
     }
   }
 
+  void _nuevo() {
+    if (_guardando) return;
+    setState(() {
+      _form.currentState?.reset();
+      _concepto = null;
+      _fecha = widget.ctx.hoyIso;
+      _valor.clear();
+      _numero.clear();
+      _referencia.clear();
+      _observacion.clear();
+      _solicitud = null;
+      _error = null;
+    });
+    FocusScope.of(context).unfocus();
+  }
+
   Widget _formulario(List<TesoreriaDato> conceptos) => Card(
     child: Padding(
       padding: const EdgeInsets.all(16),
@@ -90,6 +110,7 @@ class _EntradasTabState extends State<EntradasTab> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             DropdownButtonFormField<String>(
+              key: ValueKey(_concepto),
               initialValue: _concepto,
               isExpanded: true,
               decoration: const InputDecoration(
@@ -109,6 +130,14 @@ class _EntradasTabState extends State<EntradasTab> {
               validator: (id) => conceptos.any((c) => c['id'] == id)
                   ? null
                   : 'Selecciona un concepto activo',
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _numero,
+              enabled: !_guardando,
+              decoration: const InputDecoration(labelText: 'Número de recibo',
+                helperText: 'Referencia del comprobante de caja'),
+              maxLength: 50,
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
@@ -214,6 +243,7 @@ class _EntradasTabState extends State<EntradasTab> {
               etiqueta: 'recibos',
               tabla: DataTable(
                 columns: const [
+                  DataColumn(label: Text('Número de recibo')),
                   DataColumn(label: Text('Fecha')),
                   DataColumn(label: Text('Concepto')),
                   DataColumn(label: Text('Valor'), numeric: true),
@@ -223,6 +253,7 @@ class _EntradasTabState extends State<EntradasTab> {
                   for (final e in entradas)
                     DataRow(
                       cells: [
+                        DataCell(Text('${e['numeroRecibo'] ?? ''}')),
                         DataCell(Text(fechaCorta(e['fecha']))),
                         DataCell(Text(ctx.nombreConcepto(e['conceptoId']))),
                         DataCell(Text(copTesoreria(e['valorCentavos']))),
@@ -254,6 +285,7 @@ class _EntradasTabState extends State<EntradasTab> {
   }
 
   String _detalle(TesoreriaDato entrada) => [
+    if ('${entrada['numeroRecibo'] ?? ''}'.isNotEmpty) 'Recibo ${entrada['numeroRecibo']}',
     '${entrada['referencia'] ?? ''}',
     '${entrada['observacion'] ?? ''}',
   ].where((s) => s.isNotEmpty).join(' · ');
@@ -274,10 +306,16 @@ class _EntradasTabState extends State<EntradasTab> {
       return ListView(
         padding: EdgeInsets.all(amplia ? 24 : 16),
         children: [
-          const EncabezadoTesoreria(
+          EncabezadoTesoreria(
             titulo: 'Recibo de caja',
             ayuda:
                 'Registra ingresos recibidos. El valor suma al ejecutado del mes de ingreso.',
+            acciones: [
+              if (widget.ctx.registraEjecutado) OutlinedButton.icon(
+                onPressed: _guardando ? null : _nuevo,
+                icon: const Icon(Icons.add), label: const Text('Nuevo'),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           if (amplia && formulario != null)

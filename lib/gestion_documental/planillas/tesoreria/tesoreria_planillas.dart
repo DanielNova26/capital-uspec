@@ -378,9 +378,8 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
     text: '${existente?['numero'] ?? ctx.data['siguienteNumeroPlanilla'] ?? 1}',
   );
   final nombre = TextEditingController(text: '${existente?['nombre'] ?? ''}');
-  var banco = existente != null
-      ? '${existente['banco']}'
-      : ctx.bancosEmisores.first;
+  final opcionesBanco = ctx.opcionesBancoEmisor(existente);
+  var banco = existente != null ? ctx.seleccionBancoEmisor(existente) : opcionesBanco.keys.first;
   var fecha = '${existente?['fecha'] ?? ctx.hoyIso}';
   final proveedoresPlegados = <String>{};
   final tercerosActualizados = <String, TesoreriaDato>{};
@@ -509,7 +508,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
           : await ctx.operar('crearPlanilla', {
               'numero': int.parse(numero.text),
               'nombre': nombre.text.trim().toUpperCase(),
-              'banco': banco,
+              ...ctx.datosBancoEmisor(banco),
               'fecha': fecha,
               'lineas': datos,
             });
@@ -579,8 +578,8 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                         labelText: 'Banco emisor',
                       ),
                       items: [
-                        for (final b in ctx.bancosEmisores)
-                          DropdownMenuItem(value: b, child: Text(b)),
+                        for (final b in opcionesBanco.entries)
+                          DropdownMenuItem(value: b.key, child: Text(b.value, overflow: TextOverflow.ellipsis)),
                       ],
                       onChanged: (v) => setLocal(() => banco = v ?? banco),
                     ),
@@ -1204,7 +1203,8 @@ class _PlanillasTabState extends State<PlanillasTab> {
 
   Future<void> _editar(TesoreriaDato p) async {
     final nombre = TextEditingController(text: '${p['nombre']}');
-    var banco = '${p['banco']}';
+    final opciones = ctx.opcionesBancoEmisor(p);
+    var banco = ctx.seleccionBancoEmisor(p);
     final ok = await showDialog<bool>(
       context: context,
       builder: (dctx) => StatefulBuilder(
@@ -1222,10 +1222,12 @@ class _PlanillasTabState extends State<PlanillasTab> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  initialValue: ctx.bancosEmisores.contains(banco) ? banco : null,
+                  initialValue: banco,
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Banco emisor'),
                   items: [
-                    for (final b in ctx.bancosEmisores) DropdownMenuItem(value: b, child: Text(b)),
+                    for (final b in opciones.entries)
+                      DropdownMenuItem(value: b.key, child: Text(b.value, overflow: TextOverflow.ellipsis)),
                   ],
                   onChanged: (v) => setLocal(() => banco = v ?? banco),
                 ),
@@ -1244,7 +1246,7 @@ class _PlanillasTabState extends State<PlanillasTab> {
       await ctx.operar('editarPlanilla', {
         'id': p['id'],
         'nombre': nombre.text.trim().toUpperCase(),
-        'banco': banco,
+        ...ctx.datosBancoEmisor(banco),
       });
       await ctx.recargar();
     });

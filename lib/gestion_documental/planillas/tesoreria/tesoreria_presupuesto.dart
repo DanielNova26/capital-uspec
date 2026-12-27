@@ -7,12 +7,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:file_saver/file_saver.dart';
 
 import '../../../widgets/paged_list.dart';
 import 'tesoreria_graficos.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_service.dart';
 import 'tesoreria_widgets.dart';
+import 'tesoreria_excel.dart';
+import 'tesoreria_movimientos.dart';
 
 /// Valor en pesos que se edita al tocarlo. Enter o salir de la celda guarda;
 /// Escape cancela.
@@ -27,6 +30,7 @@ class CeldaMonedaTesoreria extends StatefulWidget {
     this.tooltip,
     this.negrita = false,
     this.color,
+    this.onVerDetalle,
   });
 
   final int centavos;
@@ -39,6 +43,7 @@ class CeldaMonedaTesoreria extends StatefulWidget {
   final String? tooltip;
   final bool negrita;
   final Color? color;
+  final VoidCallback? onVerDetalle;
 
   @override
   State<CeldaMonedaTesoreria> createState() => _CeldaMonedaTesoreriaState();
@@ -146,9 +151,9 @@ class _CeldaMonedaTesoreriaState extends State<CeldaMonedaTesoreria> {
       );
     }
     final texto = Text(copTesoreria(widget.centavos), style: estilo);
-    final contenido = widget.editable
+    final contenido = widget.editable || widget.onVerDetalle != null
         ? InkWell(
-            onTap: _empezar,
+            onTap: widget.onVerDetalle ?? _empezar,
             borderRadius: BorderRadius.circular(6),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -160,7 +165,12 @@ class _CeldaMonedaTesoreriaState extends State<CeldaMonedaTesoreria> {
                   ),
                 ),
               ),
-              child: texto,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                texto,
+                if (widget.editable && widget.onVerDetalle != null)
+                  IconButton(onPressed: _empezar, visualDensity: VisualDensity.compact,
+                    iconSize: 16, tooltip: 'Editar ajuste manual', icon: const Icon(Icons.edit_outlined)),
+              ]),
             ),
           )
         : Padding(
@@ -182,6 +192,7 @@ class PresupuestoTab extends StatefulWidget {
 }
 
 class _PresupuestoTabState extends State<PresupuestoTab> {
+  var _exportando = false;
   late var _periodos = [periodoDe(widget.ctx.hoy)];
 
   bool get _unMes => _periodos.length == 1;
@@ -245,6 +256,57 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
     }
   }
 
+  List<MovimientoPresupuesto> get _movimientos => movimientosPresupuesto(
+    periodos: _periodos, conceptos: ctx.conceptos, presupuesto: _presupuesto,
+    entradas: ctx.entradas, planillas: ctx.planillas, corte: ctx.hoyIso,
+  );
+
+  Future<void> _excel(ResumenPresupuesto resumen) async {
+    if (_exportando) return;
+    setState(() => _exportando = true);
+    try {
+      await FileSaver.instance.saveFile(
+        name: 'presupuesto_ingresos_egresos_${_periodos.join('_')}',
+        bytes: informePresupuestoTesoreria(resumen: resumen, movimientos: _movimientos, periodos: _periodos),
+        fileExtension: 'xlsx', mimeType: MimeType.microsoftExcel,
+      );
+    } catch (e) {
+      if (mounted) avisoTesoreria(context, mensajeErrorTesoreria(e), error: true);
+    } finally {
+      if (mounted) setState(() => _exportando = false);
+    }
+  }
+
+  Future<void> _verDetalle(FilaPresupuesto f, {bool soloReserva = false}) async {
+    final filas = _movimientos.where((m) =>
+      (f.id.isEmpty ? m.tipo == f.tipo : m.conceptoId == f.id) && m.reservado == soloReserva).toList();
+    final total = filas.fold<int>(0, (s,m) => s + m.valorCentavos);
+    await mostrarDialogoTesoreriaFijo<void>(
+      context,
+      titulo: '${f.concepto['codigo'] ?? ''} ${f.concepto['nombre']}'.trim(),
+      encabezado: (dctx, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(periodosTexto(_periodos)),
+        Text('${soloReserva ? 'En firma' : 'Ejecutado'} · ${copTesoreria(total)}',
+          style: Theme.of(dctx).textTheme.titleLarge),
+      ]),
+      contenido: (dctx, _) => filas.isEmpty
+        ? const VacioTesoreria('No hay movimientos en este rubro para los meses seleccionados.')
+        : PagedListSection<MovimientoPresupuesto>(items: filas, etiqueta: 'movimientos', barraArriba: true,
+          itemBuilder: (context,m,_) => Card(child: Padding(padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, children: [
+                Text('${m.fechaTexto} · ${m.origen}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(copTesoreria(m.valorCentavos), style: const TextStyle(fontWeight: FontWeight.w800)),
+              ]),
+              if (m.referencia.isNotEmpty) Text(m.referencia),
+              if (m.detalle.isNotEmpty) Text(m.detalle),
+              Text(m.estado, style: Theme.of(context).textTheme.bodySmall),
+            ])))),
+      pie: (dctx, _) => Align(alignment: Alignment.centerRight,
+        child: TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Cerrar'))),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = resumenPresupuestoMeses(_periodos, _resumen);
@@ -274,6 +336,8 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
                   'por WhatsApp el estado del mes con corte al día anterior, si '
                   'Desarrollo lo activó en Admin.',
               acciones: [
+                OutlinedButton.icon(onPressed: _exportando ? null : () => _excel(r),
+                  icon: const Icon(Icons.download_outlined), label: Text(_exportando ? 'Generando…' : 'Excel')),
                 BotonMesTesoreria(
                   periodos: _periodos,
                   onChanged: (p) => setState(() => _periodos = p),
@@ -433,7 +497,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
     final pagina = _paginas[titulo] ?? 0;
     final visibles = pageOf(filas, pagina);
     int suma(int Function(FilaPresupuesto) v) => filas.fold(0, (s, f) => s + v(f));
-    final total = FilaPresupuesto({'id': '', 'tipo': '', 'nombre': 'TOTAL $titulo'})
+    final total = FilaPresupuesto({'id': '', 'tipo': titulo == 'ENTRADAS' ? 'entrada' : 'salida', 'nombre': 'TOTAL $titulo'})
       ..presupuesto = suma((f) => f.presupuesto)
       ..ejecutadoManual = suma((f) => f.ejecutadoManual)
       ..ejecutadoPlanillas = suma((f) => f.ejecutadoPlanillas)
@@ -497,6 +561,7 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
     tooltip: _detalleEjecutado(f),
     negrita: esTotal,
     editable: !esTotal && _editaEjecutado(f),
+    onVerDetalle: () => _verDetalle(f),
     onGuardar: (v) => _guardar(f, 'ejecutadoCentavos', v),
   );
 
@@ -536,10 +601,10 @@ class _PresupuestoTabState extends State<PresupuestoTab> {
           _Col(child: _celdaPresupuesto(f, esTotal)),
           _Col(child: _celdaEjecutado(f, esTotal)),
           _Col(
-            child: Text(
+            child: InkWell(onTap: f.tipo == 'entrada' ? null : () => _verDetalle(f, soloReserva: true), child: Text(
               f.tipo == 'entrada' ? '' : copTesoreria(f.reservado),
               style: TextStyle(fontWeight: esTotal ? FontWeight.w800 : null),
-            ),
+            )),
           ),
           _Col(child: _falta(f, esTotal)),
           SizedBox(

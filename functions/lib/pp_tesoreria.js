@@ -517,6 +517,7 @@ async function operarTesoreria(raw, context) {
             if (accion === "cargar") {
                 const verNumero = ROLES_BANCARIOS.includes(nivel);
                 const conceptos = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.conceptos);
+                const bancos = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.bancos);
                 const planillas = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores);
                 const centros = (0, pp_tesoreria_policy_1.proyectarCentros)(await listar(CENTROS));
                 const nombresCentro = new Map(centros.map((c) => [c.id, c.nombre]));
@@ -544,10 +545,17 @@ async function operarTesoreria(raw, context) {
                     entradas: await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.entradas),
                     centros,
                     anticipos: (await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.anticipos)).map((a) => ({ ...a, disponibleCentavos: (0, pp_tesoreria_policy_1.disponibleAnticipo)(a) })),
-                    borradores: planillas.map((p) => proyectarPlanilla(completarBorradorHistorico(p, cuentasPorId), porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId)),
+                    borradores: planillas.map((p) => {
+                        const salida = proyectarPlanilla(completarBorradorHistorico(p, cuentasPorId), porFirma.get(String(p.firmaPlanillaId ?? "")), empresaId);
+                        if (!verNumero && salida.bancoEmisor) {
+                            salida.bancoEmisor = { ...salida.bancoEmisor, numeroCuenta: ultimos4(String(salida.bancoEmisor.numeroCuenta ?? "")) };
+                        }
+                        return salida;
+                    }),
                     siguienteNumeroPlanilla: (0, pp_tesoreria_policy_1.siguienteNumeroPlanilla)(planillas),
                     siguientesCodigos: { entrada: (0, pp_tesoreria_policy_1.siguienteCodigoConcepto)("entrada", conceptos.map((c) => c.codigo)),
                         salida: (0, pp_tesoreria_policy_1.siguienteCodigoConcepto)("salida", conceptos.map((c) => c.codigo)) },
+                    bancos: bancos.map((b) => ({ ...b, numeroCuenta: verNumero ? b.numeroCuenta ?? "" : ultimos4(String(b.numeroCuenta ?? "")) })),
                     bancosEmisores: pp_tesoreria_policy_1.BANCOS_EMISORES, hoy: (0, pp_tesoreria_policy_1.hoyBogota)(),
                 };
                 salida.terceros = proyectarTerceros(await listar(PROVEEDORES), await listar(BENEFICIARIOS), verNumero ? await listar(NUMEROS) : [], verNumero);
@@ -568,6 +576,27 @@ async function operarTesoreria(raw, context) {
                     correoConfigurado: !!config.correoCuentaId,
                     puedeEnviar: (0, pp_tesoreria_policy_1.permisoTesoreria)(nivel, "enviarAvisosPago", config.operacionHabilitada === true, gerenciaAutorizada),
                 }));
+            }
+            if (accion === "guardarBanco") {
+                const codigo = texto(d.codigo, 30).toUpperCase();
+                const codigoSuperfinanciera = String(d.codigoSuperfinanciera ?? "").trim();
+                (0, pp_tesoreria_policy_1.validarTesoreria)(/^\d{1,4}$/.test(codigoSuperfinanciera) && Number(codigoSuperfinanciera) > 0, "El código de Superfinanciera debe tener entre 1 y 4 dígitos.");
+                const nombreBanco = texto(d.nombreBanco, 100);
+                const nombreInterno = texto(d.nombreInterno, 100);
+                const tipoCuenta = String(d.tipoCuenta ?? "");
+                (0, pp_tesoreria_policy_1.validarTesoreria)(Object.prototype.hasOwnProperty.call(pp_tesoreria_policy_1.TIPOS_CUENTA, tipoCuenta), "Selecciona el tipo de cuenta.");
+                const numeroCuenta = String(d.numeroCuenta ?? "").trim();
+                (0, pp_tesoreria_policy_1.validarTesoreria)(/^\d{1,34}$/.test(numeroCuenta), "El número de cuenta debe tener entre 1 y 34 dígitos.");
+                const bancos = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.bancos);
+                const ref = d.id ? db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.bancos).doc(identificador(d.id)) : db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.bancos).doc();
+                const anterior = bancos.find((b) => b.id === ref.id);
+                (0, pp_tesoreria_policy_1.validarTesoreria)(!d.id || anterior, "El banco no existe en esta empresa.");
+                (0, pp_tesoreria_policy_1.validarTesoreria)(!bancos.some((b) => b.id !== ref.id && String(b.codigo).toUpperCase() === codigo), "El código interno ya está registrado en otro banco de esta empresa.");
+                const datos = { codigo, codigoSuperfinanciera: codigoSuperfinanciera.padStart(4, "0"), nombreBanco,
+                    nombreInterno, tipoCuenta, numeroCuenta, activo: d.activo !== false };
+                guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.bancos, ref.id, { ...datos, ...(!anterior ? { createdAt: ts(), creadoPor: userId } : {}) });
+                auditar({ documentoId: ref.id, codigo, nombreBanco, nombreInterno, activo: datos.activo });
+                return { id: ref.id };
             }
             if (accion === "guardarTercero") {
                 const tipoDocumento = String(d.tipoDocumento ?? "").toUpperCase();
@@ -685,18 +714,19 @@ async function operarTesoreria(raw, context) {
                 const valorCentavos = (0, pp_tesoreria_policy_1.centavosTesoreria)(d.valorCentavos);
                 const referencia = opcional(d.referencia, 120);
                 const observacion = opcional(d.observacion, 500);
+                const numeroRecibo = opcional(d.numeroRecibo, 50);
                 const id = idDe(empresaId, userId, identificador(d.solicitudId));
                 const ref = db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.entradas).doc(id);
                 const anterior = (await tx.get(ref)).data();
                 if (anterior) {
                     (0, pp_tesoreria_policy_1.validarTesoreria)(anterior.conceptoId === conceptoId && anterior.fecha === dia &&
                         anterior.valorCentavos === valorCentavos && anterior.referencia === referencia &&
-                        anterior.observacion === observacion, "La solicitud ya se guardó con otros datos. Actualiza la lista.");
+                        anterior.observacion === observacion && (anterior.numeroRecibo ?? "") === numeroRecibo, "La solicitud ya se guardó con otros datos. Actualiza la lista.");
                     return { id };
                 }
                 const concepto = (await tx.get(db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.conceptos).doc(conceptoId))).data();
                 (0, pp_tesoreria_policy_1.validarTesoreria)(concepto?.empresaId === empresaId && concepto.tipo === "entrada" && concepto.activo !== false, "Selecciona un concepto de entrada activo de esta empresa.");
-                const entrada = { conceptoId, fecha: dia, valorCentavos, referencia, observacion };
+                const entrada = { conceptoId, fecha: dia, valorCentavos, referencia, observacion, numeroRecibo };
                 guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.entradas, id, { ...entrada, createdAt: ts(), registradoPor: userId });
                 auditar({ documentoId: id, ...entrada });
                 return { id };
@@ -891,13 +921,32 @@ async function operarTesoreria(raw, context) {
                     tx.update(antRef(id), { [`reservas.${planillaId}`]: admin.firestore.FieldValue.increment(v), updatedAt: ts() });
                 }
             };
+            const bancoEmisor = async (actual) => {
+                if (d.bancoId) {
+                    const id = identificador(d.bancoId);
+                    if (actual?.bancoId === id && actual.bancoEmisor) {
+                        return { bancoId: id, banco: actual.banco, bancoEmisor: actual.bancoEmisor };
+                    }
+                    const b = (await tx.get(db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.bancos).doc(id))).data();
+                    (0, pp_tesoreria_policy_1.validarTesoreria)(b?.empresaId === empresaId && b.activo !== false && b.tipoCuenta && b.numeroCuenta, "Selecciona un banco emisor activo y con cuenta de esta empresa.");
+                    return { bancoId: id, banco: String(b.nombreInterno),
+                        bancoEmisor: { codigo: b.codigo, codigoSuperfinanciera: b.codigoSuperfinanciera,
+                            nombreBanco: b.nombreBanco, nombreInterno: b.nombreInterno,
+                            tipoCuenta: b.tipoCuenta, numeroCuenta: b.numeroCuenta } };
+                }
+                if (actual && (d.banco === undefined || d.banco === actual.banco)) {
+                    return { banco: actual.banco, ...(actual.bancoId ? { bancoId: actual.bancoId, bancoEmisor: actual.bancoEmisor } : {}) };
+                }
+                (0, pp_tesoreria_policy_1.validarTesoreria)(pp_tesoreria_policy_1.BANCOS_EMISORES.includes(d.banco), "Selecciona el banco emisor.");
+                return { banco: d.banco, bancoId: "", bancoEmisor: null };
+            };
             if (accion === "crearPlanilla" || accion === "crearBorrador") {
                 const entrada = accion === "crearBorrador"
                     ? (Array.isArray(d.cuentaIds) ? d.cuentaIds.map((id) => ({ cuentaId: id })) : null)
                     : d.lineas;
                 (0, pp_tesoreria_policy_1.validarTesoreria)(Array.isArray(entrada) && entrada.length > 0 && entrada.length <= 100, "Agrega entre 1 y 100 líneas a la planilla.");
                 const nombre = texto(d.nombre);
-                (0, pp_tesoreria_policy_1.validarTesoreria)(pp_tesoreria_policy_1.BANCOS_EMISORES.includes(d.banco), "Selecciona el banco emisor.");
+                const emisor = await bancoEmisor();
                 const fechaPlanilla = d.fecha ? (0, planeacion_policy_1.fecha)(d.fecha) : (0, pp_tesoreria_policy_1.hoyBogota)();
                 const todas = await listar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores);
                 const numero = d.numero === undefined || d.numero === null || d.numero === ""
@@ -907,7 +956,7 @@ async function operarTesoreria(raw, context) {
                 const ref = db.collection(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores).doc();
                 const { lineas, cuentas, reservas } = await prepararLineas(entrada, ref.id);
                 const totalCentavos = (0, pp_tesoreria_policy_1.sumarCentavos)(lineas.map((l) => l.valorCentavos));
-                guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores, ref.id, { numero, nombre, banco: d.banco, fecha: fechaPlanilla,
+                guardar(pp_tesoreria_policy_1.TESORERIA_TABLAS.borradores, ref.id, { numero, nombre, ...emisor, fecha: fechaPlanilla,
                     periodo: fechaPlanilla.slice(0, 7), estado: "borrador", lineas, totalCentavos,
                     cuentaIds: lineas.map((l) => l.cuentaId).filter(Boolean), firmaPlanillaId: "", avisos: {},
                     creadoPor: userId, createdAt: ts() });
@@ -937,10 +986,9 @@ async function operarTesoreria(raw, context) {
                 const anticiposSueltos = anticiposDeLineas(sueltas);
                 const vivos = new Set((await leerAnticipos([...anticiposSueltos.keys()])).map((x) => x.id));
                 const nombre = d.nombre ? texto(d.nombre) : p.nombre;
-                const banco = d.banco ?? p.banco;
-                (0, pp_tesoreria_policy_1.validarTesoreria)(pp_tesoreria_policy_1.BANCOS_EMISORES.includes(banco), "Selecciona el banco emisor.");
+                const emisor = await bancoEmisor(p);
                 const totalCentavos = (0, pp_tesoreria_policy_1.sumarCentavos)(lineas.map((l) => l.valorCentavos));
-                tx.set(ref, { numero, ...(p.fecha ? { fecha: p.fecha } : {}), nombre, banco, lineas, totalCentavos,
+                tx.set(ref, { numero, ...(p.fecha ? { fecha: p.fecha } : {}), nombre, ...emisor, lineas, totalCentavos,
                     cuentaIds: lineas.map((l) => l.cuentaId).filter(Boolean),
                     actualizadoPor: userId, updatedAt: ts() }, { merge: true });
                 for (const s of agregar.cuentas)
@@ -1031,6 +1079,10 @@ async function operarTesoreria(raw, context) {
             }
             if (accion === "confirmarPago") {
                 const { ref, p, estado } = await leerPlanilla(d.id);
+                if (estado === "pagada") {
+                    (0, pp_tesoreria_policy_1.validarTesoreria)(!d.fechaPago || (0, planeacion_policy_1.fecha)(d.fechaPago) === p.fechaPago, "El pago ya se confirmó con otra fecha.");
+                    return { id: ref.id, yaConfirmado: true };
+                }
                 (0, pp_tesoreria_policy_1.validarTesoreria)(estado === "aprobada_pago", "Solo se confirma el pago de una planilla aprobada para pago (firmada).");
                 const fechaPago = d.fechaPago ? (0, planeacion_policy_1.fecha)(d.fechaPago) : (0, pp_tesoreria_policy_1.hoyBogota)();
                 (0, pp_tesoreria_policy_1.validarTesoreria)(fechaPago <= (0, pp_tesoreria_policy_1.hoyBogota)(), "La fecha de pago no puede ser futura.");

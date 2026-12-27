@@ -9,6 +9,7 @@ export const TESORERIA_TABLAS = {
   auditoria: "TBL_PP_TESORERIA_AUDITORIA", config: "TBL_PP_TESORERIA_CONFIG",
   anticipos: "TBL_PP_TESORERIA_ANTICIPOS",
   entradas: "TBL_PP_TESORERIA_ENTRADAS",
+  bancos: "TBL_PP_TESORERIA_BANCOS",
 };
 
 export function validarTesoreria(ok: unknown, mensaje: string): asserts ok {
@@ -61,7 +62,7 @@ export function gerenciaPresupuestoVigente(u: TesoreriaDato, empresaId: string,
 export const ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
   "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
   "prepararFirma", "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
-  "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto"];
+  "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto", "guardarBanco"];
 
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
 export const TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];

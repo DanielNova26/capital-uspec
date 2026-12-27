@@ -203,6 +203,7 @@ exports.MODULOS_LIMPIEZA = [
             { id: "TBL_PAGOS_BENEFICIARIOS", nombre: "Beneficiarios" },
             { id: "TBL_PAGOS_BENEFICIARIOS_CUENTA", nombre: "Cuentas de beneficiarios" },
             { id: "TBL_PP_CONCEPTOS", nombre: "Conceptos de Tesorería" },
+            { id: "TBL_PP_TESORERIA_BANCOS", nombre: "Bancos emisores" },
         ],
     },
     {

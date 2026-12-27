@@ -180,6 +180,10 @@ test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', a
   assert.equal(pagadaDesdeFirma.puedeEnviar, true);
 
   const c1 = await leer(`TBL_PP_CXP/${f1.id}`);
+  const reintento = await operar('tesoreria', 'confirmarPago', {id: p.id, fechaPago: '2026-12-10'});
+  assert.equal(reintento.yaConfirmado, true);
+  assert.deepEqual(await leer(`TBL_PP_CXP/${f1.id}`), c1);
+  await assert.rejects(operar('tesoreria', 'confirmarPago', {id: p.id, fechaPago: '2026-12-11'}), /otra fecha/);
   assert.equal(c1.saldoCentavos, 400000);
   assert.equal(c1.estado, 'pendiente');
   assert.equal(c1.abonos[0].netoCentavos, 476000);
@@ -267,7 +271,7 @@ test('entradas idempotentes y códigos liberados por empresa', async () => {
     operar('gerencia', 'guardarConcepto', {tipo: 'entrada', nombre: 'Recaudo concurrente dos'}),
   ]);
   assert.deepEqual(conceptosConcurrentes.map((c) => c.codigo).sort(), ['E03', 'E04']);
-  const entrada = {conceptoId: nuevo.id, fecha: '2026-11-30', valorCentavos: 105012, solicitudId: 'reintento'};
+  const entrada = {conceptoId: nuevo.id, fecha: '2026-11-30', valorCentavos: 105012, solicitudId: 'reintento', numeroRecibo: 'RC-008'};
   await assert.rejects(operar('auditoria', 'registrarEntrada', entrada), /no permite/);
   await assert.rejects(operar('tesoreria', 'registrarEntrada', entrada, 'B'), /no permite/);
   const resultados = await Promise.all([
@@ -277,7 +281,45 @@ test('entradas idempotentes y códigos liberados por empresa', async () => {
   assert.equal(resultados[0].id, resultados[1].id);
   const {entradas} = await operar('tesoreria', 'cargar');
   assert.equal(entradas.filter((e) => e.conceptoId === nuevo.id).length, 1);
+  assert.equal(entradas.find((e) => e.conceptoId === nuevo.id).numeroRecibo, 'RC-008');
+  await assert.rejects(operar('tesoreria', 'registrarEntrada', {...entrada, numeroRecibo: 'RC-009'}), /otros datos/);
   await assert.rejects(operar('dev', 'eliminar', {tipo: 'concepto', id: nuevo.id}), /entradas registradas/);
+});
+
+test('bancos emisores por empresa, permisos, máscara y selección en la planilla', async () => {
+  await operar('tesoreria', 'guardarTercero', {tipoDocumento: 'CC', documento: '123456789',
+    razonSocial: 'Proveedor uno sas', correoPagos: 'pagos@example.com', bancoCodigo: '7',
+    tipoCuenta: '2', numeroCuenta: '3001234567', direccion: 'Calle 1', telefono: '6011234567'});
+  const banco = {codigo: 'PAGOS-1', codigoSuperfinanciera: '7', nombreBanco: 'Banco de prueba',
+    nombreInterno: 'Cuenta de pagos', tipoCuenta: '2', numeroCuenta: '001234567890', activo: true};
+  await assert.rejects(operar('auditoria', 'guardarBanco', banco), /no permite/);
+  await assert.rejects(operar('tesoreria', 'guardarBanco', banco, 'B'), /no permite/);
+  const guardado = await operar('tesoreria', 'guardarBanco', banco);
+  await assert.rejects(operar('tesoreria', 'guardarBanco', banco), /código interno/);
+  const tesoreria = (await operar('tesoreria', 'cargar')).bancos.find((b) => b.id === guardado.id);
+  assert.equal(tesoreria.codigoSuperfinanciera, '0007');
+  assert.equal(tesoreria.numeroCuenta, '001234567890');
+  const auditoria = (await operar('auditoria', 'cargar')).bancos.find((b) => b.id === guardado.id);
+  assert.ok(!auditoria.numeroCuenta.includes('00123456'));
+  const fsCliente = env.authenticatedContext(contexto('tesoreria').auth.uid, contexto('tesoreria').auth.token).firestore();
+  await assertFails(setDoc(doc(fsCliente, `TBL_PP_TESORERIA_BANCOS/${guardado.id}`), {...banco, empresaId: 'A'}));
+  const {id: conceptoId} = await operar('gerencia', 'guardarConcepto', {nombre: 'Prueba bancos', tipo: 'salida'});
+  const creada = await operar('tesoreria', 'crearPlanilla', {
+    nombre: 'Prueba banco emisor', bancoId: guardado.id,
+    lineas: [{nit: '123456789', tipoDocumento: 'CC', conceptoId, valorCentavos: 5000}],
+  });
+  const p = (await operar('tesoreria', 'cargar')).borradores.find((p) => p.id === creada.id);
+  assert.equal(p.bancoId, guardado.id);
+  assert.equal(p.banco, 'Cuenta de pagos');
+  assert.equal(p.bancoEmisor.numeroCuenta, '001234567890');
+  const pa = (await operar('auditoria', 'cargar')).borradores.find((p) => p.id === creada.id);
+  assert.ok(!pa.bancoEmisor.numeroCuenta.includes('00123456'));
+  await operar('tesoreria', 'guardarBanco', {...banco, id: guardado.id, activo: false});
+  await operar('tesoreria', 'editarPlanilla', {id: creada.id, nombre: 'Nombre actualizado', bancoId: guardado.id});
+  await assert.rejects(operar('tesoreria', 'crearPlanilla', {
+    nombre: 'Banco inactivo', bancoId: guardado.id, lineas: [{nit: '123456789', tipoDocumento: 'CC', conceptoId, valorCentavos: 5000}],
+  }), /banco emisor activo/);
+  await operar('tesoreria', 'anularPlanilla', {id: creada.id, motivo: 'Cierre de prueba de banco'});
 });
 
 test('firma externa: detalle desde el Excel firmado y aislamiento de empresa', async () => {
