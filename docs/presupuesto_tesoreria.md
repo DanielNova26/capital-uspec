@@ -187,7 +187,12 @@ sin crear un registro.
 - Cada fila se despliega con terceros, conceptos y valores; muestra fecha,
   banco emisor, valor y estado.
 - En borrador se agregan facturas al mismo número y se **liberan** líneas.
-- **Generar PDF para firma**: crea la planilla en el circuito existente
+- **Guardar planilla** en Cuentas por pagar guarda, genera el PDF y lo envía
+  directamente a revisión de Auditoría, sin otra confirmación. Si falla una
+  etapa del envío, conserva la planilla guardada y muestra el error para
+  retomarla desde Planillas. Mientras envía se bloquea una segunda operación.
+- **Generar PDF para firma** permite retomar borradores anteriores y envíos
+  pendientes, también sin confirmación adicional. Usa el mismo circuito
   (`TBL_PP_PLANILLAS`/`TBL_PP_LOTES` con `tesoreriaPlanillaId`) y el
   servidor la vincula tras verificar que las filas coincidan. Estados:
   Borrador, En firma, Rechazada, Aprobada para pago, Pagada, Anulada.

@@ -61,6 +61,7 @@ class _CuentasTabState extends State<CuentasTab> {
   String? _categoria;
   String? _centro;
   var _ocupado = false;
+  var _mostrandoPlanilla = false;
   final _sel = <String>{};
 
   @override
@@ -606,21 +607,43 @@ class _CuentasTabState extends State<CuentasTab> {
   }
 
   Future<void> _prepararPlanilla({TesoreriaDato? existente}) async {
+    if (_ocupado || _mostrandoPlanilla) return;
     final seleccion = _seleccionadas;
     if (seleccion.length > 100) {
       avisoTesoreria(context, 'Selecciona hasta 100 facturas por planilla.', error: true);
       return;
     }
-    final r = await dialogoPlanillaTesoreria(context, ctx, existente: existente, cuentas: seleccion);
+    _mostrandoPlanilla = true;
+    TesoreriaDato? r;
+    try {
+      r = await dialogoPlanillaTesoreria(context, ctx, existente: existente, cuentas: seleccion);
+    } finally {
+      _mostrandoPlanilla = false;
+    }
     if (r == null || !mounted) return;
-    setState(_sel.clear);
-    avisoTesoreria(
-      context,
-      existente == null
-          ? 'Planilla N.º ${r['numero']} creada en borrador.'
-          : 'Facturas agregadas a la planilla ${folioPlanilla(r)}.',
-    );
-    widget.onIrPlanillas?.call();
+    final guardada = r;
+    await _ejecutar(() async {
+      setState(_sel.clear);
+      if (existente == null) {
+        try {
+          await enviarPlanillaAuditoriaTesoreria(ctx, '${guardada['id']}');
+        } catch (e) {
+          if (mounted) {
+            widget.onIrPlanillas?.call();
+            avisoTesoreria(context,
+              'La planilla N.º ${guardada['numero']} quedó guardada. No se pudo completar el envío a Auditoría: '
+              '${mensajeErrorTesoreria(e)} Retómala desde Planillas.', error: true);
+          }
+          return;
+        }
+        await ctx.recargar();
+      }
+      if (!mounted) return;
+      widget.onIrPlanillas?.call();
+      avisoTesoreria(context, existente == null
+        ? 'Planilla N.º ${guardada['numero']} guardada y enviada a Auditoría.'
+        : 'Facturas agregadas a la planilla ${folioPlanilla(guardada)}.');
+    });
   }
 
   Future<void> _asignarCentro(List<TesoreriaDato> facturas) async {
@@ -1157,7 +1180,7 @@ class _CuentasTabState extends State<CuentasTab> {
               runSpacing: 8,
               children: [
                 FilledButton.icon(
-                  onPressed: () => _prepararPlanilla(),
+                  onPressed: _ocupado ? null : () => _prepararPlanilla(),
                   icon: const Icon(Icons.playlist_add),
                   label: const Text('Nueva planilla'),
                 ),

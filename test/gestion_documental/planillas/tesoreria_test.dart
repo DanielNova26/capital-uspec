@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
@@ -1175,8 +1176,7 @@ void main() {
     Future<void> generar() async {
       await tester.tap(find.text('Generar PDF para firma'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Generar y enviar'));
-      await tester.pumpAndSettle();
+      expect(find.text('Generar y enviar'), findsNothing);
     }
     await generar();
     expect(llamadas, ['prepararFirma']);
@@ -1402,6 +1402,95 @@ void main() {
       expect(validarPlanoPagos(otras).single.campo, 'Identificación');
     });
   });
+
+  Future<void> completarPlanillaNueva(WidgetTester tester) async {
+    await abrirPestana(tester, 'Cuentas por pagar');
+    for (var i = 0; i < 6 && find.textContaining('FAC-002').evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(NestedScrollView).last, const Offset(0, -1000));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(find.textContaining('FAC-002').first);
+    await tester.tap(find.textContaining('FAC-002').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nueva planilla').hitTestable());
+    await tester.pumpAndSettle();
+    final nombre = find.widgetWithText(TextFormField, 'Nombre de la planilla');
+    await tester.ensureVisible(nombre);
+    await tester.enterText(nombre, 'AUDITORÍA DIRECTA');
+    await tester.ensureVisible(find.text('Concepto de la factura'));
+    await tester.tap(find.text('Concepto de la factura'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('S01 · PROVEEDORES').hitTestable().last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guardar planilla'));
+  }
+
+  for (final ancho in [390.0, 768.0, 1024.0, 1366.0]) {
+    for (final escala in [1.0, 2.0]) {
+      testWidgets('Guardar planilla envía a Auditoría sin segunda confirmación a $ancho texto $escala', (tester) async {
+        final d = datos('tesoreria');
+        final llamadas = <String>[];
+        final pdf = Completer<String>();
+        final p = <String, dynamic>{'id': 'nueva', 'numero': 3};
+        await montar(tester, d, ancho: ancho, alto: 900, escala: escala,
+          platform: ancho == 390 ? TargetPlatform.android : ancho == 768 ? TargetPlatform.iOS : TargetPlatform.windows,
+          operar: (a, [solicitud = const {}]) async {
+            llamadas.add(a);
+            if (a == 'crearPlanilla') { p.addAll(solicitud); return p; }
+            if (a == 'prepararFirma') {
+              expect(solicitud['id'], 'nueva');
+              return {'planilla': p, 'terceros': d['terceros']};
+            }
+            expect(a, 'vincularFirma');
+            expect(solicitud, {'id': 'nueva', 'planillaFirmaId': 'firma-directa'});
+            return {};
+          },
+          generarPdfFirma: (preparada) {
+            llamadas.add('PDF');
+            expect(preparada['tercerosFirma'], d['terceros']);
+            return pdf.future;
+          });
+        await completarPlanillaNueva(tester);
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(llamadas, ['crearPlanilla', 'prepararFirma', 'PDF']);
+        expect(find.text('Generar y enviar'), findsNothing);
+        final nueva = tester.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Nueva planilla'));
+        expect(nueva.onPressed, isNull);
+        pdf.complete('firma-directa');
+        await tester.pumpAndSettle();
+        expect(llamadas, ['crearPlanilla', 'prepararFirma', 'PDF', 'vincularFirma']);
+        expect(find.text('Planilla N.º 3 guardada y enviada a Auditoría.'), findsOneWidget);
+        expect(find.text('Generar y enviar'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final fallo in ['prepararFirma', 'PDF', 'vincularFirma']) {
+    testWidgets('fallo en $fallo conserva la planilla y avisa que no terminó el envío', (tester) async {
+      final d = datos('tesoreria');
+      final llamadas = <String>[];
+      final p = <String, dynamic>{'id': 'nueva', 'numero': 3};
+      await montar(tester, d, operar: (a, [solicitud = const {}]) async {
+        llamadas.add(a);
+        if (a == fallo) throw StateError('Fallo de prueba');
+        if (a == 'crearPlanilla') { p.addAll(solicitud); return p; }
+        if (a == 'prepararFirma') return {'planilla': p, 'terceros': d['terceros']};
+        return {};
+      }, generarPdfFirma: (_) async {
+        llamadas.add('PDF');
+        if (fallo == 'PDF') throw StateError('Fallo de prueba');
+        return 'firma-directa';
+      });
+      await completarPlanillaNueva(tester);
+      await tester.pumpAndSettle();
+      expect(llamadas.where((a) => a == 'crearPlanilla'), hasLength(1));
+      expect(find.textContaining('La planilla N.º 3 quedó guardada.'), findsOneWidget);
+      expect(find.textContaining('guardada y enviada'), findsNothing);
+      expect(find.text('Generar y enviar'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('planilla con abono, retención y anticipo envía la liquidación al servidor', (tester) async {
     final llamadas = <(String, TesoreriaDato)>[];

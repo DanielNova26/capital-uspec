@@ -15,6 +15,24 @@ import 'tesoreria_service.dart';
 import 'tesoreria_terceros.dart';
 import 'tesoreria_widgets.dart';
 
+/// Guardar y retomar un borrador usan el mismo circuito de Auditoría.
+Future<void> enviarPlanillaAuditoriaTesoreria(
+  TesoreriaCtx ctx,
+  String id,
+) async {
+  final generar = ctx.generarPdfFirma;
+  if (generar == null) {
+    throw StateError('No está disponible el envío a Auditoría. Actualiza Tesorería.');
+  }
+  final respuesta = await ctx.operar('prepararFirma', {'id': id});
+  final planilla = Map<String, dynamic>.from(respuesta['planilla'] as Map);
+  final firmaId = await generar({
+    ...planilla,
+    'tercerosFirma': respuesta['terceros'],
+  });
+  await ctx.operar('vincularFirma', {'id': id, 'planillaFirmaId': firmaId});
+}
+
 class _Retencion {
   _Retencion(this.tipo, this.valor);
   String tipo;
@@ -489,6 +507,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
   }
 
   Future<void> guardar(BuildContext dctx, StateSetter setLocal) async {
+    if (guardando) return;
     if (form.currentState?.validate() != true) return;
     if (lineas.any((l) => l.conceptoId == null)) {
       setLocal(() => error = 'Asigna un concepto a cada línea.');
@@ -593,6 +612,8 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                 decoration: const InputDecoration(
                   labelText: 'Nombre de la planilla',
                   hintText: 'Ej.: PROVEEDORES SEMANA 50',
+                  helperText: 'Al guardar se genera el PDF y se envía a Auditoría.',
+                  helperMaxLines: 3,
                 ),
                 validator: (v) =>
                     (v ?? '').trim().isEmpty ? 'Escribe el nombre' : null,
@@ -1276,26 +1297,9 @@ class _PlanillasTabState extends State<PlanillasTab> {
   }
 
   Future<void> _pdf(TesoreriaDato p) async {
-    final generar = ctx.generarPdfFirma;
-    if (generar == null) return;
-    final ok = await confirmarTesoreria(
-      context,
-      titulo: 'Generar PDF para firma',
-      mensaje:
-          'La planilla ${folioPlanilla(p)} por ${copTesoreria(p['totalCentavos'])} '
-          'pasa a revisión de Auditoría '
-          'y firma de Gerencia. Mientras esté en firma no se edita.',
-      aceptar: 'Generar y enviar',
-    );
-    if (!ok) return;
-    await _ejecutar('PDF generado: la planilla está en firma.', () async {
-      final respuesta = await ctx.operar('prepararFirma', {'id': p['id']});
-      final listaParaFirma = Map<String, dynamic>.from(respuesta['planilla'] as Map);
-      final firmaId = await generar({
-        ...listaParaFirma,
-        'tercerosFirma': respuesta['terceros'],
-      });
-      await ctx.operar('vincularFirma', {'id': listaParaFirma['id'], 'planillaFirmaId': firmaId});
+    if (ctx.generarPdfFirma == null) return;
+    await _ejecutar('Planilla enviada a Auditoría.', () async {
+      await enviarPlanillaAuditoriaTesoreria(ctx, '${p['id']}');
       await ctx.recargar();
     });
   }

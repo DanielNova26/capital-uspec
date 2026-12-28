@@ -1,5 +1,13 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-28 — Guardar planilla envía directamente a Auditoría (Codex)
+
+- «Guardar planilla» desde Cuentas por pagar inicia la preparación validada, genera el PDF y lo vincula al circuito de Auditoría, sin abrir otra confirmación. El generador existente crea la firma en `en_revision_auditoria`; se conserva la empresa y la validación del servidor. El guardado muestra el resultado real, y mientras envía impide otra operación desde la misma pantalla.
+- Los borradores anteriores y los envíos interrumpidos se pueden retomar con «Generar PDF para firma» sin el diálogo «Generar y enviar». Si falla la preparación, el PDF o la vinculación, se conserva la planilla y se avisa que no terminó el envío. Agregar facturas a un borrador mantiene su flujo de edición.
+- Implementación compartida en Web, Android e iOS. No se cambiaron roles, reglas, funciones ni las etapas de Auditoría y Gerencia. No se crearon planillas ni avisos reales para probarlo.
+- Validación: 69 pruebas de Tesorería aprobadas y análisis Dart sin hallazgos. El envío con un solo guardado se comprobó a 390, 768, 1024 y 1366 px con texto normal/doble y temas Android/iOS/Web; también los fallos en preparación, generación y vinculación, el bloqueo de otra operación durante el envío y el formulario con teclado visible. Las pruebas usan servicios simulados, sin producir envíos reales. Las pruebas nativas en dispositivos Android/iOS siguen pendientes.
+- Publicada Web **2.8.66 (120)**: cuatro archivos principales coinciden con la compilación en ambos dominios y la política CSP está presente. No se desplegaron funciones ni reglas.
+
 ## 2026-12-27 — Tesorería: cierre de ajustes del documento y buzones Exchange (Codex)
 
 - **Firmas:** las planillas vinculadas a Tesorería abren la verificación de pagos en la misma pantalla, también desde la bandeja de firma. Se conserva la acción explícita de confirmar pago y, después, enviar el correo por tercero. El calendario y las confirmaciones interceptan los clics sobre el visor Web; el PDF ya no debe capturarlos. Repetir la confirmación con la misma fecha no duplica los abonos; otra fecha exige revisar el pago registrado.
