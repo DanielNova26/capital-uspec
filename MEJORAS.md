@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-28 — Acceso de Tesorería en la empresa secundaria ALFA (Codex)
+
+- La persona reportada tenía la app Tesorería asignada en ALFA y la operación habilitada, pero su ficha de esa empresa carecía de nivel y vínculo al rol interno. El rol raíz era de Capital y correctamente no se heredaba a ALFA; la pantalla terminaba mostrando el flujo anterior de firmas.
+- Se asignó únicamente el rol canónico activo `UNION_TEMPORAL_ALFA_mod_planillas_tesoreria`, con nombre y revisión vigentes. Escritura con precondiciones sobre persona, rol y configuración, más auditoría en Tesorería. Se verificaron con la política del servidor los permisos de cargar, terceros, planillas, firma, pagos, avisos y bancos. Capital y las listas de apps quedaron intactas.
+- Vincular o sincronizar el perfil multiempresa no selecciona automáticamente los roles internos de los módulos. El cargo «Tesorería» y el acceso a la app no sustituyen esa asignación; no se cambió esta regla para heredar permisos entre empresas.
+- También se encontró que Tokens DIAN solo está asignado a esta persona en Capital; se conserva esa diferencia porque es otro módulo. Pendiente que la persona recargue y compruebe Tesorería en ALFA con su propia sesión. No hubo cambios de código, reglas ni despliegue.
+
 ## 2026-12-28 — Guardar planilla envía directamente a Auditoría (Codex)
 
 - «Guardar planilla» desde Cuentas por pagar inicia la preparación validada, genera el PDF y lo vincula al circuito de Auditoría, sin abrir otra confirmación. El generador existente crea la firma en `en_revision_auditoria`; se conserva la empresa y la validación del servidor. El guardado muestra el resultado real, y mientras envía impide otra operación desde la misma pantalla.
