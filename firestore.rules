@@ -614,6 +614,46 @@ service cloud.firestore {
           && (!d.diff(resource.data).affectedKeys().hasAny(['carnetGeneradoEn'])
             || d.carnetGeneradoEn == request.time);
       }
+      function imagenFirmaPropia(f, e, anterior) {
+        let legacy = f.get('id', '') == 'principal'
+          && f.get('pathFirma', null) == anterior.get('pathFirma', resource.data.get('pathFirma', null))
+          && f.get('urlFirma', null) == anterior.get('urlFirma', resource.data.get('urlFirma', null))
+          && f.get('firmaBlob', null) == anterior.get('firmaBlob', resource.data.get('firmaBlob', null));
+        return f is map && f.keys().hasOnly(['id', 'nombre', 'urlFirma', 'pathFirma', 'firmaBlob'])
+          && f.get('id', '') is string && f.id.size() > 0 && f.id.size() <= 40
+          && f.get('nombre', '') is string && f.nombre.size() > 0 && f.nombre.size() <= 60
+          && (f.get('urlFirma', null) == null || (f.urlFirma is string && f.urlFirma.size() <= 2048))
+          && (legacy || (f.get('pathFirma', '') is string
+            && f.pathFirma.matches('firmas_doc/' + e + '/' + userId + '/[A-Za-z0-9_-]+[.]png')
+            && f.get('firmaBlob', null) is bytes && f.firmaBlob.size() <= 65536));
+      }
+      function edicionFirmaDocumental() {
+        let e = empresaActivaAdmin();
+        let antes = resource.data.get('empresasDetalle', {});
+        let despues = request.resource.data.get('empresasDetalle', {});
+        let a = antes.get(e, {});
+        let b = despues.get(e, {});
+        let firmas = b.get('firmasDocumentales', []);
+        let previas = a.get('firmasDocumentales', []);
+        return userId == request.auth.token.userDocId && belongsToCompany(e)
+          && tieneAppsEn(e, ['bibliotecadocumentaldashboard', 'planillaspagodashboard'], false)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['empresasDetalle', 'updatedAt'])
+          && despues.diff(antes).affectedKeys().hasOnly([e])
+          && b.diff(a).affectedKeys().hasOnly(['firmasDocumentales', 'firmaActiva',
+            'urlFirma', 'pathFirma', 'firmaBlob', 'firmaActualizadaEn'])
+          && firmas is list && firmas.size() > 0 && firmas.size() <= 5
+          && (firmas.size() == previas.size() + 1 || (previas.size() == 0 && firmas.size() == 2))
+          && (previas.size() < 1 || firmas[0] == previas[0])
+          && (previas.size() < 2 || firmas[1] == previas[1])
+          && (previas.size() < 3 || firmas[2] == previas[2])
+          && (previas.size() < 4 || firmas[3] == previas[3])
+          && imagenFirmaPropia(firmas[firmas.size() - 1], e, a)
+          && (previas.size() != 0 || firmas.size() != 2 || imagenFirmaPropia(firmas[0], e, a))
+          && b.get('firmaActiva', false) == true && b.firmaActualizadaEn == request.time
+          && b.get('pathFirma', null) == firmas[0].get('pathFirma', null)
+          && b.get('urlFirma', null) == firmas[0].get('urlFirma', null)
+          && b.get('firmaBlob', null) == firmas[0].get('firmaBlob', null);
+      }
       // Los editores de niveles mantienen un espejo en la ficha; el nivel
       // canónico se comprueba con getAfter en la misma transacción.
       function espejoModulo(module, table, field) {
@@ -652,6 +692,9 @@ service cloud.firestore {
       allow update: if isSignedIn() && sinSecretos(request.resource.data)
         && (
           edicionCarnetValida()
+          || (userId == request.auth.token.userDocId
+            && request.resource.data.get('empresasDetalle', {}).get(empresaActivaAdmin(), {})
+              .get('firmaActualizadaEn', null) == request.time && edicionFirmaDocumental())
           || ingresoPropio()
           || edicionTalentoLimitada()
           || (userId == request.auth.token.userDocId
@@ -1952,7 +1995,7 @@ service cloud.firestore {
             && request.resource.data.pathPdf.matches('planillas_pago/' + e + '/firmados/[^/]+')
             && camposEditados().hasOnly(['estado', 'updatedAt', 'revisadoPor', 'revisadoEn',
               'urlFirmaAuditoria', 'pathFirmaAuditoria', 'nombreAuditorFirmante',
-              'cargoAuditorFirmante', 'urlPdf', 'pathPdf', 'urlPdfOriginal', 'pathPdfOriginal'])
+              'cargoAuditorFirmante', 'firmaAuditoriaBlob', 'firmaAuditoriaId', 'urlPdf', 'pathPdf', 'urlPdfOriginal', 'pathPdfOriginal'])
             && operaPlanillas(e, ['auditoria', 'admin_doc']))
           || (anterior == 'aprobada_auditoria' && siguiente == 'pendiente_firma_gerencia'
             && camposEditados().hasOnly(['estado', 'updatedAt'])
@@ -1963,7 +2006,7 @@ service cloud.firestore {
                 && vinculoTesoreriaVigente(e)
                 && request.resource.data.firmadoPor == request.auth.token.userDocId
                 && camposEditados().hasOnly(['estado', 'updatedAt', 'firmadoPor', 'firmadoEn',
-                  'urlFirmaUsada', 'pathFirmaUsada', 'nombreFirmante', 'cargoFirmante',
+                  'urlFirmaUsada', 'pathFirmaUsada', 'nombreFirmante', 'cargoFirmante', 'firmaGerenciaBlob', 'firmaGerenciaId',
                   'urlPdf', 'pathPdf', 'urlPdfOriginal', 'pathPdfOriginal'])))
             && operaPlanillas(e, ['gerencia', 'admin_doc']));
       }

@@ -16,6 +16,7 @@ import 'correspondencia/gd_colaboracion_models.dart';
 import 'correspondencia/gd_colaboracion_service.dart';
 import 'correspondencia/gd_correspondencia_screen.dart';
 import 'gd_models.dart';
+import 'widgets/gd_selector_firma.dart';
 import 'gd_role_access.dart';
 import 'gd_library_logic.dart';
 import 'gd_service.dart';
@@ -1527,16 +1528,20 @@ class _GdDetailScreenState extends State<GdDetailScreen>
             label: 'FIRMAR INTERNAMENTE',
             icon: Icons.draw,
             color: const Color(0xFF10B981),
-            onPressed: () => _handleAction(
-              () => _service.firmar(
+            onPressed: () async {
+              final firmaId = await elegirFirmaDocumento(context, empresaId: widget.empresaId,
+                userId: widget.userId, service: _service, titulo: 'Firmar internamente');
+              if (firmaId == null || !mounted) return;
+              await _handleAction(() => _service.firmar(
                 docId: doc.docId,
                 versionId: currentVersionId,
                 empresaId: widget.empresaId,
                 actorId: widget.userId,
                 rolDocumental: rolDocumental!,
                 nombreActor: nombreActor,
-              ),
-            ),
+                firmaId: firmaId,
+              ));
+            },
           ),
         if (doc.estado == GdEstado.firmado && puedeMarcarVigente)
           _buildActionButton(

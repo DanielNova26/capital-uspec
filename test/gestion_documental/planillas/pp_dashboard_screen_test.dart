@@ -196,6 +196,8 @@ void main() {
       await tester.tap(firma);
       await tester.pumpAndSettle();
       final lienzo = find.byType(Signature);
+      await tester.ensureVisible(lienzo);
+      await tester.pumpAndSettle();
       final volverDeFirma = find.byTooltip('Volver');
       expect(lienzo.hitTestable(), findsOneWidget);
       expect(volverDeFirma.hitTestable(), findsOneWidget);

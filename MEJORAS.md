@@ -1,5 +1,14 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-28 — Varias firmas personales en Identidad Digital (Codex)
+
+- Identidad Digital permite agregar hasta cinco firmas por persona y empresa, con nombre propio y captura dibujada o PNG. La firma existente se conserva como principal. Auditoría, Gerencia y la firma interna de Biblioteca Documental muestran un selector con vista previa antes de confirmar; cancelar no ejecuta la acción.
+- Catálogo personal en `TBL_USUARIOS.empresasDetalle`, sin otro maestro ni copia entre empresas. La escritura comprueba pertenencia, habilitación y acceso a la app; solo el titular agrega imágenes. Las reglas permiten anexar al catálogo y crear archivos PNG propios de hasta 64 KB, sin sobrescribir los anteriores. No se cambian roles ni asignaciones; Nutrición mantiene su flujo independiente.
+- Planillas conserva la imagen elegida en cada etapa, con archivo único y copia acotada de la imagen. Al firmar Gerencia no se reemplaza la firma que eligió Auditoría por su firma principal actual. El servidor de PDF directo acepta únicamente rutas registradas del titular y empresa.
+- Validación: 357 pruebas de Gestión Documental; 29 pruebas dirigidas repetidas tras las validaciones finales; 23 pruebas de reglas y permisos, con las cinco de firmas repetidas al final; prueba del servidor y compilación TypeScript aprobadas. Formulario y selector a 390, 768, 1024 y 1366 px, texto normal/doble y temas Web/Android/iOS. Chrome eligió y confirmó la segunda firma sobre un iframe mediante clics reales en el selector. Datos sintéticos, sin firmar documentos reales.
+- Publicada Web **2.8.67 (121)**: cuatro archivos principales coinciden con la compilación en ambos dominios y la política CSP está presente. `ppStampDirectPdf` v37 ACTIVE con paquete, configuración e IAM verificados; rechaza peticiones sin sesión. Reglas Firestore y Storage activas y verificadas.
+- Pendientes reales: recorrido con la sesión del titular y documentos de prueba autorizados; validación nativa Android/iOS (áreas seguras, teclado y Safari), sin distribución móvil en esta entrega. El catálogo no ofrece borrar ni reemplazar imágenes históricas.
+
 ## 2026-12-28 — Acceso de Tesorería en la empresa secundaria ALFA (Codex)
 
 - La persona reportada tenía la app Tesorería asignada en ALFA y la operación habilitada, pero su ficha de esa empresa carecía de nivel y vínculo al rol interno. El rol raíz era de Capital y correctamente no se heredaba a ALFA; la pantalla terminaba mostrando el flujo anterior de firmas.

@@ -30,6 +30,10 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
   late final _service = widget.service ?? GdService();
   final _nameController = TextEditingController();
   final _cargoController = TextEditingController();
+  final _aliasController = TextEditingController();
+  final _aliasFocus = FocusNode();
+  bool _capturando = true;
+  bool _inicializada = false;
 
   final _signatureController = SignatureController(
     penStrokeWidth: 3,
@@ -38,13 +42,13 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
   );
 
   bool _loading = false;
-  // Bytes kept in memory after a successful save to avoid re-fetching from Storage.
-  Uint8List? _savedBytes;
 
   @override
   void dispose() {
     _nameController.dispose();
     _cargoController.dispose();
+    _aliasController.dispose();
+    _aliasFocus.dispose();
     _signatureController.dispose();
     super.dispose();
   }
@@ -52,7 +56,8 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
-    final isWeb = width >= 900;
+    final isWeb =
+        width >= 900 && MediaQuery.textScalerOf(context).scale(1) < 1.6;
 
     return InternalModuleLayout(
       userId: widget.userId,
@@ -67,6 +72,10 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
         ),
         builder: (context, snapshot) {
           final firma = snapshot.data;
+          if (!_inicializada && firma != null) {
+            _capturando = firma.opciones.isEmpty;
+            _inicializada = true;
+          }
 
           if (firma != null && _nameController.text.isEmpty) {
             _nameController.text = firma.nombre;
@@ -194,12 +203,26 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
   }
 
   Widget _buildSignatureCaptureSection({required bool isWeb}) {
+    if (!_capturando) {
+      return ModuleCard(
+        child: OutlinedButton.icon(
+          onPressed: _loading
+              ? null
+              : () {
+                  setState(() => _capturando = true);
+                  _aliasFocus.requestFocus();
+                },
+          icon: const Icon(Icons.add),
+          label: const Text('Agregar otra firma'),
+        ),
+      );
+    }
     return ModuleCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'CAPTURA DE FIRMA',
+            'AGREGAR FIRMA',
             style: TextStyle(
               fontFamily: kArial,
               fontWeight: FontWeight.w900,
@@ -209,6 +232,19 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
             ),
           ),
           const SizedBox(height: 16),
+          TextField(
+            controller: _aliasController,
+            focusNode: _aliasFocus,
+            enabled: !_loading,
+            maxLength: 60,
+            decoration: const InputDecoration(
+              labelText: 'Nombre de la firma',
+              hintText: 'Ej.: Firma completa o iniciales',
+              helperText: 'Se agrega a tus firmas guardadas.',
+              helperMaxLines: 2,
+            ),
+          ),
+          const SizedBox(height: 12),
           Stack(
             children: [
               Container(
@@ -273,7 +309,7 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
                 onPressed: _loading ? null : _saveSignature,
                 icon: const Icon(Icons.save_alt, size: 20),
                 label: const Text(
-                  'GUARDAR IDENTIDAD',
+                  'GUARDAR FIRMA',
                   style: TextStyle(
                     fontFamily: kArial,
                     fontWeight: FontWeight.w900,
@@ -301,67 +337,40 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
   }
 
   Widget _buildPreviewSection(FirmaUsuarioDoc? firma) {
+    final opciones = firma?.opciones ?? const <FirmaOpcionDoc>[];
     return ModuleCard(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-            'FIRMA REGISTRADA',
-            style: TextStyle(
-              fontFamily: kArial,
-              fontWeight: FontWeight.w900,
-              fontSize: 12,
-              color: Color(0xFF94A3B8),
-              letterSpacing: 1.2,
-            ),
+            'FIRMAS REGISTRADAS',
+            style: TextStyle(fontFamily: kArial, fontWeight: FontWeight.w900),
           ),
-          const SizedBox(height: 16),
-          Container(
-            height: 120,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+          const SizedBox(height: 12),
+          if (opciones.isEmpty) const Text('Sin firma registrada'),
+          for (final opcion in opciones) ...[
+            Text(
+              opcion.nombre,
+              style: const TextStyle(fontWeight: FontWeight.w700),
             ),
-            child:
-                (firma == null ||
-                    (!firma.tieneFirma &&
-                        (firma.pathFirma == null || firma.pathFirma!.isEmpty)))
-                ? Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.info_outline,
-                        color: const Color(0xFF94A3B8).withValues(alpha: 0.5),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Sin firma registrada',
-                        style: TextStyle(
-                          fontFamily: kArial,
-                          color: Color(0xFF64748B),
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  )
-                : Padding(
-                    padding: const EdgeInsets.all(12.0),
-                    child: _buildFirmaImage(firma),
-                  ),
-          ),
+            Container(
+              height: 120,
+              margin: const EdgeInsets.only(top: 6, bottom: 16),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: _buildFirmaImage(firma!.seleccionar(opcion.id)),
+            ),
+          ],
         ],
       ),
     );
   }
 
   Widget _buildFirmaImage(FirmaUsuarioDoc firma) {
-    // Priority 1: bytes from the most recent successful save (no round-trip at all).
-    if (_savedBytes != null) {
-      return Image.memory(_savedBytes!, fit: BoxFit.contain);
-    }
-
     // Priority 2: Blob stored in Firestore — no Storage, no CORS.
     if (firma.firmaBlob != null && firma.firmaBlob!.isNotEmpty) {
       return Image.memory(firma.firmaBlob!, fit: BoxFit.contain);
@@ -415,7 +424,7 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
     required VoidCallback onTap,
   }) {
     return OutlinedButton.icon(
-      onPressed: onTap,
+      onPressed: _loading ? null : onTap,
       icon: Icon(icon, size: 18),
       label: Text(
         label.toUpperCase(),
@@ -454,6 +463,7 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
   }
 
   Future<void> _pickAndUpload() async {
+    if (_loading) return;
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
@@ -463,7 +473,7 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
 
       if (result != null && result.files.single.bytes != null) {
         final bytes = _comprimirFirma(result.files.single.bytes!);
-        _saveData(firmaBytes: bytes);
+        await _saveData(firmaBytes: bytes);
       }
     } catch (e) {
       if (mounted) {
@@ -475,6 +485,7 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
   }
 
   Future<void> _saveSignature() async {
+    if (_loading) return;
     Uint8List? bytes;
     if (_signatureController.isNotEmpty) {
       bytes = await _signatureController.toPngBytes();
@@ -489,10 +500,11 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
       );
       return;
     }
-    _saveData(firmaBytes: bytes);
+    await _saveData(firmaBytes: bytes);
   }
 
   Future<void> _saveData({Uint8List? firmaBytes}) async {
+    if (_loading) return;
     final nombre = _nameController.text.trim();
 
     if (nombre.isEmpty) {
@@ -507,13 +519,15 @@ class _GdFirmasScreenState extends State<GdFirmasScreen> {
       await _service.guardarFirmaUsuario(
         empresaId: widget.empresaId,
         userId: widget.userId,
-        firmaBytes: firmaBytes,
+        firmaBytes: firmaBytes == null ? null : _comprimirFirma(firmaBytes),
+        nombreFirma: _aliasController.text.trim(),
       );
       if (mounted) {
-        if (firmaBytes != null) setState(() => _savedBytes = firmaBytes);
+        setState(() => _capturando = false);
+        _aliasController.clear();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Identidad digital actualizada correctamente'),
+            content: Text('Firma agregada correctamente'),
             backgroundColor: Color(0xFF10B981),
           ),
         );

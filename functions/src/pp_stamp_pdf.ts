@@ -26,6 +26,13 @@ type StampBlockInput = {
   firmaUrl?: string;
 };
 
+export function rutasFirmasAdicionales(bloque: any, empresaId: string, userId: string): string[] {
+  const opciones = Array.isArray(bloque?.firmasDocumentales) ? bloque.firmasDocumentales : [];
+  const prefijo = `firmas_doc/${empresaId}/${userId}/`;
+  return opciones.map((f: any) => String(f?.pathFirma ?? "")).filter((path: string) =>
+    path.startsWith(prefijo) && /^[A-Za-z0-9_-]+[.]png$/.test(path.slice(prefijo.length)));
+}
+
 type StampRequestData = {
   planillaId?: string;
   empresaId?: string;
@@ -309,6 +316,7 @@ export const ppStampDirectPdf = functions
 
     const bloques = Array.isArray(data?.bloques) ? data.bloques : [];
     const firmasValidas = new Set([
+      ...rutasFirmasAdicionales(bloque, empresaId, userId),
       bloque?.pathFirma ?? user.pathFirma,
       parseStoragePathFromUrl(bloque?.urlFirma ?? user.urlFirma),
       planilla.pathFirmaCargado, parseStoragePathFromUrl(planilla.urlFirmaCargado),

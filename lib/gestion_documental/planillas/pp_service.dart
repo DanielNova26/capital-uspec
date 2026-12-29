@@ -33,6 +33,8 @@ import '../../utils/url_binary_loader.dart';
 import '../../utils/user_company.dart';
 import 'pp_excel_parser.dart';
 import 'pp_models.dart';
+import '../gd_models.dart';
+import '../gd_firmas_catalogo.dart';
 import 'pp_role_access.dart';
 
 class PpException implements Exception {
@@ -1637,6 +1639,7 @@ class PpService {
     required String rolPlanillas,
     String? nombreActor,
     String? comentario,
+    String? firmaId,
     Uint8List? currentPdfBytes,
   }) async {
     await _validarRol(
@@ -1651,6 +1654,7 @@ class PpService {
       actorId,
       empresaId,
       nombreActor,
+      firmaId: firmaId,
     );
     Map<String, dynamic> planillaData = const {};
     String? pdfUrlActual;
@@ -1773,6 +1777,8 @@ class PpService {
     final camposExtra = <String, dynamic>{
       'revisadoPor': actorId,
       'revisadoEn': FieldValue.serverTimestamp(),
+      'firmaAuditoriaBlob': firmaAuditoriaBytes,
+      'firmaAuditoriaId': firmaId ?? '',
       'urlFirmaAuditoria': actorSnapshot.urlFirma,
       'pathFirmaAuditoria': actorSnapshot.pathFirma,
       'nombreAuditorFirmante': actorSnapshot.nombre,
@@ -1863,6 +1869,7 @@ class PpService {
     required String rolPlanillas,
     String? nombreActor,
     String? comentario,
+    String? firmaId,
     Uint8List? currentPdfBytes,
   }) async {
     await _validarRol(
@@ -1877,6 +1884,7 @@ class PpService {
       actorId,
       empresaId,
       nombreActor,
+      firmaId: firmaId,
     );
 
     // Leer planilla: URL del PDF original + datos del auditor
@@ -1902,11 +1910,14 @@ class PpService {
       pathPdfBase = planillaData['pathPdfBase'] as String?;
       final revisadoPor = (planillaData['revisadoPor'] ?? '').toString().trim();
       if (revisadoPor.isNotEmpty) {
-        final auditorActor = await _getActorSnapshot(
-          revisadoPor,
-          empresaId,
-          planillaData['nombreAuditorFirmante'] as String?,
-        );
+        final tieneSnapshot = planillaData.containsKey('urlFirmaAuditoria') || planillaData.containsKey('pathFirmaAuditoria');
+        final auditorActor = tieneSnapshot ? (
+          nombre: planillaData['nombreAuditorFirmante'] as String?,
+          cargo: planillaData['cargoAuditorFirmante'] as String?,
+          urlFirma: planillaData['urlFirmaAuditoria'] as String?,
+          pathFirma: planillaData['pathFirmaAuditoria'] as String?,
+          firmaBlob: FirmaOpcionDoc.fromMap({'firmaBlob': planillaData['firmaAuditoriaBlob']}).firmaBlob,
+        ) : await _getActorSnapshot(revisadoPor, empresaId, planillaData['nombreAuditorFirmante'] as String?);
         auditorSnapshot = (
           nombre: auditorActor.nombre,
           cargo: auditorActor.cargo,
@@ -2050,6 +2061,8 @@ class PpService {
     final camposExtra = <String, dynamic>{
       'firmadoPor': actorId,
       'firmadoEn': ahora,
+      'firmaGerenciaBlob': firmaGerenciaBytes,
+      'firmaGerenciaId': firmaId ?? '',
       'urlFirmaUsada': actorSnapshot.urlFirma,
       'pathFirmaUsada': actorSnapshot.pathFirma,
       'nombreFirmante': actorSnapshot.nombre,
@@ -2415,6 +2428,9 @@ class PpService {
 
       for (final doc in docs) {
         final data = doc.data() ?? const <String, dynamic>{};
+        // Las firmas elegidas son snapshots del documento, no cachés heredadas.
+        if ('${data['firmaAuditoriaId'] ?? ''}'.isNotEmpty ||
+            '${data['firmaGerenciaId'] ?? ''}'.isNotEmpty) continue;
         final hasLegacyBlobFields =
             data.containsKey('firmaCargadoBlob') ||
             data.containsKey('firmaAuditoriaBlob') ||
@@ -4844,8 +4860,9 @@ class PpService {
   _getActorSnapshot(
     String actorId,
     String empresaId,
-    String? fallbackNombre,
-  ) async {
+    String? fallbackNombre, {
+    String? firmaId,
+  }) async {
     try {
       final userSnap = await _users.doc(actorId).get();
       final data = userSnap.data();
@@ -4874,10 +4891,10 @@ class PpService {
               const ['cargo'],
               const ['cargo'],
             ).trim();
-      final urlFirma = ((scoped?['urlFirma'] ?? data?['urlFirma']) ?? '')
+      var urlFirma = ((scoped?['urlFirma'] ?? data?['urlFirma']) ?? '')
           .toString()
           .trim();
-      final pathFirma = ((scoped?['pathFirma'] ?? data?['pathFirma']) ?? '')
+      var pathFirma = ((scoped?['pathFirma'] ?? data?['pathFirma']) ?? '')
           .toString()
           .trim();
 
@@ -4890,6 +4907,18 @@ class PpService {
         firmaBlob = Uint8List.fromList(blobRaw.cast<int>());
       }
 
+      if (firmaId != null && firmaId.isNotEmpty) {
+        final elegida = firmasDeUsuario(data ?? {}, empresaId).where((f) => f.id == firmaId).firstOrNull;
+        if (elegida == null) throw const PpException('La firma seleccionada no está disponible. Actualiza y vuelve a elegir.');
+        urlFirma = elegida.urlFirma ?? '';
+        pathFirma = elegida.pathFirma ?? '';
+        firmaBlob = elegida.firmaBlob;
+      }
+      if (firmaId == '') {
+        urlFirma = '';
+        pathFirma = '';
+        firmaBlob = null;
+      }
       return (
         nombre: nombreCompleto.isNotEmpty
             ? nombreCompleto
@@ -4900,6 +4929,7 @@ class PpService {
         firmaBlob: firmaBlob,
       );
     } catch (_) {
+      if (firmaId != null) rethrow;
       return (
         nombre: fallbackNombre ?? actorId,
         cargo: null,
@@ -5024,11 +5054,13 @@ class PpService {
     );
 
     final cargadoPor = (planillaData['cargadoPor'] ?? '').toString();
-    final cargadorSnapshot = await _getActorSnapshot(
-      cargadoPor,
-      empresaId,
-      planillaData['nombreCargado'] as String?,
-    );
+    final cargadorActual = await _getActorSnapshot(cargadoPor, empresaId, planillaData['nombreCargado'] as String?);
+    final tieneSnapshot = planillaData.containsKey('urlFirmaCargado') || planillaData.containsKey('pathFirmaCargado');
+    final cargadorSnapshot = tieneSnapshot ? (
+      nombre: planillaData['nombreCargado'] as String?, cargo: planillaData['cargoCargado'] as String?,
+      urlFirma: planillaData['urlFirmaCargado'] as String?, pathFirma: planillaData['pathFirmaCargado'] as String?,
+      firmaBlob: FirmaOpcionDoc.fromMap({'firmaBlob': planillaData['firmaCargadoBlob']}).firmaBlob,
+    ) : cargadorActual;
     final metadatos = planillaData['metadatosExtraccion'];
     Future<Uint8List?> cargarExcelOrigen() async {
       if (metadatos is Map && metadatos['excelPath'] != null) {

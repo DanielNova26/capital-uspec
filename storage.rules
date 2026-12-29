@@ -120,6 +120,12 @@ service firebase.storage {
       allow read: if taskAccess(id, false);
       allow create, update: if taskAccess(id, true) && upload();
     }
+    match /firmas_doc/{empresa}/{userId}/{archivo} {
+      allow create: if signedIn() && resource == null && request.auth.token.userDocId == userId
+        && (developer(empresa) || app(empresa, ['bibliotecadocumentaldashboard', 'planillaspagodashboard']))
+        && archivo.matches('[A-Za-z0-9_-]+[.]png')
+        && request.resource.contentType == 'image/png' && request.resource.size <= 65536;
+    }
     match /{module}/{empresa}/{file=**} {
       function authorized() {
         return developer(empresa)
@@ -145,6 +151,7 @@ service firebase.storage {
       }
       allow read: if signedIn() && authorized();
       allow create, update: if signedIn() && authorized() && writes()
+        && module != 'firmas_doc'
         && uploadMax(module == 'interventoria' ? 100 : 25);
       allow delete: if signedIn() && app(empresa, ['admindashboard']);
     }

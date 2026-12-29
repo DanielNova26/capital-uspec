@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -387,6 +388,29 @@ void main() {
       );
     },
   );
+
+  test('Auditoría elige otra firma y Gerencia conserva ese snapshot', () async {
+    final png=base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    detail()['firmasDocumentales']=[
+      {'id':'principal','nombre':'Completa','pathFirma':'firmas_doc/A/persona/primera.png','firmaBlob':png},
+      {'id':'otra','nombre':'Iniciales','pathFirma':'firmas_doc/A/persona/otra.png','firmaBlob':png},
+    ];
+    final loteId=await generar();
+    final entry=db.documents.entries.firstWhere((e)=>e.key.startsWith('TBL_PP_PLANILLAS/'));
+    final id=entry.key.split('/').last;
+    detail()['rolPlanillas']='auditoria';
+    await service.aprobarAuditoria(planillaId:id,empresaId:'A',loteId:loteId,actorId:'persona',rolPlanillas:'auditoria',firmaId:'otra');
+    expect(db.documents[entry.key]!['pathFirmaAuditoria'],'firmas_doc/A/persona/otra.png');
+    expect(db.documents[entry.key]!['firmaAuditoriaId'],'otra');
+    await service.limpiarCamposFirmaBinaria(empresaId:'A',planillaId:id);
+    expect(db.documents[entry.key]!['firmaAuditoriaBlob'],png);
+    detail()['rolPlanillas']='gerencia';
+    await service.firmar(planillaId:id,empresaId:'A',loteId:loteId,actorId:'persona',rolPlanillas:'gerencia',firmaId:'principal');
+    expect(db.documents[entry.key]!['pathFirmaUsada'],'firmas_doc/A/persona/primera.png');
+    expect(db.documents[entry.key]!['pathFirmaAuditoria'],'firmas_doc/A/persona/otra.png');
+    expect(db.documents[entry.key]!['firmaGerenciaId'],'principal');
+    expect(db.documents[entry.key]!['estado'],'firmada');
+  });
 
   test('una falla de PDF evita publicar el lote a medias', () async {
     storage.nombreConFalla = 'Proveedores.pdf';

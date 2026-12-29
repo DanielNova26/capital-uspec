@@ -24,12 +24,18 @@ var __importStar = (this && this.__importStar) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ppStampDirectPdf = void 0;
+exports.rutasFirmasAdicionales = rutasFirmasAdicionales;
 const node_crypto_1 = require("node:crypto");
 const functions = __importStar(require("firebase-functions/v1"));
 const admin = __importStar(require("firebase-admin"));
 const correo_1 = require("./correo");
 const pp_notifications_1 = require("./pp_notifications");
 const pdf_lib_1 = require("pdf-lib");
+function rutasFirmasAdicionales(bloque, empresaId, userId) {
+    const opciones = Array.isArray(bloque?.firmasDocumentales) ? bloque.firmasDocumentales : [];
+    const prefijo = `firmas_doc/${empresaId}/${userId}/`;
+    return opciones.map((f) => String(f?.pathFirma ?? "")).filter((path) => path.startsWith(prefijo) && /^[A-Za-z0-9_-]+[.]png$/.test(path.slice(prefijo.length)));
+}
 const getDb = () => admin.firestore();
 const getBucket = () => admin.storage().bucket();
 function hexToRgbColor(hex) {
@@ -250,6 +256,7 @@ exports.ppStampDirectPdf = functions
     }
     const bloques = Array.isArray(data?.bloques) ? data.bloques : [];
     const firmasValidas = new Set([
+        ...rutasFirmasAdicionales(bloque, empresaId, userId),
         bloque?.pathFirma ?? user.pathFirma,
         parseStoragePathFromUrl(bloque?.urlFirma ?? user.urlFirma),
         planilla.pathFirmaCargado, parseStoragePathFromUrl(planilla.urlFirmaCargado),

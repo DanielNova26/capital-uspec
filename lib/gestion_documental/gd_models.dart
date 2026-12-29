@@ -521,6 +521,39 @@ class FlujoEventoDoc {
 /// Perfil de firma interna del usuario para el módulo documental.
 /// docId: "{empresaId}_{userId}"
 /// Separado de TBL_FIRMAS (Nutrición) — no mezclar.
+class FirmaOpcionDoc {
+  const FirmaOpcionDoc({
+    required this.id,
+    required this.nombre,
+    this.urlFirma,
+    this.pathFirma,
+    this.firmaBlob,
+  });
+  final String id;
+  final String nombre;
+  final String? urlFirma;
+  final String? pathFirma;
+  final Uint8List? firmaBlob;
+  factory FirmaOpcionDoc.fromMap(Map<String, dynamic> m) => FirmaOpcionDoc(
+    id: '${m['id'] ?? ''}',
+    nombre: '${m['nombre'] ?? ''}',
+    urlFirma: m['urlFirma'] as String?,
+    pathFirma: m['pathFirma'] as String?,
+    firmaBlob: m['firmaBlob'] is Uint8List
+        ? m['firmaBlob'] as Uint8List
+        : m['firmaBlob'] is List
+        ? Uint8List.fromList((m['firmaBlob'] as List).cast<int>())
+        : null,
+  );
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'nombre': nombre,
+    'urlFirma': urlFirma,
+    'pathFirma': pathFirma,
+    if (firmaBlob != null) 'firmaBlob': firmaBlob,
+  };
+}
+
 class FirmaUsuarioDoc {
   final String empresaId;
   final String userId;
@@ -531,6 +564,8 @@ class FirmaUsuarioDoc {
   pathFirma; // Path en Storage: firmas_doc/{empresaId}/{userId}/firma.png
   /// Raw PNG bytes stored as Firestore Blob — primary read path on web (avoids Storage CORS).
   final Uint8List? firmaBlob;
+  final List<FirmaOpcionDoc> firmas;
+  final String? firmaId;
   final bool activa;
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
@@ -543,6 +578,8 @@ class FirmaUsuarioDoc {
     this.urlFirma,
     this.pathFirma,
     this.firmaBlob,
+    this.firmas = const [],
+    this.firmaId,
     this.activa = true,
     this.createdAt,
     this.updatedAt,
@@ -552,6 +589,45 @@ class FirmaUsuarioDoc {
       (firmaBlob != null && firmaBlob!.isNotEmpty) ||
       (urlFirma != null && urlFirma!.isNotEmpty) ||
       (pathFirma != null && pathFirma!.isNotEmpty);
+
+  List<FirmaOpcionDoc> get opciones => !activa
+      ? const []
+      : firmas.isNotEmpty
+      ? firmas
+      : tieneFirma
+      ? [
+          FirmaOpcionDoc(
+            id: 'principal',
+            nombre: 'Firma principal',
+            urlFirma: urlFirma,
+            pathFirma: pathFirma,
+            firmaBlob: firmaBlob,
+          ),
+        ]
+      : const [];
+
+  FirmaUsuarioDoc seleccionar(String? id) {
+    if (id == null || (id.isEmpty && opciones.isEmpty)) return this;
+    final elegida = opciones.where((f) => f.id == id).firstOrNull;
+    if (elegida == null)
+      throw StateError(
+        'La firma seleccionada ya no está disponible. Actualiza y vuelve a elegir.',
+      );
+    return FirmaUsuarioDoc(
+      empresaId: empresaId,
+      userId: userId,
+      nombre: nombre,
+      cargo: cargo,
+      urlFirma: elegida.urlFirma,
+      pathFirma: elegida.pathFirma,
+      firmaBlob: elegida.firmaBlob,
+      firmas: opciones,
+      firmaId: elegida.id,
+      activa: activa,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    );
+  }
 
   static String docId(String empresaId, String userId) =>
       '${empresaId}_$userId';
@@ -568,6 +644,14 @@ class FirmaUsuarioDoc {
       cargo: m['cargo'] as String?,
       urlFirma: m['urlFirma'] as String?,
       pathFirma: m['pathFirma'] as String?,
+      firmaBlob: FirmaOpcionDoc.fromMap(m).firmaBlob,
+      firmas: m['firmasDocumentales'] is List
+          ? [
+              for (final f
+                  in (m['firmasDocumentales'] as List).whereType<Map>())
+                FirmaOpcionDoc.fromMap(Map<String, dynamic>.from(f)),
+            ]
+          : const [],
       activa: (m['activa'] as bool?) ?? true,
       createdAt: m['createdAt'] as Timestamp?,
       updatedAt: m['updatedAt'] as Timestamp?,
@@ -602,6 +686,8 @@ class FirmaUsuarioDoc {
     urlFirma: urlFirma ?? this.urlFirma,
     pathFirma: pathFirma ?? this.pathFirma,
     firmaBlob: firmaBlob ?? this.firmaBlob,
+    firmas: firmas,
+    firmaId: firmaId,
     activa: activa ?? this.activa,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,

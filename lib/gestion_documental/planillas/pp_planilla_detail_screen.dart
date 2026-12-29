@@ -27,6 +27,7 @@ import 'pp_beneficiarios_service.dart';
 import 'pp_models.dart';
 import 'pp_role_access.dart';
 import 'pp_service.dart';
+import '../widgets/gd_selector_firma.dart';
 import 'tesoreria/tesoreria_avisos_firma.dart';
 import 'tesoreria/tesoreria_widgets.dart';
 
@@ -159,6 +160,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
     ({Uint8List bytes, String nombre})? nuevoPdf;
     ({Uint8List bytes, String nombre})? nuevoExcel;
     String? consolidadoSeleccionado;
+    String? firmaId;
 
     // Acciones que requieren texto
     if (accion == 'observar' || accion == 'rechazar') {
@@ -301,6 +303,10 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
         ),
       );
       if (confirm != true) return;
+    } else if (accion == 'firmar' || accion == 'aprobar_auditoria') {
+      firmaId = await elegirFirmaDocumento(context, empresaId: widget.empresaId,
+        userId: widget.userId, titulo: _accionLabel(accion));
+      if (firmaId == null) return;
     } else {
       // Confirmación simple
       final confirm = await showDialog<bool>(
@@ -349,6 +355,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
         nuevoPdf: nuevoPdf,
         nuevoExcel: nuevoExcel,
         consolidadoSeleccionado: consolidadoSeleccionado,
+        firmaId: firmaId,
       ).timeout(
         const Duration(seconds: 25),
         onTimeout: () => throw PpException(
@@ -403,6 +410,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
     ({Uint8List bytes, String nombre})? nuevoPdf,
     ({Uint8List bytes, String nombre})? nuevoExcel,
     String? consolidadoSeleccionado,
+    String? firmaId,
   }) async {
     switch (accion) {
       case 'confirmar_carga':
@@ -473,6 +481,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
           actorId: widget.userId,
           rolPlanillas: _currentRole,
           nombreActor: widget.nombreActor,
+          firmaId: firmaId,
           currentPdfBytes: await _fetchPdfBytes(
             url: planilla.urlPdf,
             path: planilla.pathPdf,
@@ -495,6 +504,7 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
           actorId: widget.userId,
           rolPlanillas: _currentRole,
           nombreActor: widget.nombreActor,
+          firmaId: firmaId,
           currentPdfBytes: await _fetchPdfBytes(
             url: planilla.urlPdf,
             path: planilla.pathPdf,

@@ -256,6 +256,18 @@ por el cliente. `TBL_PP_CONCEPTOS`, `TBL_PP_PRESUPUESTO`, `TBL_PP_CXP`,
 envíos) están cerradas al cliente. El número de cuenta solo llega a niveles
 bancarios; la bitácora guarda valores enmascarados.
 
+## Elegir una firma personal
+
+En **Identidad Digital**, «Agregar otra firma» permite dibujar o cargar un
+PNG y asignarle un nombre. Cada persona conserva hasta cinco firmas en la
+empresa activa, incluida la firma principal existente. No se reemplazan
+las imágenes anteriores.
+
+Al aprobar en Auditoría o firmar en Gerencia aparece la selección con vista
+previa. La imagen elegida queda vinculada a esa etapa de la planilla;
+Gerencia conserva la que utilizó Auditoría. El mismo selector se utiliza
+para la firma interna de Biblioteca Documental.
+
 ## Buzones de Tesorería
 
 Los buzones `tesoreria@capitaluspec.com`, `tesoreria@serviruspec.com` y

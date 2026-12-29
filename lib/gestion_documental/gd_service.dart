@@ -35,6 +35,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'gd_models.dart';
+import 'gd_firmas_catalogo.dart';
 import 'gd_role_access.dart';
 import 'gd_formato_plantilla.dart';
 import 'gd_formato_plantilla_word.dart';
@@ -1095,6 +1096,7 @@ class GdService {
     required String rolDocumental,
     String? nombreActor,
     String? comentario,
+    String? firmaId,
   }) async {
     await _validarRol(
       'firmar',
@@ -1103,17 +1105,8 @@ class GdService {
       actorId: actorId,
     );
 
-    // Leer la firma del actor para snapshot permanente
-    String? urlFirmaSnapshot;
-    try {
-      final firmaDoc = await _usersCol.doc(actorId).get();
-      final firmaPerfil = _mapUserToFirmaUsuario(
-        actorId,
-        empresaId,
-        firmaDoc.data(),
-      );
-      urlFirmaSnapshot = firmaPerfil?.urlFirma;
-    } catch (_) {}
+    final firmaPerfil = await getFirmaUsuario(empresaId: empresaId, userId: actorId, firmaId: firmaId);
+    final urlFirmaSnapshot = firmaPerfil?.urlFirma;
 
     await _transicionar(
       docId: docId,
@@ -1480,65 +1473,66 @@ class GdService {
   // FIRMAS DE USUARIOS — TBL_USUARIOS
   // ─────────────────────────────────────────────────────────────────────────
 
-  /// Guarda o actualiza la firma del usuario dentro de TBL_USUARIOS.
+  /// Agrega una imagen inmutable al catálogo personal de la empresa.
   /// El nombre y el cargo se resuelven desde el perfil existente del usuario.
   Future<void> guardarFirmaUsuario({
     required String empresaId,
     required String userId,
     Uint8List? firmaBytes,
+    String? nombreFirma,
   }) async {
-    String? urlFirma;
-    String? pathFirma;
-
-    if (firmaBytes != null) {
-      pathFirma = 'firmas_doc/$empresaId/$userId/firma.png';
-      final ref = _storage.ref(pathFirma);
-      await ref.putData(firmaBytes, SettableMetadata(contentType: 'image/png'));
-      urlFirma = await ref.getDownloadURL();
-    } else {
-      final userSnap = await _usersCol.doc(userId).get();
-      final perfil = _mapUserToFirmaUsuario(userId, empresaId, userSnap.data());
-      if (perfil?.pathFirma != null) {
-        try {
-          await _storage.ref(perfil!.pathFirma!).delete();
-        } catch (e) {
-          debugPrint('Error al eliminar firma antigua: $e');
-        }
+    if (firmaBytes == null || firmaBytes.isEmpty || firmaBytes.length > maxBytesFirmaDocumental) {
+      throw const GdException('Sube una firma PNG de hasta 64 KB.');
+    }
+    const cabeceraPng = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (firmaBytes.length < cabeceraPng.length ||
+        cabeceraPng.indexed.any((v) => firmaBytes[v.$1] != v.$2)) {
+      throw const GdException('La firma debe ser una imagen PNG válida.');
+    }
+    void validarUsuario(Map<String, dynamic>? u) {
+      if (u == null || !personaHabilitadaEn(u, empresaId) ||
+          (!isDeveloperUser(u, empresaId: empresaId) &&
+            (!userBelongsToEmpresa(u, empresaId) ||
+              (!userHasApp(u, 'bibliotecadocumentaldashboard', empresaId: empresaId) &&
+               !userHasApp(u, 'planillaspagodashboard', empresaId: empresaId))))) {
+        throw const GdException('No tienes acceso a Identidad Digital en esta empresa.');
       }
     }
-
-    final update = <String, dynamic>{
-      'firmaActiva': firmaBytes != null,
-      'updatedAt': FieldValue.serverTimestamp(),
-      'firmaActualizadaEn': FieldValue.serverTimestamp(),
-      'empresasDetalle.$empresaId.firmaActiva': firmaBytes != null,
-      'empresasDetalle.$empresaId.firmaActualizadaEn':
-          FieldValue.serverTimestamp(),
-    };
-    if (urlFirma != null) {
-      update['urlFirma'] = urlFirma;
-      update['empresasDetalle.$empresaId.urlFirma'] = urlFirma;
+    final userRef = _usersCol.doc(userId);
+    final previa = (await userRef.get()).data();
+    validarUsuario(previa);
+    if (firmasDeUsuario(previa!, empresaId).length >= maxFirmasDocumentales) {
+      throw const GdException('Puedes registrar hasta cinco firmas en esta empresa.');
     }
-    if (pathFirma != null) {
-      update['pathFirma'] = pathFirma;
-      update['empresasDetalle.$empresaId.pathFirma'] = pathFirma;
-    } else if (firmaBytes == null) {
-      update['urlFirma'] = null;
-      update['pathFirma'] = null;
-      update['firmaBlob'] = null;
-      update['empresasDetalle.$empresaId.urlFirma'] = null;
-      update['empresasDetalle.$empresaId.pathFirma'] = null;
-      update['empresasDetalle.$empresaId.firmaBlob'] = null;
-    }
-    // Store raw bytes in Firestore as Blob — this is the most reliable read path
-    // on web (no Storage CORS or security-rule issues).
-    if (firmaBytes != null) {
-      update['firmaBlob'] = firmaBytes;
-      update['empresasDetalle.$empresaId.firmaBlob'] = firmaBytes;
-    }
-
-    await _usersCol.doc(userId).set(update, SetOptions(merge: true));
-    debugPrint('[GdService] Firma guardada en TBL_USUARIOS: $userId');
+    final id = _usersCol.doc().id;
+    final path = 'firmas_doc/$empresaId/$userId/$id.png';
+    final archivo = _storage.ref(path);
+    await archivo.putData(firmaBytes, SettableMetadata(contentType: 'image/png'));
+    final url = await archivo.getDownloadURL();
+    await _db.runTransaction((tx) async {
+      final actual = (await tx.get(userRef)).data();
+      validarUsuario(actual);
+      final anteriores = firmasDeUsuario(actual!, empresaId);
+      if (anteriores.length >= maxFirmasDocumentales) {
+        throw const GdException('Ya se completaron las cinco firmas. Actualiza la pantalla.');
+      }
+      final nombre = (nombreFirma ?? '').trim().isEmpty ? 'Firma ${anteriores.length + 1}' : nombreFirma!.trim();
+      if (nombre.length > 60 || anteriores.any((f) => f.nombre.toLowerCase() == nombre.toLowerCase())) {
+        throw const GdException('Elige un nombre diferente de hasta 60 caracteres para la firma.');
+      }
+      final firmas = [...anteriores, FirmaOpcionDoc(id: id, nombre: nombre,
+        urlFirma: url, pathFirma: path, firmaBlob: firmaBytes)];
+      final principal = firmas.first;
+      tx.update(userRef, {
+        'empresasDetalle.$empresaId.firmasDocumentales': firmas.map((f) => f.toMap()).toList(),
+        'empresasDetalle.$empresaId.firmaActiva': true,
+        'empresasDetalle.$empresaId.urlFirma': principal.urlFirma,
+        'empresasDetalle.$empresaId.pathFirma': principal.pathFirma,
+        if (principal.firmaBlob != null) 'empresasDetalle.$empresaId.firmaBlob': principal.firmaBlob,
+        'empresasDetalle.$empresaId.firmaActualizadaEn': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
   }
 
   /// Stream del perfil de firma del usuario.
@@ -1556,10 +1550,11 @@ class GdService {
   Future<FirmaUsuarioDoc?> getFirmaUsuario({
     required String empresaId,
     required String userId,
+    String? firmaId,
   }) async {
     final snap = await _usersCol.doc(userId).get();
     if (!snap.exists || snap.data() == null) return null;
-    return _mapUserToFirmaUsuario(userId, empresaId, snap.data());
+    return _mapUserToFirmaUsuario(userId, empresaId, snap.data())?.seleccionar(firmaId);
   }
 
   Future<Uint8List> getFirmaBytes(FirmaUsuarioDoc firma) async {
@@ -1992,7 +1987,7 @@ class GdService {
         .toString()
         .trim();
     final activaValue = scoped?['firmaActiva'] ?? data['firmaActiva'];
-    final activa = activaValue is bool ? activaValue : urlFirma.isNotEmpty;
+    var activa = activaValue is bool ? activaValue : urlFirma.isNotEmpty || pathFirma.isNotEmpty;
 
     // Read Blob stored directly in Firestore (primary read path — no Storage CORS needed).
     final blobRaw = scoped?['firmaBlob'] ?? data['firmaBlob'];
@@ -2002,6 +1997,7 @@ class GdService {
     } else if (blobRaw is List && blobRaw.isNotEmpty) {
       firmaBlob = Uint8List.fromList(blobRaw.cast<int>());
     }
+    if (activaValue is! bool && firmaBlob?.isNotEmpty == true) activa = true;
 
     return FirmaUsuarioDoc(
       empresaId: empresaId,
@@ -2011,6 +2007,7 @@ class GdService {
       urlFirma: urlFirma.isEmpty ? null : urlFirma,
       pathFirma: pathFirma.isEmpty ? null : pathFirma,
       firmaBlob: firmaBlob,
+      firmas: firmasDeUsuario(data, empresaId),
       activa: activa,
       createdAt: data['createdAt'] as Timestamp?,
       updatedAt:
