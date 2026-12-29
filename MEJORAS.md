@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-28 — Limpieza de pruebas de Tesorería solo en Servir (Codex)
+
+- El usuario pidió vaciar Presupuesto, Cuentas por pagar y Planillas de prueba, excluyendo Firmas; confirmó expresamente «Solo Servir». Eliminados 25 registros de presupuesto y 271 facturas pendientes de `EMPRESA_002`.
+- Las cinco planillas de Tesorería existentes están pagadas y vinculadas a Firmas: se conservaron completas junto con sus seis facturas. No había planillas independientes para eliminar. Las 124 planillas de Firmas, sus lotes e historial quedaron intactos, igual que anticipos, entradas, avisos y maestros.
+- Respaldo privado antes de actuar; revisión de vínculos en ambos sentidos e historial de abonos. Borrado atómico con transacción, comparación de versiones y precondiciones, auditoría de alcance y actualización de la fecha de cartera. Se verificaron los conteos finales y las versiones de todos los registros conservados. No se escribieron datos de otras empresas ni se borraron archivos.
+- No hubo cambios de aplicación ni despliegue. Comprobación de datos en producción; no se ejecutaron operaciones de firma, pago o correo. Evidencias y respaldo privados en `outputs/support/limpieza-servir-2026-12-28/`, excluidos de Git.
+
 ## 2026-12-28 — Varias firmas personales en Identidad Digital (Codex)
 
 - Identidad Digital permite agregar hasta cinco firmas por persona y empresa, con nombre propio y captura dibujada o PNG. La firma existente se conserva como principal. Auditoría, Gerencia y la firma interna de Biblioteca Documental muestran un selector con vista previa antes de confirmar; cancelar no ejecuta la acción.
