@@ -396,6 +396,7 @@ class PpPlanilla {
   // Observaciones sucesivas (append)
   // Cada elemento: {'autor': userId, 'texto': '...', 'en': Timestamp}
   final List<Map<String, dynamic>> observaciones;
+  final List<Map<String, dynamic>> anexosTesoreria;
 
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
@@ -432,6 +433,7 @@ class PpPlanilla {
     this.excelRowIndex,
     this.metadatosExtraccion = const {},
     this.observaciones = const [],
+    this.anexosTesoreria = const [],
     this.createdAt,
     this.updatedAt,
   });
@@ -492,6 +494,9 @@ class PpPlanilla {
           ? Map<String, dynamic>.from(m['metadatosExtraccion'] as Map)
           : {},
       observaciones: obs,
+      anexosTesoreria: m['anexosTesoreria'] is List
+          ? (m['anexosTesoreria'] as List).whereType<Map>().map((a) => Map<String, dynamic>.from(a)).toList()
+          : const [],
       createdAt: m['createdAt'] as Timestamp?,
       updatedAt: m['updatedAt'] as Timestamp?,
     );
@@ -529,6 +534,7 @@ class PpPlanilla {
     'excelRowIndex': excelRowIndex,
     'metadatosExtraccion': metadatosExtraccion,
     'observaciones': observaciones,
+    'anexosTesoreria': anexosTesoreria,
     'createdAt': createdAt ?? FieldValue.serverTimestamp(),
     'updatedAt': updatedAt ?? FieldValue.serverTimestamp(),
   };
@@ -559,6 +565,7 @@ class PpPlanilla {
     int? excelRowIndex,
     Map<String, dynamic>? metadatosExtraccion,
     List<Map<String, dynamic>>? observaciones,
+    List<Map<String, dynamic>>? anexosTesoreria,
     Timestamp? updatedAt,
   }) => PpPlanilla(
     planillaId: planillaId,
@@ -594,6 +601,7 @@ class PpPlanilla {
     excelRowIndex: excelRowIndex ?? this.excelRowIndex,
     metadatosExtraccion: metadatosExtraccion ?? this.metadatosExtraccion,
     observaciones: observaciones ?? this.observaciones,
+    anexosTesoreria: anexosTesoreria ?? this.anexosTesoreria,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );

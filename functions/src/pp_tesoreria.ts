@@ -16,6 +16,7 @@ import {leerRutPdf} from "./pp_rut";
 import {enviarCorreoDesdeCuenta} from "./correo";
 import {sendWhatsAppRoute} from "./whatsapp";
 import {whatsappRuntime} from "./whatsapp_runtime";
+import {operarAnexosPlanilla} from "./pp_tesoreria_anexos";
 
 const PROVEEDORES = "TBL_COMPRAS_PROVEEDORES";
 const BENEFICIARIOS = "TBL_PAGOS_BENEFICIARIOS";
@@ -454,6 +455,10 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
     const accion = texto(raw?.accion);
     const d: Dato = raw?.datos ?? {};
     const db = admin.firestore();
+    if (["subirAnexoPlanilla", "quitarAnexoPlanilla", "verAnexoPlanilla"].includes(accion)) {
+      return await operarAnexosPlanilla({db, empresaId, userId, accion, datos: d,
+        autorizar: (tx) => verificarAcceso(tx, db, userId, empresaId, accion)});
+    }
     if (accion === "leerRut") {
       await db.runTransaction((tx) => verificarAcceso(tx, db, userId, empresaId, accion));
       if (d.proveedorId || d.documento) {
@@ -1086,6 +1091,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           }), "Las facturas o los datos de pago cambiaron mientras se generaba el PDF. Actualiza y genera un documento nuevo.");
         tx.set(ref, {estado: "en_firma", firmaPlanillaId: firmaRef.id, firmaLoteId: String(f.loteId ?? ""),
           enviadaFirmaPor: userId, enviadaFirmaEn: ts(), updatedAt: ts()}, {merge: true});
+        tx.update(firmaRef, {anexosTesoreria: Array.isArray(p.anexos) ? p.anexos : []});
         auditar({documentoId: ref.id, numero: p.numero, planillaFirmaId: firmaRef.id});
         return {id: ref.id};
       }

@@ -39,6 +39,7 @@ const pp_rut_1 = require("./pp_rut");
 const correo_1 = require("./correo");
 const whatsapp_1 = require("./whatsapp");
 const whatsapp_runtime_1 = require("./whatsapp_runtime");
+const pp_tesoreria_anexos_1 = require("./pp_tesoreria_anexos");
 const PROVEEDORES = "TBL_COMPRAS_PROVEEDORES";
 const BENEFICIARIOS = "TBL_PAGOS_BENEFICIARIOS";
 const NUMEROS = "TBL_PAGOS_BENEFICIARIOS_CUENTA";
@@ -457,6 +458,10 @@ async function operarTesoreria(raw, context) {
         const accion = texto(raw?.accion);
         const d = raw?.datos ?? {};
         const db = admin.firestore();
+        if (["subirAnexoPlanilla", "quitarAnexoPlanilla", "verAnexoPlanilla"].includes(accion)) {
+            return await (0, pp_tesoreria_anexos_1.operarAnexosPlanilla)({ db, empresaId, userId, accion, datos: d,
+                autorizar: (tx) => verificarAcceso(tx, db, userId, empresaId, accion) });
+        }
         if (accion === "leerRut") {
             await db.runTransaction((tx) => verificarAcceso(tx, db, userId, empresaId, accion));
             if (d.proveedorId || d.documento) {
@@ -1074,6 +1079,7 @@ async function operarTesoreria(raw, context) {
                     }), "Las facturas o los datos de pago cambiaron mientras se generaba el PDF. Actualiza y genera un documento nuevo.");
                 tx.set(ref, { estado: "en_firma", firmaPlanillaId: firmaRef.id, firmaLoteId: String(f.loteId ?? ""),
                     enviadaFirmaPor: userId, enviadaFirmaEn: ts(), updatedAt: ts() }, { merge: true });
+                tx.update(firmaRef, { anexosTesoreria: Array.isArray(p.anexos) ? p.anexos : [] });
                 auditar({ documentoId: ref.id, numero: p.numero, planillaFirmaId: firmaRef.id });
                 return { id: ref.id };
             }

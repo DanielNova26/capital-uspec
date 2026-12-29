@@ -14,6 +14,8 @@ import 'tesoreria_graficos.dart';
 import 'tesoreria_service.dart';
 import 'tesoreria_terceros.dart';
 import 'tesoreria_widgets.dart';
+import '../pp_anexos_models.dart';
+import 'tesoreria_anexos.dart';
 
 /// Guardar y retomar un borrador usan el mismo circuito de Auditoría.
 Future<void> enviarPlanillaAuditoriaTesoreria(
@@ -405,6 +407,9 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
       tercerosActualizados[nit] ?? ctx.tercero(nit);
   final form = GlobalKey<FormState>();
   var guardando = false;
+  TesoreriaDato? guardada;
+  var archivos = <AnexoLocalPlanilla>[];
+  var anexosGuardados = AnexoPlanilla.lista(existente?['anexos']);
   String? error;
   final conceptos = ctx.conceptosActivos('salida');
 
@@ -508,8 +513,8 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
 
   Future<void> guardar(BuildContext dctx, StateSetter setLocal) async {
     if (guardando) return;
-    if (form.currentState?.validate() != true) return;
-    if (lineas.any((l) => l.conceptoId == null)) {
+    if (guardada == null && form.currentState?.validate() != true) return;
+    if (guardada == null && lineas.any((l) => l.conceptoId == null)) {
       setLocal(() => error = 'Asigna un concepto a cada línea.');
       return;
     }
@@ -519,7 +524,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
     });
     try {
       final datos = [for (final l in lineas) l.datos];
-      final r = agregando
+      final r = guardada ?? (agregando
           ? await ctx.operar('editarPlanilla', {
               'id': existente['id'],
               'agregar': datos,
@@ -530,11 +535,18 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
               ...ctx.datosBancoEmisor(banco),
               'fecha': fecha,
               'lineas': datos,
-            });
+            }));
+      guardada = r;
+      await guardarAnexosPlanilla(ctx, '${r['id']}', archivos, onSubido: (a, lista) {
+        archivos = [...archivos]..remove(a);
+        anexosGuardados = lista;
+        if (dctx.mounted) setLocal(() {});
+      });
       await ctx.recargar();
       if (dctx.mounted) Navigator.pop(dctx, r);
     } catch (e) {
-      error = mensajeErrorTesoreria(e);
+      error = guardada == null ? mensajeErrorTesoreria(e)
+          : 'El borrador está guardado. No se envió a Auditoría. ${mensajeErrorTesoreria(e)} Reintenta para completar los anexos.';
     } finally {
       if (dctx.mounted) setLocal(() => guardando = false);
     }
@@ -546,6 +558,10 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
         ? 'Agregar a la planilla ${folioPlanilla(existente)}'
         : 'Nueva planilla de pago',
     encabezado: (dctx, setLocal) {
+      if (guardada != null) {
+        return const Text('Borrador guardado. Completa los anexos para continuar.',
+          style: TextStyle(fontWeight: FontWeight.w700));
+      }
       return Form(
         key: form,
         child: Column(
@@ -661,6 +677,13 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
       );
     },
     contenido: (dctx, setLocal) {
+      Widget anexos() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (anexosGuardados.isNotEmpty) ListaAnexosPlanilla(anexos: anexosGuardados,
+          cargar: (a) => leerAnexoPlanilla(ctx.operar, a, id: '${guardada?['id'] ?? existente?['id']}')),
+        SeleccionAnexosPlanilla(archivos: archivos, existentes: anexosGuardados.length,
+          habilitado: !guardando, onChanged: (v) => setLocal(() => archivos = v)),
+      ]);
+      if (guardada != null) return anexos();
       final grupos = agrupar();
       final visibles = <String, List<_Linea>>{
         for (final g in grupos.entries)
@@ -952,6 +975,8 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                 );
               },
             ),
+          const SizedBox(height: 16),
+          anexos(),
         ],
       );
     },
@@ -1002,7 +1027,7 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.save_outlined),
-                    label: Text(agregando ? 'Agregar' : 'Guardar planilla'),
+                    label: Text(guardada != null ? 'Reintentar' : agregando ? 'Agregar' : 'Guardar planilla'),
                   ),
                 ],
               ),
@@ -1542,6 +1567,13 @@ class _TarjetaPlanillaTesoreriaState extends State<TarjetaPlanillaTesoreria> {
               ),
         subtitle: datos,
         children: [
+          if (AnexoPlanilla.lista(p['anexos']).isNotEmpty)
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('Anexos de soporte', style: TextStyle(fontWeight: FontWeight.w700)),
+                ListaAnexosPlanilla(anexos: AnexoPlanilla.lista(p['anexos']),
+                  cargar: (a) => leerAnexoPlanilla(ctx.operar, a, id: '${p['id']}')),
+              ])),
           for (final g in grupos.entries) ...[
             _Tercero(
               ctx: ctx,
@@ -1559,6 +1591,9 @@ class _TarjetaPlanillaTesoreriaState extends State<TarjetaPlanillaTesoreria> {
             runSpacing: 8,
             alignment: WrapAlignment.end,
             children: [
+              if (borrador && ctx.puedeOperar)
+                OutlinedButton.icon(onPressed: opera ? () => editarAnexosBorrador(context, ctx, p) : null,
+                  icon: const Icon(Icons.attach_file), label: const Text('Anexos')),
               if (borrador && ctx.puedeOperar) ...[
                 if (_liberar.isNotEmpty)
                   OutlinedButton.icon(

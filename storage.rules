@@ -151,9 +151,9 @@ service firebase.storage {
       }
       allow read: if signedIn() && authorized();
       allow create, update: if signedIn() && authorized() && writes()
-        && module != 'firmas_doc'
+        && !(module in ['firmas_doc', 'tesoreria_anexos'])
         && uploadMax(module == 'interventoria' ? 100 : 25);
-      allow delete: if signedIn() && app(empresa, ['admindashboard']);
+      allow delete: if module != 'tesoreria_anexos' && signedIn() && app(empresa, ['admindashboard']);
     }
     match /{module}/{userId}/{file=**} {
       allow read: if module in ['hojas', 'empleados'] && personnelFile(userId);

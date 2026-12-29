@@ -21,7 +21,8 @@ class TesoreriaService {
     final result =
         await (_functions ??
                 FirebaseFunctions.instanceFor(region: 'us-central1'))
-            .httpsCallable('ppTesoreriaOperar')
+            .httpsCallable('ppTesoreriaOperar', options: HttpsCallableOptions(
+              timeout: const Duration(seconds: 120)))
             .call({'empresaId': empresaId, 'accion': accion, 'datos': datos});
     return Map<String, dynamic>.from(result.data as Map);
   }

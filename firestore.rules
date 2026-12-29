@@ -2035,10 +2035,12 @@ service cloud.firestore {
       allow create: if operaPlanillas(request.resource.data.empresaId, ['tesoreria', 'admin_doc'])
         && request.resource.data.estado in ['cargada', 'en_revision_auditoria']
         && request.resource.data.cargadoPor == request.auth.token.userDocId
+        && request.resource.data.get('anexosTesoreria', []) == []
         && request.resource.data.get('revisadoPor', null) == null
         && request.resource.data.get('firmadoPor', null) == null;
       allow update: if empresaSeConserva()
         && resource.data.get('loteId', null) == request.resource.data.get('loteId', null)
+        && resource.data.get('anexosTesoreria', []) == request.resource.data.get('anexosTesoreria', [])
         && resource.data.get('tesoreriaPlanillaId', null) == request.resource.data.get('tesoreriaPlanillaId', null)
         && (resource.data.get('tesoreriaPlanillaId', '') in ['', null]
           || !camposEditados().hasAny(['datosExcel', 'nombrePlanillaDetectado',

@@ -256,6 +256,25 @@ por el cliente. `TBL_PP_CONCEPTOS`, `TBL_PP_PRESUPUESTO`, `TBL_PP_CXP`,
 envíos) están cerradas al cliente. El número de cuenta solo llega a niveles
 bancarios; la bitácora guarda valores enmascarados.
 
+## Anexos de soporte de la planilla
+
+Al crear una planilla desde Cuentas por pagar, el bloque **Anexos de soporte
+(opcional)** permite seleccionar varios recibos, facturas u otros soportes:
+hasta diez archivos PDF, PNG o JPG, de máximo 5 MB cada uno. Puedes revisarlos
+con el ojito y quitar los seleccionados antes de guardar.
+
+Guardar carga los anexos antes de generar y enviar el PDF a Auditoría. Si una
+carga falla, se conserva el borrador y «Reintentar» continúa sin crear otra
+planilla. Los archivos que ya terminaron de cargarse no se repiten. También
+puedes gestionar los soportes desde **Planillas → Anexos**, mientras siga en
+borrador.
+
+Auditoría y Gerencia ven los nombres y un botón de vista previa en **Anexos
+de soporte**, sin abrir todos los archivos. La descarga de contenido ocurre
+solo al tocar el ojito y comprueba los permisos vigentes y la empresa activa.
+Los soportes enviados se conservan en esa versión de firma, incluso si luego
+se devuelve el borrador para corregirlo.
+
 ## Elegir una firma personal
 
 En **Identidad Digital**, «Agregar otra firma» permite dibujar o cargar un

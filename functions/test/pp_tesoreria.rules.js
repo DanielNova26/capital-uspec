@@ -146,7 +146,11 @@ test('terceros, cartera, anticipos y planilla con abono, retenciones y cruce', a
   const gerencia = doc(sesion('gerencia'), firma.path);
   const firmar = {estado: 'firmada', firmadoPor: 'gerencia', firmadoEn: Timestamp.fromDate(new Date('2026-12-01T01:30:00Z'))};
   await assertFails(updateDoc(gerencia, firmar));
+  const anexos = [{id:'soporte',nombre:'Recibo.pdf',tipo:'application/pdf',bytes:100,
+    path:`tesoreria_anexos/${empresaId}/${p.id}/soporte`}];
+  await db.doc(`TBL_PP_BORRADORES/${p.id}`).update({anexos});
   await operar('tesoreria', 'vincularFirma', {id: p.id, planillaFirmaId: 'firma1'});
+  assert.deepEqual((await firma.get()).data().anexosTesoreria,anexos);
   await operar('tesoreria', 'vincularFirma', {id: p.id, planillaFirmaId: 'firma1'});
   await firma.update({estado: 'observada'});
   await assertFails(updateDoc(doc(sesion('tesoreria'), firma.path), {

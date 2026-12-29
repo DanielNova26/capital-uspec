@@ -95,13 +95,14 @@ function gerenciaPresupuestoVigente(u, empresaId, config, rol) {
 exports.ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
     "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
     "prepararFirma", "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
-    "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto", "guardarBanco"];
+    "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto", "guardarBanco",
+    "subirAnexoPlanilla", "quitarAnexoPlanilla"];
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
 exports.TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];
 function permisoTesoreria(nivel, accion, operacionHabilitada = false, gerenciaAutorizada = false) {
     if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada))
         return false;
-    if (["cargar", "detalleAvisosFirma"].includes(accion))
+    if (["cargar", "detalleAvisosFirma", "verAnexoPlanilla"].includes(accion))
         return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
     if (accion === "configurar" || accion === "eliminar")
         return nivel === "desarrollador";

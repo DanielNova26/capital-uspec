@@ -62,7 +62,8 @@ export function gerenciaPresupuestoVigente(u: TesoreriaDato, empresaId: string,
 export const ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBorrador",
   "guardarTercero", "leerRut", "crearPlanilla", "editarPlanilla", "anularPlanilla",
   "prepararFirma", "vincularFirma", "devolverBorrador", "confirmarPago", "enviarAvisosPago",
-  "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto", "guardarBanco"];
+  "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto", "guardarBanco",
+  "subirAnexoPlanilla", "quitarAnexoPlanilla"];
 
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
 export const TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];
@@ -70,7 +71,7 @@ export const TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla
 export function permisoTesoreria(nivel: string, accion: string, operacionHabilitada = false,
   gerenciaAutorizada = false): boolean {
   if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada)) return false;
-  if (["cargar", "detalleAvisosFirma"].includes(accion)) return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
+  if (["cargar", "detalleAvisosFirma", "verAnexoPlanilla"].includes(accion)) return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
   if (accion === "configurar" || accion === "eliminar") return nivel === "desarrollador";
   if (["guardarConcepto", "guardarPresupuesto"].includes(accion)) return nivel === "desarrollador" || gerenciaAutorizada;
   // El ejecutado manual (ingresos recibidos y pagos fuera de planilla) lo

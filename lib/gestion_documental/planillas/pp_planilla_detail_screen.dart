@@ -28,6 +28,9 @@ import 'pp_models.dart';
 import 'pp_role_access.dart';
 import 'pp_service.dart';
 import '../widgets/gd_selector_firma.dart';
+import 'pp_anexos_models.dart';
+import 'tesoreria/tesoreria_anexos.dart';
+import 'tesoreria/tesoreria_service.dart';
 import 'tesoreria/tesoreria_avisos_firma.dart';
 import 'tesoreria/tesoreria_widgets.dart';
 
@@ -1355,6 +1358,15 @@ class _PpPlanillaDetailScreenState extends State<PpPlanillaDetailScreen> {
         ]),
 
         const SizedBox(height: 12),
+
+        if (planilla.anexosTesoreria.isNotEmpty) ...[
+          _buildCard('Anexos de soporte', [
+            ListaAnexosPlanilla(anexos: AnexoPlanilla.lista(planilla.anexosTesoreria),
+              cargar: (a) => leerAnexoPlanilla(TesoreriaService(widget.empresaId).operar, a,
+                firmaId: planilla.planillaId)),
+          ]),
+          const SizedBox(height: 12),
+        ],
 
         // Datos del Excel (solo campos relevantes, sin datos técnicos internos)
         if (planilla.datosExcel.isNotEmpty) ...[
