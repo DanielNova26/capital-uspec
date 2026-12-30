@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const admin=require('firebase-admin');
-const {initializeTestEnvironment,assertFails}=require('@firebase/rules-unit-testing');
+const {initializeTestEnvironment,assertFails,assertSucceeds}=require('@firebase/rules-unit-testing');
 const {ref,uploadBytes,getBytes}=require('firebase/storage');
 const {doc,updateDoc}=require('firebase/firestore');
 const {operarTesoreria}=require('../lib/pp_tesoreria');
@@ -67,4 +67,15 @@ test('un operador habilitado en la empresa secundaria tampoco puede leer anexos 
   await assert.rejects(call('tesoreria','verAnexoPlanilla',{firmaId:'firma',anexoId:f.anexosTesoreria[0].id},'B'),/no pertenece/);
   const r=await call('tesoreria','verAnexoPlanilla',{firmaId:'firma',anexoId:f.anexosTesoreria[0].id},'A');
   assert.equal(r.nombre,'Recibo.pdf');
+});
+
+test('los archivos de planillas siguen disponibles para Gerencia y se niegan al nivel Socio',async()=>{
+  await db.doc('TBL_USUARIOS/socio').set({empresaId:'A',empresas:['A'],appsPorEmpresa:true,
+    empresasDetalle:{A:{activo:true,apps:['planillaspagodashboard'],rolPlanillas:'socio'}}});
+  const ruta='planillas_pago/A/lotes/prueba.pdf';
+  const archivo=id=>ref(env.authenticatedContext(context(id).auth.uid,context(id).auth.token).storage(),ruta);
+  await assertSucceeds(uploadBytes(archivo('tesoreria'),bytes,{contentType:'application/pdf'}));
+  await assertSucceeds(getBytes(archivo('gerencia')));
+  await assertFails(getBytes(archivo('socio')));
+  await assertFails(uploadBytes(archivo('socio'),bytes,{contentType:'application/pdf'}));
 });

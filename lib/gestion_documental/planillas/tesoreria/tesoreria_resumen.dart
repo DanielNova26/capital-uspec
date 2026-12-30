@@ -35,15 +35,13 @@ class ResumenTab extends StatelessWidget {
     final totales = totalesPorEdad(porEdad);
     final cartera = totales.values.fold<int>(0, (a, b) => a + b);
     final vencida = cartera - (totales[kEdadesCartera.first] ?? 0);
-    final topTerceros = agruparCartera(
-      cuentas,
-      hoy: ctx.hoy,
-      por: AgrupacionCartera.tercero,
-      categoriasPorNit: ctx.categoriasPorNit,
-    ).take(5).toList();
     final egresos = r.salidas.where((f) => f.ejecutado != 0).toList()
       ..sort((a, b) => b.ejecutado.abs().compareTo(a.ejecutado.abs()));
     final mayorEgreso = egresos.isEmpty ? 1 : egresos.first.ejecutado.abs();
+    // Socio no tiene otras pestañas a dónde ir.
+    Widget? enlace(String texto, String clave) => ctx.esSocio
+        ? null
+        : TextButton(onPressed: () => irA(clave), child: Text(texto));
     final porCompletar = ctx.terceros
         .where(
           (t) =>
@@ -56,22 +54,14 @@ class ResumenTab extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, c) {
         final amplia = anchoAmplio(c, context);
-        final util = c.maxWidth - (amplia ? 48 : 32);
-        final mitad = amplia ? (util - 16) / 2 : util;
         final graficoMes = _Tarjeta(
           titulo: 'Presupuesto y ejecución · ${mesLargo(periodo)}',
-          accion: TextButton(
-            onPressed: () => irA('presupuesto'),
-            child: const Text('Ver detalle'),
-          ),
+          accion: enlace('Ver detalle', 'presupuesto'),
           child: GraficoPresupuestoMes(r, alto: 220),
         );
         final graficoEdades = _Tarjeta(
           titulo: 'Cuentas por pagar por edades',
-          accion: TextButton(
-            onPressed: () => irA('cuentas'),
-            child: const Text('Ver detalle'),
-          ),
+          accion: enlace('Ver detalle', 'cuentas'),
           child: cartera == 0
               ? const VacioTesoreria('Sin cuentas por pagar abiertas.')
               : GraficoEdades(totales, alto: 220),
@@ -83,12 +73,23 @@ class ResumenTab extends StatelessWidget {
               titulo: 'Resumen',
               acciones: [BotonPdfResumenTesoreria(ctx: ctx)],
               ayuda:
-                  'Vista general de la empresa activa: presupuesto del mes en '
-                  'curso, cuentas por pagar por edades, egresos y terceros por '
-                  'completar. Toca "Ver detalle" para ir a cada pestaña.',
+                  'Vista general de la empresa activa: presupuesto y ejecución '
+                  'de todos los rubros del mes en curso, cuentas por pagar por '
+                  'edades y egresos.${ctx.esSocio ? '' : ' Toca "Ver detalle" para ir a cada pestaña.'}',
             ),
             const SizedBox(height: 12),
             ActualizacionCarteraTesoreria(ctx: ctx),
+            if (porCompletar > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.person_search_outlined),
+                  onPressed: () => irA('terceros'),
+                  label: Text(
+                    '$porCompletar tercero${porCompletar == 1 ? '' : 's'} por completar',
+                  ),
+                ),
+              ),
             const SizedBox(height: 12),
             FilaKpi([
               KpiTesoreria(
@@ -134,139 +135,80 @@ class ResumenTab extends StatelessWidget {
               ),
             ]),
             const SizedBox(height: 16),
-            DetalleResumenPresupuesto(resumen: r),
+            DetalleResumenPresupuesto(
+              resumen: r,
+              graficos: [graficoMes, graficoEdades],
+            ),
             const SizedBox(height: 16),
-            if (amplia)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: graficoMes),
-                  const SizedBox(width: 16),
-                  Expanded(child: graficoEdades),
-                ],
-              )
-            else ...[
-              graficoMes,
-              const SizedBox(height: 12),
-              graficoEdades,
-            ],
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 16,
-              runSpacing: 16,
-              children: [
-                SizedBox(
-                  width: mitad,
-                  child: _Tarjeta(
-                    titulo: 'Egresos del mes',
-                    accion: TextButton(
-                      onPressed: () => irA('presupuesto'),
-                      child: const Text('Ver presupuesto'),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          copTesoreria(r.salidasEjecutado, entero: true),
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(
-                                color: colorEjecutado(context),
-                                fontWeight: FontWeight.w800,
-                              ),
-                        ),
-                        const SizedBox(height: 10),
-                        if (egresos.isEmpty)
-                          const Text('Sin egresos ejecutados en el mes.')
-                        else
-                          for (final f in egresos.take(5))
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Wrap(
-                                    spacing: 10,
-                                    runSpacing: 2,
-                                    alignment: WrapAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        '${f.concepto['codigo']} · ${f.concepto['nombre']}',
-                                      ),
-                                      Text(
-                                        copTesoreria(f.ejecutado, entero: true),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  LinearProgressIndicator(
-                                    value: f.ejecutado.abs() / mayorEgreso,
-                                    minHeight: 6,
-                                    borderRadius: BorderRadius.circular(4),
-                                    color: colorEjecutado(context),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        if (egresos.length > 5)
-                          Text('${egresos.length} conceptos con egresos'),
-                      ],
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: mitad,
-                  child: _Tarjeta(
-                    titulo: 'Terceros con mayor saldo',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (topTerceros.isEmpty)
-                          const VacioTesoreria('Sin saldos por pagar.')
-                        else
-                          for (final f in topTerceros)
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(
-                                f.clave,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                f.vencido > 0
-                                    ? 'Vencido ${copTesoreria(f.vencido, entero: true)}'
-                                    : 'Al día',
-                              ),
-                              trailing: Text(
-                                copTesoreria(f.total, entero: true),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                        if (porCompletar > 0)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton.icon(
-                              icon: const Icon(Icons.person_search_outlined),
-                              onPressed: () => irA('terceros'),
-                              label: Text(
-                                '$porCompletar tercero${porCompletar == 1 ? '' : 's'} por completar',
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            _Tarjeta(
+              titulo: 'Egresos del mes · ${copTesoreria(r.salidasEjecutado, entero: true)}',
+              accion: enlace('Ver presupuesto', 'presupuesto'),
+              child: egresos.isEmpty
+                  ? const Text('Sin egresos ejecutados en el mes.')
+                  : _BarrasEgresos(egresos, mayor: mayorEgreso, dosColumnas: amplia),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+/// Todos los rubros con egresos, de mayor a menor; en Web amplia, en dos columnas.
+class _BarrasEgresos extends StatelessWidget {
+  const _BarrasEgresos(
+    this.filas, {
+    required this.mayor,
+    required this.dosColumnas,
+  });
+  final List<FilaPresupuesto> filas;
+  final int mayor;
+  final bool dosColumnas;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget columna(Iterable<FilaPresupuesto> filas) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final f in filas)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 2,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Text('${f.concepto['codigo']} · ${f.concepto['nombre']}'),
+                    Text(
+                      copTesoreria(f.ejecutado, entero: true),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                LinearProgressIndicator(
+                  value: f.ejecutado.abs() / mayor,
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(4),
+                  color: colorEjecutado(context),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (!dosColumnas || filas.length < 2) return columna(filas);
+    final mitad = (filas.length + 1) ~/ 2;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: columna(filas.take(mitad))),
+        const SizedBox(width: 32),
+        Expanded(child: columna(filas.skip(mitad))),
+      ],
     );
   }
 }

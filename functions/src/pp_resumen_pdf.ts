@@ -101,7 +101,7 @@ export async function generarResumenTesoreriaPdf(input: {
   texto("Azul: presupuesto | Naranja: ejecutado. Egresos ejecutados desde la firma de Gerencia.", 28, y, 8); y -= 27;
   for (const tipo of ["entrada", "salida"]) {
     titulo(tipo === "entrada" ? "Entradas por concepto" : "Egresos por concepto");
-    const filas = r.filas.filter((f: Dato) => f.tipo === tipo && (f.presupuesto || f.ejecutado || f.reservado))
+    const filas = r.filas.filter((f: Dato) => f.tipo === tipo && (f.activo || f.presupuesto || f.ejecutado || f.reservado))
       .sort((a: Dato, b: Dato) => String(a.codigo).localeCompare(String(b.codigo)));
     tabla(["Código / concepto", "Presupuestado", "Ejecutado", "En firma", "% ejecución"], filas.map((f: Dato) => [
       `${f.codigo} · ${f.nombre}`, pesosResumen(f.presupuesto), pesosResumen(f.ejecutado), pesosResumen(f.reservado),

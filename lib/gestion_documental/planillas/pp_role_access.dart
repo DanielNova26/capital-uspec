@@ -6,6 +6,7 @@ const ppRoleLevelLabels = <String, String>{
   PpRoles.auditoria: 'Auditoría',
   PpRoles.gerencia: 'Gerencia',
   PpRoles.adminDoc: 'Administrador documental',
+  PpRoles.socio: 'Socio',
 };
 
 const ppActionLabels = <String, String>{
@@ -58,6 +59,10 @@ List<String> ppWorkflowActions(PpEstado estado, String? rol) {
 }
 
 String ppLevelDescription(String level) {
+  if (level == PpRoles.socio) {
+    return 'Solo consulta el Resumen de Tesorería y su PDF. No ve terceros, '
+        'facturas, planillas ni firmas, y no puede modificar nada.';
+  }
   final actions = ppActionsForLevel(level);
   return actions.isEmpty
       ? 'Sin acceso al flujo de Planillas.'

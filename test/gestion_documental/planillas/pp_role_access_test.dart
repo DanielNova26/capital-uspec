@@ -87,7 +87,9 @@ void main() {
     expect(ppIsNotificationRecipient(user, 'B', 'admin_doc'), isFalse);
   });
   test('niveles muestran acciones existentes y separan cuentas bancarias', () {
-    expect(ppRoleLevelLabels.length, 4);
+    expect(ppRoleLevelLabels.length, 5);
+    expect(ppActionsForLevel('socio'), isEmpty);
+    expect(ppLevelDescription('socio'), contains('Solo consulta el Resumen'));
     expect(ppActionsForLevel('tesoreria'), contains('gestionar_beneficiarios'));
     expect(ppActionsForLevel('tesoreria'), isNot(contains('firmar')));
     expect(ppActionsForLevel('auditoria'), contains('aprobar_auditoria'));

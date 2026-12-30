@@ -45,6 +45,12 @@ service firebase.storage {
       let p = person();
       return signedIn() && member(p, e) && hasApp(p, e, apps);
     }
+    // El nivel Socio de Tesorería solo consulta el Resumen, sin archivos de pago.
+    function socioTesoreria(e) {
+      let d = person().get('empresasDetalle', {});
+      let b = d is map ? d.get(e, {}) : {};
+      return b is map && txt(b.get('rolPlanillas', '')) == 'socio';
+    }
     function role(e, table, levels) {
       let id = e + '_' + request.auth.token.userDocId;
       return firestore.get(/databases/(default)/documents/$(table)/$(id)).data.get('rol', '') in levels;
@@ -138,7 +144,7 @@ service firebase.storage {
           || (module in ['pacientes', 'nutricion'] && app(empresa, ['nutriciondashboard']))
           || (module == 'documentos' && app(empresa, ['bibliotecadocumentaldashboard']))
           || (module == 'firmas_doc' && app(empresa, ['bibliotecadocumentaldashboard', 'planillaspagodashboard']))
-          || (module == 'planillas_pago' && app(empresa, ['planillaspagodashboard']))
+          || (module == 'planillas_pago' && app(empresa, ['planillaspagodashboard']) && !socioTesoreria(empresa))
           || (module == 'empresas' && app(empresa, ['admindashboard', 'talentohumanodashboard']));
       }
       function writes() {

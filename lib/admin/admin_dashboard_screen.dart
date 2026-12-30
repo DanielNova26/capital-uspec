@@ -140,6 +140,7 @@ const List<String> kPlanillasRoles = <String>[
   'auditoria',
   'gerencia',
   'admin_doc',
+  'socio',
 ];
 
 const Map<String, String> kPlanillasRoleLabels = ppRoleLevelLabels;

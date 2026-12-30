@@ -142,6 +142,9 @@ class TesoreriaCtx {
 
   bool get puedeOperar => data['puedeOperar'] == true;
 
+  /// El servidor le entrega solo lo necesario para calcular el Resumen.
+  bool get esSocio => nivel == 'socio';
+
   /// Borrar datos (pruebas) es solo de Desarrollo; el servidor lo valida.
   bool get puedeEliminar => data['puedeEliminar'] == true;
   bool get editaPresupuesto => data['puedeEditarPresupuesto'] == true;

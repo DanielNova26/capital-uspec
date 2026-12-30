@@ -18,6 +18,7 @@ import 'package:todo/gestion_documental/planillas/pp_excel_parser.dart';
 import 'package:todo/gestion_documental/planillas/pp_archivo_plano.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_widgets.dart';
 import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_movimientos.dart';
+import 'package:todo/gestion_documental/planillas/tesoreria/tesoreria_resumen_detalle.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 final conceptos = <TesoreriaDato>[
@@ -630,6 +631,66 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(DataTable).last).width, greaterThanOrEqualTo(1868));
       expect(tester.takeException(), isNull);
+    });
+  }
+
+  // Lo que el servidor entrega a un socio (`proyectarSocio`), con 22 egresos.
+  TesoreriaDato datosSocio() => {
+    'nivel': 'socio',
+    'empresaNombre': 'Unión Temporal de Prueba',
+    'hoy': '2026-12-16',
+    'config': <String, dynamic>{},
+    'conceptos': [
+      conceptos[1],
+      for (var i = 1; i <= 22; i++)
+        {
+          'id': 's$i',
+          'codigo': 'S${'$i'.padLeft(2, '0')}',
+          'nombre': i == 7 ? 'SERVICIOS PÚBLICOS Y ARRENDAMIENTOS DE SEDES' : 'RUBRO $i',
+          'tipo': 'salida',
+        },
+    ],
+    'presupuesto': [
+      {'conceptoId': 'entrada', 'periodo': '2026-12', 'valorCentavos': 9000000000000},
+      for (var i = 1; i <= 17; i++)
+        {
+          'conceptoId': 's$i',
+          'periodo': '2026-12',
+          'valorCentavos': 125000000000 * i,
+          'ejecutadoCentavos': 61000000000 * i,
+        },
+    ],
+    'entradas': [
+      {'conceptoId': 'entrada', 'fecha': '2026-12-10', 'valorCentavos': 6100000000000},
+    ],
+    'cuentas': [
+      {'estado': 'pendiente', 'saldoCentavos': 2500, 'vencimiento': '2026-12-20'},
+    ],
+    'borradores': <TesoreriaDato>[],
+  };
+
+  for (final (ancho, escala) in [
+    for (final a in [390.0, 768.0, 1024.0, 1366.0])
+      for (final e in [1.0, 2.0]) (a, e),
+  ]) {
+    testWidgets('socio ve solo Resumen con todos los rubros $ancho x$escala', (tester) async {
+      await montar(tester, datosSocio(), ancho: ancho, alto: 9000, escala: escala);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(TabBar), findsNothing);
+      expect(find.text('Ver detalle'), findsNothing);
+      expect(find.text('Ver presupuesto'), findsNothing);
+      expect(find.text('Resumen PDF'), findsOneWidget);
+      expect(find.text('Terceros con mayor saldo'), findsNothing);
+      expect(find.text('22 rubros'), findsOneWidget);
+      // Los últimos no tienen valores y también se ven.
+      final tablas = find.byType(DetalleResumenPresupuesto);
+      for (var i = 1; i <= 22; i++) {
+        expect(
+          find.descendant(of: tablas, matching: find.textContaining('S${'$i'.padLeft(2, '0')} · ')),
+          findsOneWidget,
+        );
+      }
+      expect(find.byTooltip('Página siguiente'), findsNothing);
     });
   }
 

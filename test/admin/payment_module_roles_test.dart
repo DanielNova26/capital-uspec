@@ -499,7 +499,7 @@ void main() {
   test(
     'roles iniciales son idempotentes y no se asignan automáticamente',
     () async {
-      expect(await repo.ensureDefaults('A'), 4);
+      expect(await repo.ensureDefaults('A'), 5);
       expect(await repo.ensureDefaults('A'), 0);
       expect(user(), _person());
       expect(

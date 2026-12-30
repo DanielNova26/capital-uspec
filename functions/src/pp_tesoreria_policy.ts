@@ -35,7 +35,7 @@ export function nivelTesoreria(u: TesoreriaDato, empresaId: string): string {
   // Compatibilidad histórica de Planillas. Admin neutraliza rol y vínculo al
   // revocar por cualquiera de sus tres caminos; un nivel vacío siempre manda.
   if (b.soloTalentoHumano === true || (!app && b.rolPlanillasId)) return "";
-  return ["tesoreria", "auditoria", "gerencia", "admin_doc"].includes(rol) ? rol : "";
+  return ["tesoreria", "auditoria", "gerencia", "admin_doc", "socio"].includes(rol) ? rol : "";
 }
 
 export function appTesoreriaHabilitada(registros: TesoreriaDato[], empresaId: string): boolean {
@@ -65,12 +65,30 @@ export const ACCIONES_OPERACION = ["importarCuentas", "crearBorrador", "anularBo
   "registrarAnticipo", "importarAnticipos", "cruzarAnticipo", "completarDesdeRut", "asignarCentroCosto", "guardarBanco",
   "subirAnexoPlanilla", "quitarAnexoPlanilla"];
 
+// Lo mínimo para calcular el Resumen: sin terceros, facturas, bancos ni firmas.
+export function proyectarSocio(d: TesoreriaDato): TesoreriaDato {
+  const solo = (filas: unknown, campos: string[]) => (Array.isArray(filas) ? filas : []).map((f: TesoreriaDato) =>
+    Object.fromEntries(campos.filter((c) => f[c] !== undefined).map((c) => [c, f[c]])));
+  return {nivel: "socio", empresaNombre: d.empresaNombre, hoy: d.hoy, config: {},
+    puedeEditarPresupuesto: false, puedeRegistrarEjecutado: false, puedeOperar: false,
+    puedeEliminar: false, verNumeroCuenta: false, cuentasActualizadasEn: d.cuentasActualizadasEn ?? null,
+    conceptos: solo(d.conceptos, ["id", "codigo", "nombre", "tipo", "activo"]),
+    presupuesto: solo(d.presupuesto, ["conceptoId", "periodo", "valorCentavos", "ejecutadoCentavos"]),
+    entradas: solo(d.entradas, ["conceptoId", "fecha", "valorCentavos"]),
+    cuentas: solo(d.cuentas, ["estado", "saldoCentavos", "vencimiento"]),
+    borradores: (d.borradores ?? []).map((p: TesoreriaDato) => ({
+      ...solo([p], ["estado", "estadoVisible", "fecha", "fechaFirmaGerencia", "fechaPago"])[0],
+      lineas: solo(p.lineas, ["conceptoId", "valorCentavos"])}))};
+}
+
 // Borrado de datos (pruebas): solo Desarrollo, también con la operación apagada.
 export const TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "anticipo", "tercero"];
 
 export function permisoTesoreria(nivel: string, accion: string, operacionHabilitada = false,
   gerenciaAutorizada = false): boolean {
   if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada)) return false;
+  // Socio solo consulta el Resumen, aunque además tenga el rol de Gerencia general.
+  if (nivel === "socio") return ["cargar", "resumenPdf"].includes(accion);
   if (["cargar", "detalleAvisosFirma", "verAnexoPlanilla", "resumenPdf"].includes(accion)) return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
   if (accion === "configurar" || accion === "eliminar") return nivel === "desarrollador";
   if (["guardarConcepto", "guardarPresupuesto"].includes(accion)) return nivel === "desarrollador" || gerenciaAutorizada;
@@ -348,7 +366,7 @@ export function resumenPresupuesto(input: {
   const filas = new Map<string, TesoreriaDato>();
   for (const c of input.conceptos) {
     filas.set(c.id, {conceptoId: c.id, codigo: c.codigo, nombre: c.nombre, tipo: c.tipo,
-      presupuesto: 0, ejecutado: 0, reservado: 0});
+      activo: c.activo !== false, presupuesto: 0, ejecutado: 0, reservado: 0});
   }
   for (const p of input.presupuesto.filter((x) => x.periodo === input.periodo)) {
     const f = filas.get(p.conceptoId);

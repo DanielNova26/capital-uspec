@@ -1,5 +1,12 @@
 # Bitácora de Mejoras — Capital USPEC
 
+## 2026-12-30 — Tesorería: nivel Socio y Resumen con todos los rubros (Claude)
+
+- **Nivel Socio** (`rolPlanillas: socio`) en el creador de roles de Tesorería. Solo abre Resumen y su PDF, sin otras pestañas ni enlaces. En servidor, `permisoTesoreria` le permite únicamente `cargar` y `resumenPdf`, por encima del rol de Gerencia general, y `proyectarSocio` entrega solo valores para el cálculo. Firestore ya negaba las planillas a niveles desconocidos; Storage ahora niega `planillas_pago` a este nivel.
+- **Resumen:** las tablas de Entradas y Egresos muestran todos los rubros activos, también en cero y sin paginar (Servir tiene 22 egresos y 4 entradas). En el teléfono, dos líneas por rubro; en PC, una, con los gráficos bajo Entradas. Se quitó «Terceros con mayor saldo»; «Egresos del mes» muestra todos los rubros con egresos y no solo cinco. El PDF también incluye los rubros en cero.
+- Validación: 378 pruebas de Gestión Documental, 402 del servidor (1 omitida) y 19 con emuladores de Firestore y Storage. Resumen de socio a 390, 768, 1024 y 1366 px con texto normal y doble. En `test/admin` falla solo `module_cleanup_test` (tareas/planeación), un fallo conocido de antes.
+- **Pendiente:** desplegar `ppTesoreriaOperar`, `ppTesoreriaResumenDiario`, reglas de Storage y Web; después, crear el rol Socio en Capital, Servir y ALFA y asignarlo a las dos cuentas de socios, que hoy siguen con nivel Gerencia. En ese orden: la función publicada no reconoce el nivel y las dejaría sin acceso. No se probó en Android o iPhone físicos.
+
 ## 2026-12-30 — Resumen especificado, PDF de WhatsApp y cuentas de socios (Codex)
 
 - «Adjuntar soportes» queda fijo junto a Guardar planilla; reutiliza el selector de anexos y conserva la selección inferior y el reintento sin duplicar el borrador. Resumen agrega presupuesto y ejecución por concepto, porcentajes, recibos y ajuste manual de entradas con letra de 12 px; compara entradas/egresos en Web amplia y apila el detalle en espacio estrecho.

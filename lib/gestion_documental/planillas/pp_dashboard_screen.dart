@@ -164,14 +164,16 @@ class _PpDashboardScreenState extends State<PpDashboardScreen>
     super.dispose();
   }
 
-  String? _resolveRolPlanillas(Map<String, dynamic>? userData) =>
-      ppCanAccess(userData, widget.empresaId)
-      ? resolvePpPlanillasRole(userData, widget.empresaId)
-      : null;
+  String? _resolveRolPlanillas(Map<String, dynamic>? userData) {
+    if (!ppCanAccess(userData, widget.empresaId)) return null;
+    final rol = resolvePpPlanillasRole(userData, widget.empresaId);
+    // Socio solo entra al Resumen de Tesorería, nunca a las planillas.
+    return rol == PpRoles.socio ? null : rol;
+  }
 
   Future<void> _cleanupForCurrentUser() async {
     final user = await _db.collection('TBL_USUARIOS').doc(widget.userId).get();
-    if (!ppCanAccess(user.data(), widget.empresaId)) return;
+    if (_resolveRolPlanillas(user.data()) == null) return;
     await _service.limpiarCamposFirmaBinaria(empresaId: widget.empresaId);
   }
 

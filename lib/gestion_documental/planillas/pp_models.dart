@@ -22,6 +22,8 @@ class PpRoles {
   static const String auditoria = 'auditoria';
   static const String gerencia = 'gerencia';
   static const String adminDoc = 'admin_doc';
+  /// Solo consulta el Resumen de Tesorería; no participa en planillas.
+  static const String socio = 'socio';
   static const String desarrollador = 'desarrollador';
 
   static const List<String> todos = [
@@ -29,6 +31,7 @@ class PpRoles {
     auditoria,
     gerencia,
     adminDoc,
+    socio,
     desarrollador,
   ];
 
@@ -37,6 +40,7 @@ class PpRoles {
     auditoria: 'Auditoría',
     gerencia: 'Gerencia',
     adminDoc: 'Administrador Documental',
+    socio: 'Socio',
     desarrollador: 'Desarrollador',
   };
 

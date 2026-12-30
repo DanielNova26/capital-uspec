@@ -6,13 +6,21 @@ import 'tesoreria_ventana_pdf.dart';
 import 'tesoreria_widgets.dart';
 
 class DetalleResumenPresupuesto extends StatelessWidget {
-  const DetalleResumenPresupuesto({super.key, required this.resumen});
+  const DetalleResumenPresupuesto({
+    super.key,
+    required this.resumen,
+    this.graficos = const [],
+  });
   final ResumenPresupuesto resumen;
+
+  /// En Web amplia van bajo Entradas, junto a la lista larga de Egresos.
+  final List<Widget> graficos;
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, c) {
       final horizontal =
-          c.maxWidth >= 1100 && MediaQuery.textScalerOf(context).scale(1) < 1.5;
+          c.maxWidth >= 900 && MediaQuery.textScalerOf(context).scale(1) < 1.5;
       final entradas = _DetalleConceptos(
         titulo: 'Entradas · presupuesto y ejecución',
         filas: resumen.entradas.toList(),
@@ -27,7 +35,13 @@ class DetalleResumenPresupuesto extends StatelessWidget {
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(child: entradas),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [entradas, ...graficos],
+              ),
+            ),
             const SizedBox(width: 16),
             Expanded(child: egresos),
           ],
@@ -35,12 +49,17 @@ class DetalleResumenPresupuesto extends StatelessWidget {
       }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [entradas, const SizedBox(height: 12), egresos],
+        spacing: 12,
+        children: [entradas, egresos, ...graficos],
       );
     },
   );
 }
 
+/// Un rubro por fila, también los que están en cero. En la tabla ancha todo va
+/// en una línea; en el teléfono, el nombre y el porcentaje arriba y los dos
+/// valores debajo de su título. No se pagina: por decisión del usuario se ven
+/// todos los rubros del presupuesto a la vez, junto a su total.
 class _DetalleConceptos extends StatelessWidget {
   const _DetalleConceptos({
     required this.titulo,
@@ -50,104 +69,110 @@ class _DetalleConceptos extends StatelessWidget {
   final String titulo;
   final List<FilaPresupuesto> filas;
   final Color color;
+
+  static const _estilo = TextStyle(fontSize: 12, height: 1.25);
+
+  /// Un valor largo se reduce en vez de partirse en dos líneas.
+  Widget _valor(String texto, TextStyle estilo, {bool izquierda = false}) =>
+      Align(
+        alignment: izquierda ? Alignment.centerLeft : Alignment.centerRight,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(texto, maxLines: 1, style: estilo),
+        ),
+      );
+
+  Widget _fila(
+    BuildContext context, {
+    required bool tabla,
+    required String concepto,
+    required String presupuesto,
+    required String ejecutado,
+    required String porcentaje,
+    required TextStyle estilo,
+    Color? colorEjecutado,
+    String? nota,
+  }) {
+    final estiloEjecutado = estilo.copyWith(color: colorEjecutado);
+    final nombre = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(concepto, style: estilo),
+        if (nota != null)
+          Text(
+            nota,
+            style: _estilo.copyWith(
+              fontSize: 11,
+              color: Theme.of(context).hintColor,
+            ),
+          ),
+      ],
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: tabla ? 5 : 6),
+      child: tabla
+          ? Row(
+              children: [
+                Expanded(flex: 4, child: nombre),
+                const SizedBox(width: 8),
+                Expanded(flex: 3, child: _valor(presupuesto, estilo)),
+                const SizedBox(width: 8),
+                Expanded(flex: 3, child: _valor(ejecutado, estiloEjecutado)),
+                const SizedBox(width: 8),
+                SizedBox(width: 52, child: _valor(porcentaje, estilo)),
+              ],
+            )
+          : Column(
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: nombre),
+                    const SizedBox(width: 8),
+                    Text(
+                      porcentaje,
+                      style: estilo.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _valor(presupuesto, estilo, izquierda: true),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(child: _valor(ejecutado, estiloEjecutado)),
+                  ],
+                ),
+              ],
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final visibles =
-        filas
-            .where(
-              (f) => f.presupuesto != 0 || f.ejecutado != 0 || f.reservado != 0,
-            )
-            .toList()
-          ..sort(
-            (a, b) =>
-                '${a.concepto['codigo']}'.compareTo('${b.concepto['codigo']}'),
-          );
+    final filas = [...this.filas]
+      ..sort(
+        (a, b) =>
+            '${a.concepto['codigo']}'.compareTo('${b.concepto['codigo']}'),
+      );
+    String pct(int p, int e) =>
+        p > 0 ? '${(e / p * 100).toStringAsFixed(1).replaceAll('.', ',')} %' : '—';
     final presupuesto = filas.fold<int>(0, (s, f) => s + f.presupuesto);
     final ejecutado = filas.fold<int>(0, (s, f) => s + f.ejecutado);
+    final titulos = _estilo.copyWith(
+      fontWeight: FontWeight.w700,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: LayoutBuilder(
           builder: (context, c) {
             final tabla =
-                c.maxWidth >= 540 &&
+                c.maxWidth >= 420 &&
                 MediaQuery.textScalerOf(context).scale(1) < 1.5;
-            const estilo = TextStyle(fontSize: 12, height: 1.25);
-            Widget importes(
-              String concepto,
-              int p,
-              int e, {
-              bool total = false,
-            }) {
-              final pct = p > 0 ? '${(e / p * 100).toStringAsFixed(1)} %' : '—';
-              final texto = estilo.copyWith(
-                fontWeight: total ? FontWeight.w800 : FontWeight.w500,
-              );
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 7),
-                child: tabla
-                    ? Row(
-                        children: [
-                          Expanded(
-                            flex: 4,
-                            child: Text(concepto, style: texto),
-                          ),
-                          Expanded(
-                            flex: 3,
-                            child: Text(
-                              copTesoreria(p, entero: true),
-                              textAlign: TextAlign.right,
-                              style: texto,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            flex: 3,
-                            child: Text(
-                              copTesoreria(e, entero: true),
-                              textAlign: TextAlign.right,
-                              style: texto.copyWith(color: color),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 55,
-                            child: Text(
-                              pct,
-                              textAlign: TextAlign.right,
-                              style: texto,
-                            ),
-                          ),
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            concepto,
-                            style: texto.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          const SizedBox(height: 5),
-                          Wrap(
-                            spacing: 16,
-                            runSpacing: 4,
-                            children: [
-                              Text(
-                                'Presupuesto ${copTesoreria(p, entero: true)}',
-                                style: texto,
-                              ),
-                              Text(
-                                'Ejecutado ${copTesoreria(e, entero: true)}',
-                                style: texto.copyWith(color: color),
-                              ),
-                              Text(pct, style: texto),
-                            ],
-                          ),
-                        ],
-                      ),
-              );
-            }
-
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -158,63 +183,54 @@ class _DetalleConceptos extends StatelessWidget {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 8),
-                if (tabla)
-                  const Row(
-                    children: [
-                      Expanded(flex: 4, child: Text('Concepto', style: estilo)),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          'Presupuesto',
-                          textAlign: TextAlign.right,
-                          style: estilo,
-                        ),
-                      ),
-                      SizedBox(width: 8),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          'Ejecutado',
-                          textAlign: TextAlign.right,
-                          style: estilo,
-                        ),
-                      ),
-                      SizedBox(width: 8),
-                      SizedBox(
-                        width: 55,
-                        child: Text(
-                          '%',
-                          textAlign: TextAlign.right,
-                          style: estilo,
-                        ),
-                      ),
-                    ],
-                  ),
-                if (visibles.isEmpty)
+                const SizedBox(height: 6),
+                if (filas.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 10),
-                    child: Text(
-                      'Sin presupuesto ni ejecución en el mes.',
-                      style: estilo,
-                    ),
+                    child: Text('Sin rubros registrados.', style: _estilo),
+                  )
+                else ...[
+                  _fila(
+                    context,
+                    tabla: tabla,
+                    concepto:
+                        '${filas.length} rubro${filas.length == 1 ? '' : 's'}',
+                    presupuesto: 'Presupuesto',
+                    ejecutado: 'Ejecutado',
+                    porcentaje: '%',
+                    estilo: titulos,
                   ),
-                for (final f in visibles) ...[
-                  importes(
-                    '${f.concepto['codigo']} · ${f.concepto['nombre']}',
-                    f.presupuesto,
-                    f.ejecutado,
-                  ),
-                if (f.tipo == 'entrada' && (f.entradasRegistradas != 0 || f.ejecutadoManual != 0))
-                    Text(
-                      'Recibos ${copTesoreria(f.entradasRegistradas, entero: true)}${f.ejecutadoManual == 0 ? '' : ' · Ajuste manual ${copTesoreria(f.ejecutadoManual, entero: true)}'}',
-                      style: estilo.copyWith(
-                        color: Theme.of(context).hintColor,
-                      ),
-                    ),
                   const Divider(height: 1),
+                  for (final f in filas) ...[
+                    _fila(
+                      context,
+                      tabla: tabla,
+                      concepto: '${f.concepto['codigo']} · ${f.concepto['nombre']}',
+                      presupuesto: copTesoreria(f.presupuesto, entero: true),
+                      ejecutado: copTesoreria(f.ejecutado, entero: true),
+                      porcentaje: pct(f.presupuesto, f.ejecutado),
+                      estilo: _estilo.copyWith(fontWeight: FontWeight.w500),
+                      colorEjecutado: color,
+                      nota:
+                          f.tipo == 'entrada' &&
+                              (f.entradasRegistradas != 0 ||
+                                  f.ejecutadoManual != 0)
+                          ? 'Recibos ${copTesoreria(f.entradasRegistradas, entero: true)}${f.ejecutadoManual == 0 ? '' : ' · Ajuste manual ${copTesoreria(f.ejecutadoManual, entero: true)}'}'
+                          : null,
+                    ),
+                    const Divider(height: 1),
+                  ],
+                  _fila(
+                    context,
+                    tabla: tabla,
+                    concepto: 'Total',
+                    presupuesto: copTesoreria(presupuesto, entero: true),
+                    ejecutado: copTesoreria(ejecutado, entero: true),
+                    porcentaje: pct(presupuesto, ejecutado),
+                    estilo: _estilo.copyWith(fontWeight: FontWeight.w800),
+                    colorEjecutado: color,
+                  ),
                 ],
-                importes('Total', presupuesto, ejecutado, total: true),
               ],
             );
           },

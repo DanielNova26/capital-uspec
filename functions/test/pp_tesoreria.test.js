@@ -335,3 +335,28 @@ test('centro de costo: reconoce nombre o código, sin adivinar ni usar inactivos
   assert.equal(p.permisoTesoreria('auditoria', 'asignarCentroCosto', true), false);
   assert.equal(p.permisoTesoreria('gerencia', 'asignarCentroCosto', true, true), false);
 });
+
+test('socio solo consulta el Resumen, también con rol de Gerencia general, y recibe datos mínimos', () => {
+  const u = {empresaId: 'A', empresas: ['A'], appsPorEmpresa: true,
+    empresasDetalle: {A: {apps: ['planillaspagodashboard'], rolPlanillas: 'socio', rolPlanillasId: 'A_socio'}}};
+  assert.equal(p.nivelTesoreria(u, 'A'), 'socio');
+  for (const accion of ['cargar', 'resumenPdf']) {
+    assert.equal(p.permisoTesoreria('socio', accion, true, true), true);
+    assert.equal(p.permisoTesoreria('socio', accion, false, false), false);
+  }
+  for (const accion of [...p.ACCIONES_OPERACION, 'guardarPresupuesto', 'guardarConcepto', 'guardarEjecutado',
+    'registrarEntrada', 'verAnexoPlanilla', 'detalleAvisosFirma', 'configurar', 'eliminar']) {
+    assert.equal(p.permisoTesoreria('socio', accion, true, true), false, accion);
+  }
+  const r = p.proyectarSocio({empresaNombre: 'A', hoy: '2026-12-30', nivel: 'socio', bancos: [{numeroCuenta: '1'}],
+    puedeEditarPresupuesto: true, cuentas: [{estado: 'pendiente', saldoCentavos: 5, vencimiento: '2026-12-01',
+      nit: '9', proveedorNombre: 'X', factura: 'F'}],
+    entradas: [{conceptoId: 'e', fecha: '2026-12-02', valorCentavos: 7, referencia: 'R', observacion: 'O'}],
+    borradores: [{id: 'b', estadoVisible: 'pagada', fecha: '2026-12-01', firmaPlanillaId: 'f', bancoEmisor: {numeroCuenta: '1'},
+      lineas: [{conceptoId: 's', valorCentavos: 3, nit: '9', terceroNombre: 'X'}]}]});
+  assert.deepEqual(r.cuentas, [{estado: 'pendiente', saldoCentavos: 5, vencimiento: '2026-12-01'}]);
+  assert.deepEqual(r.entradas, [{conceptoId: 'e', fecha: '2026-12-02', valorCentavos: 7}]);
+  assert.deepEqual(r.borradores, [{estadoVisible: 'pagada', fecha: '2026-12-01', lineas: [{conceptoId: 's', valorCentavos: 3}]}]);
+  assert.equal(r.puedeEditarPresupuesto, false);
+  assert.ok(!('bancos' in r) && !('terceros' in r));
+});

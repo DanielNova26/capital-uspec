@@ -43,6 +43,12 @@ Desarrollo puede habilitar los demás niveles. El servidor valida cada acción.
 | Firmar y enviar a Gerencia | — | — | Sí (Firmas) | — | — |
 | Configuración (Admin) | No | No | No | No | Sí |
 
+El nivel **Socio** queda fuera de la tabla: solo abre Resumen y su PDF. El
+servidor le entrega los valores para calcularlo, sin terceros, facturas, bancos
+ni planillas, y le niega toda otra acción aunque la cuenta tenga el rol de
+Gerencia general. Tampoco lee planillas ni sus archivos. Se asigna en Admin ›
+Apps, roles y permisos › Tesorería, como los demás niveles.
+
 Gerencia significa el **rol canónico seleccionado en Admin** (en producción,
 Gerencia general de cada empresa), no el nivel de firma «Gerencia».
 
@@ -300,10 +306,11 @@ una entrega real autorizada desde Firmas a un destinatario definido.
 
 ## Resumen detallado y PDF por WhatsApp
 
-Resumen muestra por concepto el presupuesto, lo ejecutado y el porcentaje,
-con cifras enteras y tipografía compacta. Las entradas separan lo registrado
-en recibos del ajuste manual. En Web amplia, entradas y egresos se comparan
-en dos cuadros; en espacio estrecho se organizan en bloques consecutivos.
+Resumen muestra todos los rubros activos, también los que están en cero, con
+presupuesto, ejecutado, porcentaje y total. Las tablas de Entradas y Egresos no
+se paginan, por decisión del usuario. En Web amplia van lado a lado, con los
+gráficos bajo Entradas; en el teléfono cada rubro ocupa dos líneas. Las entradas
+separan lo registrado en recibos del ajuste manual.
 
 «Resumen PDF» abre un informe con los mismos cálculos, detalle de conceptos,
 recibos y saldos vigentes por edad. El archivo se genera en servidor para la

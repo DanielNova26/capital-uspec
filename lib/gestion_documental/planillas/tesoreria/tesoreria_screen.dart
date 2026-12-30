@@ -272,7 +272,8 @@ class _TesoreriaInicioState extends State<TesoreriaInicio> {
     final data = _data;
     if (data != null) {
       return TesoreriaWorkspace(
-        key: ValueKey(widget.empresaId),
+        // Un cambio de nivel rehace las pestañas.
+        key: ValueKey('${widget.empresaId}_${data['nivel'] == PpRoles.socio}'),
         empresaId: widget.empresaId,
         data: data,
         onOperate: _service.operar,
@@ -365,25 +366,28 @@ class TesoreriaWorkspace extends StatefulWidget {
 
 class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
     with SingleTickerProviderStateMixin {
+  late final _esSocio = widget.data['nivel'] == PpRoles.socio;
   late final List<_Pestana> _pestanas = [
-    const _Pestana('maestros', 'Maestros', Icons.folder_shared_outlined),
-    const _Pestana(
-      'presupuesto',
-      'Presupuesto',
-      Icons.account_balance_wallet_outlined,
-    ),
-    const _Pestana('entradas', 'Recibos de caja', Icons.add_card_outlined),
-    const _Pestana('cuentas', 'Cuentas por pagar', Icons.receipt_long_outlined),
-    const _Pestana('planillas', 'Planillas', Icons.playlist_add_check),
-    if (widget.firmasBuilder != null)
-      const _Pestana('firmas', 'Firmas', Icons.draw_outlined),
+    if (!_esSocio) ...[
+      const _Pestana('maestros', 'Maestros', Icons.folder_shared_outlined),
+      const _Pestana(
+        'presupuesto',
+        'Presupuesto',
+        Icons.account_balance_wallet_outlined,
+      ),
+      const _Pestana('entradas', 'Recibos de caja', Icons.add_card_outlined),
+      const _Pestana('cuentas', 'Cuentas por pagar', Icons.receipt_long_outlined),
+      const _Pestana('planillas', 'Planillas', Icons.playlist_add_check),
+      if (widget.firmasBuilder != null)
+        const _Pestana('firmas', 'Firmas', Icons.draw_outlined),
+    ],
     const _Pestana('resumen', 'Resumen', Icons.insights_outlined),
   ];
   late final TabController _tabs = TabController(
     length: _pestanas.length,
     vsync: this,
     initialIndex: _pestanas.indexWhere(
-      (p) => p.clave == (widget.abrirConceptos ? 'maestros' : 'resumen'),
+      (p) => p.clave == (widget.abrirConceptos && !_esSocio ? 'maestros' : 'resumen'),
     ),
   )..addListener(_alCambiarPestana);
   late var _maestro = widget.abrirConceptos ? 'conceptos' : 'terceros';
@@ -515,7 +519,7 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
             ],
           ),
           actions: [
-            if (widget.onOpenIdentity != null)
+            if (widget.onOpenIdentity != null && !_esSocio)
               IconButton(
                 tooltip: 'Mi identidad digital',
                 onPressed: widget.onOpenIdentity,
@@ -538,10 +542,10 @@ class _TesoreriaWorkspaceState extends State<TesoreriaWorkspace>
             ),
           ],
           bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(kTextTabBarHeight + 4),
+            preferredSize: Size.fromHeight((_esSocio ? 0 : kTextTabBarHeight) + 4),
             child: Column(
               children: [
-                TabBar(
+                if (!_esSocio) TabBar(
                   controller: _tabs,
                   isScrollable: true,
                   tabAlignment: TabAlignment.start,

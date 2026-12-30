@@ -54,3 +54,23 @@ test('el PDF usa solo la empresa solicitada y el permiso se comprueba de nuevo a
   await assert.rejects(call('A','resumenPdf'),/no permite/);
   assert.equal((await call('B','cargar')).nivel,'gerencia');
 });
+
+test('nivel Socio: solo Resumen, sin planillas ni edición aunque conserve Gerencia general',async()=>{
+  for(const e of ['A','B']){
+    await db.doc('TBL_ROLES/'+e+'_socio').set({empresaId:e,type:'module_role',moduleId:'planillaspagodashboard',baseRole:'socio',enabled:true,revision:1});
+    await db.doc('TBL_USUARIOS/SOCIO_PRUEBA').update({['empresasDetalle.'+e+'.apps']:['gerenciadashboard','planillaspagodashboard'],
+      ['empresasDetalle.'+e+'.rolPlanillas']:'socio',['empresasDetalle.'+e+'.rolPlanillasId']:e+'_socio'});
+  }
+  await db.doc('TBL_PP_CXP/f1').set({empresaId:'A',estado:'pendiente',saldoCentavos:100,vencimiento:'2026-12-01',nit:'900',proveedorNombre:'Tercero'});
+  const r=await call('A','cargar');
+  assert.equal(r.nivel,'socio');assert.equal(r.puedeEditarPresupuesto,false);assert.equal(r.terceros,undefined);
+  assert.deepEqual(r.cuentas,[{estado:'pendiente',saldoCentavos:100,vencimiento:'2026-12-01'}]);
+  assert.match((await call('B','resumenPdf')).nombre,/resumen_tesoreria_B_/);
+  for(const a of ['guardarPresupuesto','guardarConcepto','registrarEntrada','crearPlanilla','verAnexoPlanilla','detalleAvisosFirma','enviarAvisosPago','completarDesdeRut'])
+    await assert.rejects(call('A',a,{id:'planilla',anexoId:'otro',firmaId:'planilla',nits:['900'],documentos:['900']}),/no permite/,a);
+  const ctx=env.authenticatedContext(auth.uid,auth.token).firestore();
+  await assertFails(getDoc(doc(ctx,'TBL_PP_PLANILLAS/planilla')));
+  await assertFails(updateDoc(doc(ctx,'TBL_PP_PLANILLAS/planilla'),{estado:'firmada'}));
+  await db.doc('TBL_ROLES/A_socio').update({enabled:false});
+  await assert.rejects(call('A','cargar'),/no permite/);
+});

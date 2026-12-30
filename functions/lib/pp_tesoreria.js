@@ -574,6 +574,8 @@ async function operarTesoreria(raw, context) {
                     bancos: bancos.map((b) => ({ ...b, numeroCuenta: verNumero ? b.numeroCuenta ?? "" : ultimos4(String(b.numeroCuenta ?? "")) })),
                     bancosEmisores: pp_tesoreria_policy_1.BANCOS_EMISORES, hoy: (0, pp_tesoreria_policy_1.hoyBogota)(),
                 };
+                if (nivel === "socio")
+                    return JSON.parse(JSON.stringify((0, pp_tesoreria_policy_1.proyectarSocio)(salida)));
                 salida.terceros = proyectarTerceros(await listar(PROVEEDORES), await listar(BENEFICIARIOS), verNumero ? await listar(NUMEROS) : [], verNumero);
                 return JSON.parse(JSON.stringify(salida));
             }

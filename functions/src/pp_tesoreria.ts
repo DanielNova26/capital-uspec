@@ -4,7 +4,7 @@ import {randomUUID} from "crypto";
 import {signedUserId, sha256} from "./security_policy";
 import {fecha} from "./planeacion_policy";
 import {TESORERIA_TABLAS as tablas, TesoreriaDato as Dato,
-  validarTesoreria as exigir, nivelTesoreria, permisoTesoreria, centavosTesoreria,
+  validarTesoreria as exigir, nivelTesoreria, permisoTesoreria, proyectarSocio, centavosTesoreria,
   periodoTesoreria, claveFactura, normalizarEmpresaExcel, sumarCentavos,
   appTesoreriaHabilitada, rolConfiguradoVigente, gerenciaPresupuestoVigente,
   TIPOS_DOCUMENTO, TIPOS_CUENTA, BANCOS_EMISORES, digitoTercero, tipoIdBanco,
@@ -572,6 +572,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
           bancos: bancos.map((b) => ({...b, numeroCuenta: verNumero ? b.numeroCuenta ?? "" : ultimos4(String(b.numeroCuenta ?? ""))})),
           bancosEmisores: BANCOS_EMISORES, hoy: hoyBogota(),
         };
+        if (nivel === "socio") return JSON.parse(JSON.stringify(proyectarSocio(salida)));
         salida.terceros = proyectarTerceros(await listar(PROVEEDORES), await listar(BENEFICIARIOS),
           verNumero ? await listar(NUMEROS) : [], verNumero);
         return JSON.parse(JSON.stringify(salida));
