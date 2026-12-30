@@ -643,7 +643,7 @@ void main() {
     });
     await montar(tester, d);
     expect(find.text('Entradas del mes'), findsOneWidget);
-    expect(find.text('Egresos del mes'), findsOneWidget);
+    expect(find.text('Egresos ejecutados'), findsOneWidget);
     expect(find.textContaining('% ejecutado'), findsNWidgets(2));
     expect(find.text('17/12/2026 · 21:15 (Colombia)'), findsOneWidget);
     await abrirPestana(tester, 'Cuentas por pagar');
@@ -1422,6 +1422,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('S01 · PROVEEDORES').hitTestable().last);
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('adjuntar-soportes-planilla')).hitTestable(), findsOneWidget);
     await tester.tap(find.text('Guardar planilla'));
   }
 

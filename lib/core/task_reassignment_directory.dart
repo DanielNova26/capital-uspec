@@ -57,6 +57,7 @@ class TaskReassignmentDirectory {
     final personas = <Map<String, String>>[];
     for (final e in usuarios.entries) {
       final m = e.value;
+      if (!visibleEnPersonal(m)) continue;
       if (!matchesEmpresaScope(
             m,
             empresaId,

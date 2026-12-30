@@ -635,7 +635,7 @@ class VisitasService {
     for (final d in snap.docs) {
       final data = d.data();
       if (!userBelongsToEmpresa(data, empresaId)) continue;
-      if (!estadoPersonal.habilitada(d.id, data)) continue;
+      if (!estadoPersonal.asignable(d.id, data)) continue;
       // "No opera en To-Do" (Talento Humano): no se le asignan visitas ni
       // hallazgos.
       if (soloTalentoHumanoEn(data, empresaId)) continue;

@@ -3238,7 +3238,7 @@ class InterventoriaService {
       // El retiro de Talento Humano se guarda por empresa
       // (`empresasDetalle.{empresaId}.estadoLaboral`); el `estado` global solo
       // bloquea el login, así que por sí solo dejaba pasar a los retirados.
-      if (!estadoPersonal.habilitada(doc.id, data)) continue;
+      if (!estadoPersonal.asignable(doc.id, data)) continue;
       Map<String, dynamic>? scoped;
       final detalle = data['empresasDetalle'];
       if (detalle is Map && detalle[empresaId] is Map) {

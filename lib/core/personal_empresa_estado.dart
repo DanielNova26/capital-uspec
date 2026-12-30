@@ -30,4 +30,7 @@ class PersonalEmpresaEstado {
     final estructura = estructuras[cedula] ?? estructuras[userId];
     return personaHabilitadaEn(usuario, empresaId, estructura: estructura);
   }
+
+  bool asignable(String userId, Map<String, dynamic> usuario) =>
+      visibleEnPersonal(usuario) && habilitada(userId, usuario);
 }

@@ -134,6 +134,7 @@ class _HvDashboardScreenState extends State<HvDashboardScreen>
 
       for (final doc in usersSnap.docs) {
         final d = doc.data();
+        if (!visibleEnPersonal(d)) continue;
         // Los retirados conservan su hoja de vida, pero no cuentan en los
         // indicadores ni en los cumpleaños de la plantilla vigente.
         if (!personaHabilitadaEn(d, eid)) continue;

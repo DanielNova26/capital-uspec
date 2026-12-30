@@ -15,6 +15,7 @@ class TeamCompanyScope {
   ) {
     final company = normalizeEmpresaId(empresaId);
     if (company == null) return null;
+    if (!visibleEnPersonal(raw)) return null;
     if (!matchesEmpresaScope(raw, company, allowLegacyWithoutEmpresa: false)) {
       return null;
     }

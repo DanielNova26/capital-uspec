@@ -102,7 +102,7 @@ exports.TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla", "a
 function permisoTesoreria(nivel, accion, operacionHabilitada = false, gerenciaAutorizada = false) {
     if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada))
         return false;
-    if (["cargar", "detalleAvisosFirma", "verAnexoPlanilla"].includes(accion))
+    if (["cargar", "detalleAvisosFirma", "verAnexoPlanilla", "resumenPdf"].includes(accion))
         return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
     if (accion === "configurar" || accion === "eliminar")
         return nivel === "desarrollador";

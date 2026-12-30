@@ -306,7 +306,7 @@ class _NotificacionesTalentoHumanoScreenState
         .where((d) {
           final data = d.data();
           // Un inhabilitado no entra a la app: no hay a quién notificar.
-          if (!personaHabilitadaEn(data, widget.empresaId)) return false;
+          if (!visibleEnPersonal(data) || !personaHabilitadaEn(data, widget.empresaId)) return false;
           final nombre = _buildNombre(data).toLowerCase();
           final cedula = (data['cedula'] as String? ?? d.id).toLowerCase();
           return term.isEmpty || nombre.contains(term) || cedula.contains(term);
@@ -444,7 +444,7 @@ class _NotificacionesTalentoHumanoScreenState
         // "Para todos" es el personal habilitado: un inhabilitado no entra
         // a la app para verla.
         cedulas = snap.docs
-            .where((d) => personaHabilitadaEn(d.data(), widget.empresaId))
+            .where((d) => visibleEnPersonal(d.data()) && personaHabilitadaEn(d.data(), widget.empresaId))
             .map((d) {
               final data = d.data();
               final ced = (data['cedula'] as String?)?.trim();

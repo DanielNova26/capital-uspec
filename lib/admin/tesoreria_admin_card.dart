@@ -36,6 +36,7 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
   String _gerenciaRolId = '';
   String _correoCuentaId = '';
   bool _resumenDiario = false;
+  bool _resumenPdf = false;
   bool _busy = false;
   bool _inicializada = false;
   bool _operacion = false;
@@ -54,6 +55,7 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
         'gerenciaRolId': _gerenciaRolId,
         'correoCuentaId': _correoCuentaId,
         'resumenDiarioWhatsApp': _resumenDiario,
+        'resumenDiarioPdf': _resumenPdf,
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -119,6 +121,7 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                     _gerenciaRolId = '${config['gerenciaRolId'] ?? ''}';
                     _correoCuentaId = '${config['correoCuentaId'] ?? ''}';
                     _resumenDiario = config['resumenDiarioWhatsApp'] == true;
+                    _resumenPdf = config['resumenDiarioPdf'] == true;
                     _inicializada = true;
                   }
                   return Column(
@@ -243,6 +246,13 @@ class _TesoreriaAdminCardState extends State<TesoreriaAdminCard> {
                           onChanged: _busy
                               ? null
                               : (v) => setState(() => _resumenDiario = v),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Adjuntar PDF al resumen diario'),
+                          subtitle: const Text('Usa la plantilla «Tesorería · resumen con PDF». Debe estar aprobada en Meta. Conserva la lista de presupuesto diario.'),
+                          value: _resumenPdf,
+                          onChanged: _busy ? null : (v) => setState(() => _resumenPdf = v),
                         ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,

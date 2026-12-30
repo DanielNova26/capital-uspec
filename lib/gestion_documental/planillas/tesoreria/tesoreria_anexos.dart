@@ -233,6 +233,31 @@ class ListaAnexosPlanilla extends StatelessWidget {
   );
 }
 
+Future<List<AnexoLocalPlanilla>?> elegirArchivosAnexoPlanilla({
+  required int cantidadActual,
+}) async {
+  final r = await FilePicker.platform.pickFiles(
+    type: FileType.custom,
+    allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
+    allowMultiple: true,
+    withData: true,
+  );
+  if (r == null) return null;
+  if (r.files.length + cantidadActual > maxAnexosPlanilla) {
+    throw const FormatException(
+      'Puedes adjuntar hasta diez archivos por planilla.',
+    );
+  }
+  return [for (final f in r.files) _archivoSeleccionado(f)];
+}
+
+AnexoLocalPlanilla _archivoSeleccionado(PlatformFile f) {
+  if (f.bytes == null || f.size > maxBytesAnexoPlanilla) {
+    throw const FormatException('Cada anexo debe pesar hasta 5 MB.');
+  }
+  return AnexoLocalPlanilla(nombre: f.name, contenido: f.bytes!);
+}
+
 class SeleccionAnexosPlanilla extends StatelessWidget {
   const SeleccionAnexosPlanilla({
     super.key,
@@ -247,25 +272,10 @@ class SeleccionAnexosPlanilla extends StatelessWidget {
   final int existentes;
   Future<void> _elegir(BuildContext context) async {
     try {
-      final r = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
-        allowMultiple: true,
-        withData: true,
+      final nuevos = await elegirArchivosAnexoPlanilla(
+        cantidadActual: archivos.length + existentes,
       );
-      if (r == null || !context.mounted) return;
-      if (r.files.length + archivos.length + existentes > maxAnexosPlanilla) {
-        throw const FormatException(
-          'Puedes adjuntar hasta diez archivos por planilla.',
-        );
-      }
-      final nuevos = <AnexoLocalPlanilla>[];
-      for (final f in r.files) {
-        if (f.bytes == null || f.size > maxBytesAnexoPlanilla) {
-          throw const FormatException('Cada anexo debe pesar hasta 5 MB.');
-        }
-        nuevos.add(AnexoLocalPlanilla(nombre: f.name, contenido: f.bytes!));
-      }
+      if (nuevos == null || !context.mounted) return;
       onChanged([...archivos, ...nuevos]);
     } catch (e) {
       if (context.mounted) {

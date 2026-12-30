@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'tesoreria_graficos.dart';
 import 'tesoreria_logic.dart';
 import 'tesoreria_widgets.dart';
+import 'tesoreria_resumen_detalle.dart';
 
 class ResumenTab extends StatelessWidget {
   const ResumenTab({super.key, required this.ctx, required this.irA});
@@ -80,6 +81,7 @@ class ResumenTab extends StatelessWidget {
           children: [
             EncabezadoTesoreria(
               titulo: 'Resumen',
+              acciones: [BotonPdfResumenTesoreria(ctx: ctx)],
               ayuda:
                   'Vista general de la empresa activa: presupuesto del mes en '
                   'curso, cuentas por pagar por edades, egresos y terceros por '
@@ -131,6 +133,8 @@ class ResumenTab extends StatelessWidget {
                 color: vencida > 0 ? colorCritico(context) : null,
               ),
             ]),
+            const SizedBox(height: 16),
+            DetalleResumenPresupuesto(resumen: r),
             const SizedBox(height: 16),
             if (amplia)
               Row(

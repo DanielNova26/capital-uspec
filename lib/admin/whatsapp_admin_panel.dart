@@ -100,6 +100,7 @@ String rutaWhatsAppLegible(String routeId) => switch (routeId) {
   'planillas_auditoria_gerencia' => 'Planilla enviada a Gerencia',
   'planillas_gerencia_tesoreria' => 'Planilla firmada por Gerencia',
   'tesoreria_presupuesto_diario' => 'Presupuesto diario',
+  'tesoreria_resumen_pdf' => 'Resumen de Tesorería (PDF)',
   'tesoreria_cartera_pdf' => 'Informe de cartera',
   'interventoria_nueva_acta' => 'Nueva acta de Interventoría',
   'compras_nuevo_proveedor' => 'Nuevo proveedor',

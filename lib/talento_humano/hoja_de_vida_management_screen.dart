@@ -222,6 +222,7 @@ class _HojaDeVidaManagementScreenState
                 // no se le siguen pidiendo correcciones.
                 docs = docs.where((d) {
                   final data = d.data();
+                  if (!visibleEnPersonal(data)) return false;
                   if (!personaHabilitadaEn(data, widget.empresaId)) {
                     return false;
                   }

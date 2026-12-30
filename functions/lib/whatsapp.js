@@ -59,6 +59,7 @@ const whatsapp_delivery_1 = require("./whatsapp_delivery");
 const correo_alert_policy_1 = require("./correo_alert_policy");
 const pp_cartera_whatsapp_1 = require("./pp_cartera_whatsapp");
 const pp_tesoreria_policy_1 = require("./pp_tesoreria_policy");
+const pp_resumen_pdf_1 = require("./pp_resumen_pdf");
 const crypto_1 = require("crypto");
 const notification_branding_1 = require("./notification_branding");
 const REGION = "us-central1";
@@ -199,6 +200,7 @@ const MESSAGE_TEMPLATE_DEFINITIONS = {
         metaLanguage: "es",
         metaCategory: "UTILITY",
     },
+    tesoreria_resumen_pdf: pp_resumen_pdf_1.RESUMEN_PDF_TEMPLATE,
     tesoreria_cartera_pdf: {
         label: "Tesorería – informe de cartera (PDF)",
         moduleId: "planillas_pago",

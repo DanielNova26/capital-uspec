@@ -258,6 +258,10 @@ bancarios; la bitácora guarda valores enmascarados.
 
 ## Anexos de soporte de la planilla
 
+«Adjuntar soportes» queda fijo junto a «Guardar planilla», sin tener que
+recorrer todas las facturas. El bloque inferior conserva la lista y sus
+vistas previas.
+
 Al crear una planilla desde Cuentas por pagar, el bloque **Anexos de soporte
 (opcional)** permite seleccionar varios recibos, facturas u otros soportes:
 hasta diez archivos PDF, PNG o JPG, de máximo 5 MB cada uno. Puedes revisarlos
@@ -294,10 +298,40 @@ Los buzones `tesoreria@capitaluspec.com`, `tesoreria@serviruspec.com` y
 empresas el 27 dic 2026. La comprobación confirmó `Mail.Send`; queda pendiente
 una entrega real autorizada desde Firmas a un destinatario definido.
 
+## Resumen detallado y PDF por WhatsApp
+
+Resumen muestra por concepto el presupuesto, lo ejecutado y el porcentaje,
+con cifras enteras y tipografía compacta. Las entradas separan lo registrado
+en recibos del ajuste manual. En Web amplia, entradas y egresos se comparan
+en dos cuadros; en espacio estrecho se organizan en bloques consecutivos.
+
+«Resumen PDF» abre un informe con los mismos cálculos, detalle de conceptos,
+recibos y saldos vigentes por edad. El archivo se genera en servidor para la
+empresa activa y se consulta con los permisos de Tesorería.
+
+El 30 dic 2026 se comprobó directamente en Meta la aprobación de las
+plantillas de presupuesto en texto y cartera PDF de Capital, Servir y ALFA.
+Se registró, con autorización del usuario, la variante
+`tesoreria_resumen_pdf` con encabezado Documento en las tres empresas.
+Esta variante requiere su propia aprobación. Admin › Tesorería permite
+elegir «Adjuntar PDF al resumen diario»; conserva la lista de presupuesto
+diario configurada en Admin › WhatsApp. El programador sigue a las 8:00 a. m.
+con corte al día anterior. Registrar una plantilla no activa el envío diario
+ni asigna destinatarios; la configuración existente permanece apagada.
+
+## Cuentas de acceso de socios
+
+Las cuentas de socios conservan la pertenencia y los roles canónicos por
+empresa. No crean fichas laborales, cédulas de personal ni estructura
+organizacional. La marca `tipoCuenta: socio` / `visibleEnPersonal: false`
+las excluye de directorios, asignaciones e indicadores de personal, sin
+inhabilitar el acceso. Admin y la auditoría conservan su identidad.
+Sus credenciales se guardan únicamente en la colección privada de acceso.
+
 ## Pendientes
 
-- Aprobar en Meta la plantilla `tesoreria_presupuesto_diario` (cuerpo y
-  ejemplos en la definición de `functions/src/whatsapp.ts`).
+- Aprobar en Meta la nueva variante `tesoreria_resumen_pdf` antes de activar
+  el envío con documento y revisar las listas destinatarias por empresa.
 - Calibrar el lector de RUT con RUT reales de varias generaciones del formato
   DIAN; los escaneados no tienen texto y se completan a mano.
 - Confirmar con el banco que acepta el depósito electrónico como `02`.

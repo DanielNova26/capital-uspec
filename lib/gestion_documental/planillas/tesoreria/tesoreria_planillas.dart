@@ -1013,6 +1013,19 @@ Future<TesoreriaDato?> dialogoPlanillaTesoreria(
               Wrap(
                 spacing: 6,
                 children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('adjuntar-soportes-planilla'),
+                    onPressed: guardando || archivos.length + anexosGuardados.length >= maxAnexosPlanilla ? null : () async {
+                      try {
+                        final nuevos = await elegirArchivosAnexoPlanilla(cantidadActual: archivos.length + anexosGuardados.length);
+                        if (nuevos != null && dctx.mounted) setLocal(() => archivos = [...archivos, ...nuevos]);
+                      } catch (e) {
+                        if (dctx.mounted) setLocal(() => error = e is FormatException ? e.message : mensajeErrorTesoreria(e));
+                      }
+                    },
+                    icon: const Icon(Icons.attach_file),
+                    label: Text('Adjuntar soportes${archivos.isEmpty && anexosGuardados.isEmpty ? '' : ' (${archivos.length + anexosGuardados.length})'}'),
+                  ),
                   TextButton(
                     onPressed: guardando ? null : () => Navigator.pop(dctx),
                     child: const Text('Cancelar'),

@@ -17,6 +17,7 @@ import {enviarCorreoDesdeCuenta} from "./correo";
 import {sendWhatsAppRoute} from "./whatsapp";
 import {whatsappRuntime} from "./whatsapp_runtime";
 import {operarAnexosPlanilla} from "./pp_tesoreria_anexos";
+import {generarResumenTesoreriaPdf} from "./pp_resumen_pdf";
 
 const PROVEEDORES = "TBL_COMPRAS_PROVEEDORES";
 const BENEFICIARIOS = "TBL_PAGOS_BENEFICIARIOS";
@@ -455,6 +456,13 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
     const accion = texto(raw?.accion);
     const d: Dato = raw?.datos ?? {};
     const db = admin.firestore();
+    if (accion === "resumenPdf") {
+      await db.runTransaction((tx) => verificarAcceso(tx, db, userId, empresaId, accion));
+      const corte = hoyBogota();
+      const detalle = await detalleResumenTesoreria(db, empresaId, corte);
+      const pdf = await generarResumenTesoreriaPdf(detalle);
+      return {contenido: Buffer.from(pdf).toString("base64"), nombre: `resumen_tesoreria_${empresaId}_${corte}.pdf`};
+    }
     if (["subirAnexoPlanilla", "quitarAnexoPlanilla", "verAnexoPlanilla"].includes(accion)) {
       return await operarAnexosPlanilla({db, empresaId, userId, accion, datos: d,
         autorizar: (tx) => verificarAcceso(tx, db, userId, empresaId, accion)});
@@ -498,6 +506,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const correoCuentaId = String(d.correoCuentaId ?? config.correoCuentaId ?? "").trim();
         const resumenDiarioWhatsApp = typeof d.resumenDiarioWhatsApp === "boolean"
           ? d.resumenDiarioWhatsApp : config.resumenDiarioWhatsApp === true;
+        const resumenDiarioPdf = typeof d.resumenDiarioPdf === "boolean" ? d.resumenDiarioPdf : config.resumenDiarioPdf === true;
         if (gerenciaRolId) {
           const rol = (await tx.get(db.collection("TBL_ROLES").doc(identificador(gerenciaRolId)))).data();
           exigir(rol?.empresaId === empresaId && rol?.moduleId === "gerenciadashboard" &&
@@ -509,7 +518,7 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         }
         exigir(empresaExcel.length <= 160, "El nombre de empresa en Excel es demasiado largo.");
         const nueva = {operacionHabilitada: d.operacionHabilitada, empresaExcel, gerenciaRolId,
-          correoCuentaId, resumenDiarioWhatsApp};
+          correoCuentaId, resumenDiarioWhatsApp, resumenDiarioPdf};
         guardar(tablas.config, empresaId, nueva);
         auditar({anterior: config, ...nueva});
         return {ok: true};
@@ -536,7 +545,8 @@ export async function operarTesoreria(raw: Dato, context: functions.https.Callab
         const salida: Dato = {
           nivel, empresaNombre,
           config: {operacionHabilitada: config.operacionHabilitada === true, empresaExcel: config.empresaExcel ?? "",
-            correoConfigurado: !!config.correoCuentaId, resumenDiarioWhatsApp: config.resumenDiarioWhatsApp === true},
+            correoConfigurado: !!config.correoCuentaId, resumenDiarioWhatsApp: config.resumenDiarioWhatsApp === true,
+            resumenDiarioPdf: config.resumenDiarioPdf === true},
           puedeEditarPresupuesto: nivel === "desarrollador" || gerenciaAutorizada,
           puedeRegistrarEjecutado: permisoTesoreria(nivel, "guardarEjecutado", config.operacionHabilitada === true, gerenciaAutorizada),
           puedeOperar: permisoTesoreria(nivel, "crearPlanilla", config.operacionHabilitada === true, gerenciaAutorizada),
@@ -1500,6 +1510,23 @@ export function mensajePresupuestoDiario(empresaNombre: string, corte: string, r
   ].join("\n");
 }
 
+export async function detalleResumenTesoreria(db: FirebaseFirestore.Firestore, empresaId: string, corte: string) {
+  return db.runTransaction(async (tx) => {
+    const leer = async (tabla: string) => (await tx.get(db.collection(tabla).where("empresaId", "==", empresaId)))
+      .docs.map((s) => ({...s.data(), id: s.id}) as Dato);
+    const [empresa, conceptos, presupuesto, planillas, cuentas, entradas] = await Promise.all([
+      tx.get(db.collection("TBL_EMPRESAS").doc(empresaId)), leer(tablas.conceptos), leer(tablas.presupuesto),
+      leer(tablas.borradores), leer(tablas.cuentas), leer(tablas.entradas)]);
+    const ids = [...new Set(planillas.map((p) => String(p.firmaPlanillaId || "")).filter(Boolean))];
+    const firmas = ids.length ? await tx.getAll(...ids.map((id) => db.collection(PLANILLAS_FIRMA).doc(id))) : [];
+    const porFirma = new Map(firmas.map((f) => [f.id, f.data()]));
+    const nombre = String(empresa.get("nombre") || empresa.get("razonSocial") || empresaId);
+    const resumen = resumenPresupuesto({periodo: corte.slice(0, 7), corte, conceptos, presupuesto, entradas,
+      planillas: planillas.map((p) => proyectarPlanilla(p, porFirma.get(String(p.firmaPlanillaId || "")), empresaId))});
+    return {empresa: nombre, corte, resumen, entradas, cuentas};
+  });
+}
+
 // Variables de la plantilla aprobada en Meta, en el orden de sus marcadores.
 export function variablesPresupuestoDiario(empresaNombre: string, corte: string, r: Dato): Record<string, string> {
   const [y, m, dia] = corte.split("-");
@@ -1541,9 +1568,14 @@ export const ppTesoreriaResumenDiario = functions.region("us-central1").runWith(
         const vencida = cuentas.filter((x) => ["pendiente", "reservada"].includes(x.estado) &&
           edadCartera(String(x.vencimiento), corte) !== "CORRIENTE").reduce((s, x) => s + Number(x.saldoCentavos ?? 0), 0);
         const mensaje = mensajePresupuestoDiario(nombre, corte, r, vencida);
+        const conPdf = c.get("resumenDiarioPdf") === true;
+        const pdf = conPdf ? await generarResumenTesoreriaPdf({empresa: nombre, corte, resumen: r, entradas, cuentas}) : null;
+        const variables = variablesPresupuestoDiario(nombre, corte, r);
+        if (conPdf) variables.resultado = pesos(r.entradas.ejecutado - r.salidas.ejecutado);
         const envio = await sendWhatsAppRoute({empresaId, routeId: "tesoreria_presupuesto_diario", mensaje,
-          metadata: {tipo: "tesoreria_presupuesto_diario", templateKey: "tesoreria_presupuesto_diario",
-            templateVariables: variablesPresupuestoDiario(nombre, corte, r)}});
+          ...(pdf ? {pdf: {bytes: pdf, nombre: `resumen_tesoreria_${empresaId}_${corte}.pdf`}} : {}),
+          metadata: {tipo: "tesoreria_presupuesto_diario", templateKey: conPdf ? "tesoreria_resumen_pdf" : "tesoreria_presupuesto_diario",
+            templateVariables: variables}});
         await marca.set({enviados: envio.sent, omitido: envio.skipped, updatedAt: ts()}, {merge: true});
       } catch (error) {
         functions.logger.error("pp.tesoreria.resumen_diario", {empresaId,

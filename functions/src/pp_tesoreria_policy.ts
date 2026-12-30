@@ -71,7 +71,7 @@ export const TIPOS_ELIMINABLES = ["concepto", "presupuesto", "cuenta", "planilla
 export function permisoTesoreria(nivel: string, accion: string, operacionHabilitada = false,
   gerenciaAutorizada = false): boolean {
   if (!nivel || (!operacionHabilitada && nivel !== "desarrollador" && !gerenciaAutorizada)) return false;
-  if (["cargar", "detalleAvisosFirma", "verAnexoPlanilla"].includes(accion)) return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
+  if (["cargar", "detalleAvisosFirma", "verAnexoPlanilla", "resumenPdf"].includes(accion)) return ["tesoreria", "auditoria", "gerencia", "admin_doc", "desarrollador"].includes(nivel);
   if (accion === "configurar" || accion === "eliminar") return nivel === "desarrollador";
   if (["guardarConcepto", "guardarPresupuesto"].includes(accion)) return nivel === "desarrollador" || gerenciaAutorizada;
   // El ejecutado manual (ingresos recibidos y pagos fuera de planilla) lo

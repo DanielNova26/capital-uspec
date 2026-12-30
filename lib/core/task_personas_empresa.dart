@@ -127,6 +127,7 @@ class PersonasEmpresa {
     final personas = <String, PersonaEmpresa>{};
     for (final entry in usuarios.entries) {
       final m = entry.value;
+      if (!visibleEnPersonal(m)) continue;
       if (!matchesEmpresaScope(
         m,
         empresaId,

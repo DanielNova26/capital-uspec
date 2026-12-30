@@ -926,7 +926,7 @@ class _CreateTaskScreenState extends State<CreateTaskScreen> {
   }
 
   bool _empresaCoincide(Map<String, dynamic> data) {
-    return matchesEmpresaScope(
+    return visibleEnPersonal(data) && matchesEmpresaScope(
       data,
       _empresaId,
       allowLegacyWithoutEmpresa: true,
@@ -1149,6 +1149,7 @@ class _CreateTaskScreenState extends State<CreateTaskScreen> {
 
       for (final d in merged.values) {
         final data = mergeCompanyScopedData(d.data(), _empresaId);
+        if (!visibleEnPersonal(data)) continue;
         final estr = _estructura[d.id];
 
         if ((data['cedula'] ?? '').toString().trim().isEmpty) {

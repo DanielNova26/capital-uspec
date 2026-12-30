@@ -3614,7 +3614,7 @@ Future<List<_UsuarioOpcion>> _cargarUsuariosEmpresa(
       cargo: _cargoUsuario(m, empresaId),
       rolRutas: roles[d.id] ?? roles[cedula] ?? '',
       activo:
-          _usuarioActivo(m, empresaId) && estadoPersonal.habilitada(d.id, m),
+          _usuarioActivo(m, empresaId) && estadoPersonal.asignable(d.id, m),
     );
   }).toList();
   list.sort((a, b) => a.nombre.compareTo(b.nombre));

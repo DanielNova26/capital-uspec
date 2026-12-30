@@ -116,7 +116,7 @@ class FacturacionService {
         // El rol sobrevive al retiro: sin este filtro se notifica a personal
         // que Talento Humano ya inhabilitó en la empresa. Y retirar la app en
         // Admin cierra el acceso: tampoco se le avisa a quien ya no la tiene.
-        if (!estadoPersonal.habilitada(doc.id, data)) continue;
+        if (!estadoPersonal.asignable(doc.id, data)) continue;
         if (!userHasApp(data, kFacAppId, empresaId: empresaId)) continue;
         final detalle = data['empresasDetalle'];
         if (detalle is Map) {
@@ -1256,7 +1256,7 @@ class FacturacionService {
       final data = doc.data();
       // Un responsable retirado no puede recibir la devolución: se prefiere
       // fallar con "no hay responsable" antes que asignarle la tarea.
-      if (!estadoPersonal.habilitada(doc.id, data)) continue;
+      if (!estadoPersonal.asignable(doc.id, data)) continue;
       final info = resolveFacUserInfoFromData(data, empresaId);
       if (info.rol != kRolEstablecimiento || info.establecimientoId != estId) {
         continue;

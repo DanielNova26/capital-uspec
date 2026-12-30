@@ -17,6 +17,7 @@ import {correoAlertOmission} from "./correo_alert_policy";
 import {CARTERA_CONFIG, CarteraSchedule, diaCartera, filasCartera, generarCarteraPdf, normalizarCarteraSchedule,
   pesosCartera} from "./pp_cartera_whatsapp";
 import {hoyBogota, TESORERIA_TABLAS} from "./pp_tesoreria_policy";
+import {RESUMEN_PDF_TEMPLATE} from "./pp_resumen_pdf";
 import {
   createCipheriv,
   createDecipheriv,
@@ -202,6 +203,7 @@ const MESSAGE_TEMPLATE_DEFINITIONS: Record<
     metaLanguage: "es",
     metaCategory: "UTILITY",
   },
+  tesoreria_resumen_pdf: RESUMEN_PDF_TEMPLATE,
   tesoreria_cartera_pdf: {
     label: "Tesorería – informe de cartera (PDF)",
     moduleId: "planillas_pago",

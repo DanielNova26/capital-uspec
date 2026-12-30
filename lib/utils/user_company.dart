@@ -1,5 +1,10 @@
 import 'package:flutter/foundation.dart';
 
+/// Las cuentas de acceso de socios no forman parte del personal operativo.
+/// Esta marca filtra directorios; no revoca la sesión ni los permisos.
+bool visibleEnPersonal(Map<String, dynamic> usuario) =>
+    usuario['visibleEnPersonal'] != false && usuario['tipoCuenta'] != 'socio';
+
 /// Mapa canónico de IDs cortos → IDs completos.
 /// Úsalo para migración de datos en Firestore.
 /// Si un módulo nuevo adopta el sufijo 'dashboard', se agrega aquí.
